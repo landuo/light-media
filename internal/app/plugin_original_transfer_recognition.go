@@ -54,7 +54,9 @@ func (a *App) originalManualTransferIdentity(ctx context.Context, request Import
 	}
 	initialName, initialYear := meta.Name(), meta.Text("year")
 	phase("recognize_media")
+	var identityReview *APIError
 	recognized, err := a.originalCatalogRecognizeByMetaMethod(ctx, "recognize_media", meta, func(current *releasemeta.MetaObject) (json.RawMessage, error) {
+		identityReview = nil
 		nativePhase := a.performanceStages(ctx, "transfer_native_identity", "parse_recognition")
 		defer nativePhase("")
 		source := request.originalRecognitionSource
@@ -80,6 +82,14 @@ func (a *App) originalManualTransferIdentity(ctx context.Context, request Import
 		native, err := a.directoryFileIdentity(ctx, DirectoryRule{MediaType: "mixed", Mode: request.Mode}, scanned)
 		if err != nil {
 			if !manualTVRecognitionFallback(request, file, scanned, err) {
+				var review *APIError
+				if errors.As(err, &review) && review.Code == "DIRECTORY_IDENTITY_REVIEW" {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					identityReview = review
+					return nil, nil
+				}
 				return nil, err
 			}
 			fields, err := current.ToDict()
@@ -100,6 +110,9 @@ func (a *App) originalManualTransferIdentity(ctx context.Context, request Import
 		return request, err
 	}
 	if !originalModuleResultTruthy(recognized) {
+		if identityReview != nil {
+			return request, &APIError{"MEDIA_NOT_FOUND", identityReview.Message, 404}
+		}
 		return request, originalRecognitionMissing()
 	}
 	phase("obtain_images")

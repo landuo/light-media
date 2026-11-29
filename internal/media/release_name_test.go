@@ -65,6 +65,26 @@ func TestMovieReleaseNamesKeepTechnicalSuffixOutOfIdentity(t *testing.T) {
 	}
 }
 
+func TestMovieReleaseNamesAcceptUltraHDBlurayAudioSuffixes(t *testing.T) {
+	for _, tc := range []struct {
+		name, title string
+		year        int
+	}{
+		{"Furious.7.2015.Extended.UHD.Blu-ray.2160p.REMUX.HEVC.DTS-X.HRA7.1-HDH.mkv", "Furious 7", 2015},
+		{"Fast.Five.2011.UHD.Blu-ray.2160p.REMUX.HEVC.DTS-X.MA7.1-HDH.mkv", "Fast Five", 2011},
+		{"Fast.and.Furious.6.2013.Extended.UHD.Blu-ray.2160p.REMUX.HEVC.DTS5.1-HDH.mkv", "Fast and Furious 6", 2013},
+		{"Fast.X.2023.UHD.Blu-ray.2160p.REMUX.HEVC.Atmos.TrueHD7.1-HDH.mkv", "Fast X", 2023},
+	} {
+		p := Parse(tc.name)
+		if p.Status != Parsed || p.Type != "movie" || p.Title != tc.title || p.Year != tc.year {
+			t.Fatalf("%s: %+v", tc.name, p)
+		}
+	}
+	if p := Parse("Furious.7.2015.UHD.Blu-ray.2160p.Another.Film.DTS-X.HRA7.1-HDH.mkv"); p.Status == Parsed {
+		t.Fatalf("accepted another title in the release suffix: %+v", p)
+	}
+}
+
 func TestMovieITunesReleaseNames(t *testing.T) {
 	for _, platform := range []string{"iT", "IT", "it", "iTunes"} {
 		name := "Moana.2026.2160p." + platform + ".WEB-DL.DDP5.1.Atmos.H.265-DepWeb.mkv"

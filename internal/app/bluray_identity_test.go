@@ -100,6 +100,25 @@ func TestBlurayDiscPreviewRecognizesReleaseWithoutExplicitIdentity(t *testing.T)
 	}
 }
 
+func TestBlurayDiscPreviewExplainsWhenReleaseNameCannotBeMatched(t *testing.T) {
+	a, source, library := importTestApp(t)
+	const title = "One Piece Movie 10 Strong World"
+	importCache(t, a, "directory-identify:movie:"+title, catalog.Page{Page: 1, TotalPages: 1})
+	disc := filepath.Join(source, "One.Piece.Movie.10.Strong.World.2009.USA.1080p.Blu-ray.AVC.TrueHD.5.1-DiY@HDHome")
+	importWrite(t, filepath.Join(disc, "BDMV", "STREAM", "00001.m2ts"), []byte("synthetic disc member"))
+
+	out, err := a.manualOrganize(t.Context(), manualOrganizeRequest{
+		Paths: []string{disc}, TargetPath: library, MediaSource: "themoviedb", Preview: true,
+	})
+	if err != nil || out.Failed != 1 || out.Submitted != 0 || len(out.Items) != 1 {
+		t.Fatalf("unmatched disc was not rejected: %+v, %v", out, err)
+	}
+	item := out.Items[0]
+	if item.ErrorCode != "MEDIA_NOT_FOUND" || !strings.Contains(item.Error, "查询或填写TheMovieDb编号") {
+		t.Fatalf("unmatched disc did not explain how to select its identity: %+v", item)
+	}
+}
+
 func TestNestedSeasonDiscPreviewUsesReleaseNameAndKeepsPhysicalDisc(t *testing.T) {
 	a, source, library := importTestApp(t)
 	show := catalog.Media{ID: 106379, MediaType: "tv", Title: "辐射", OriginalTitle: "Fallout", Year: 2024}
