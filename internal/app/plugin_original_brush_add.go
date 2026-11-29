@@ -109,7 +109,7 @@ func (a *App) originalBrushSourceAdd(ctx context.Context, scope originalBaseCall
 	if !slices.Equal(tags, request.Tags) || kind == "qbittorrent" && marker == "" {
 		return nil, bad("PLUGIN_CAPABILITY_DENIED", "刷流标签与任务身份不符")
 	}
-	content, magnet, expectedHash, err := a.originalBrushMaterial(ctx, scope, candidate, task.SkipTips)
+	content, magnet, expectedHash, size, err := a.originalBrushMaterial(ctx, scope, candidate, task.SkipTips)
 	if err != nil {
 		a.logOriginalPluginContext(ctx, "ERROR", "brush_download_material_failed", "刷流无法从当前站点取得有效种子，请检查站点访问状态")
 		return nil, err
@@ -117,6 +117,9 @@ func (a *App) originalBrushSourceAdd(ctx context.Context, scope originalBaseCall
 	out := plugins.DownloaderMutationV1{SchemaVersion: 1, DownloaderID: request.DownloaderID, Outcome: "rejected"}
 	if expectedHash == "" {
 		return originalHostDownloaderMutationOutcome(ctx, true, nil, out)
+	}
+	if size <= 0 {
+		return originalBrushSkippedAdd(out, "unknown_size")
 	}
 	category := originalBrushString(task.Category)
 	spec := native.IYUUAddSpec{Torrent: content, Magnet: magnet, SavePath: task.SavePath, Category: &category, Tags: tags, IgnoreCategoryCheck: true}
@@ -145,7 +148,15 @@ func (a *App) originalBrushSourceAdd(ctx context.Context, scope originalBaseCall
 	if err := guard(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.originalBrushDestinationAllowed(destination.EffectivePath); err != nil {
+	remaining, err := a.originalBrushAvailableCapacity(ctx, client, kind, destination.EffectivePath)
+	if err != nil {
+		a.logOriginalPluginContext(ctx, "ERROR", "brush_download_space_unavailable", "无法确认刷流保存目录的可用空间或下载剩余量")
+		return nil, err
+	}
+	if size > remaining {
+		return originalBrushSkippedAdd(out, "insufficient_space")
+	}
+	if err := guard(ctx); err != nil {
 		return nil, err
 	}
 	var up, down *int64
@@ -208,20 +219,35 @@ func (a *App) originalBrushSourceAdd(ctx context.Context, scope originalBaseCall
 	return originalHostDownloaderMutationOutcome(ctx, true, nil, out)
 }
 
+func originalBrushSkippedAdd(out plugins.DownloaderMutationV1, skip string) (json.RawMessage, error) {
+	return originalHostDownloaderMarshal(plugins.BrushAddResultV1{
+		DownloaderSourceMutationResultV1: plugins.DownloaderSourceMutationResultV1{DownloaderMutationV1: out},
+		SkipReason:                       skip,
+	})
+}
+
 func (a *App) originalBrushDestinationAllowed(path string) error {
+	directory, err := a.openBrushDestination(path)
+	if err != nil {
+		return err
+	}
+	return directory.Close()
+}
+
+func (a *App) openBrushDestination(path string) (*os.File, error) {
 	deny := bad("FILE_ROOT_REJECTED", "刷流保存目录不在授权本地范围内")
 	for a.brushSourceAllowed(path) && !browserInternal(path) {
 		directory, err := importDir(path, false)
 		if err == nil {
-			return directory.Close()
+			return directory, nil
 		}
 		parent := filepath.Dir(path)
 		if !errors.Is(err, os.ErrNotExist) || parent == path {
-			return deny
+			return nil, deny
 		}
 		path = parent
 	}
-	return deny
+	return nil, deny
 }
 
 func (a *App) brushSourceAllowed(path string) bool {
@@ -247,16 +273,16 @@ func originalBrushLimitKB(value *int64) *int64 {
 	return &limit
 }
 
-func (a *App) originalBrushMaterial(ctx context.Context, scope originalBaseCallScope, candidate originalBrushSourceCandidate, skipTips bool) ([]byte, string, string, error) {
+func (a *App) originalBrushMaterial(ctx context.Context, scope originalBaseCallScope, candidate originalBrushSourceCandidate, skipTips bool) ([]byte, string, string, int64, error) {
 	ctx = allowDisabledSiteRequests(ctx)
 	site, err := a.siteForRequest(ctx, candidate.site)
 	if err != nil || site.Public || a.managedSiteKey(site) != candidate.siteKey {
-		return nil, "", "", bad("SITE_CHANGED", "刷流站点在选种后已变化")
+		return nil, "", "", 0, bad("SITE_CHANGED", "刷流站点在选种后已变化")
 	}
 	address := candidate.enclosure
 	if strings.HasPrefix(address, "magnet:?") {
 		hash, err := originalBrushMagnetHash(address)
-		return nil, address, hash, err
+		return nil, address, hash, candidate.size, err
 	}
 	var content []byte
 	var magnet string
@@ -289,20 +315,20 @@ func (a *App) originalBrushMaterial(ctx context.Context, scope originalBaseCallS
 		return err
 	})
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", 0, err
 	}
 	if magnet != "" {
 		hash, err := originalBrushMagnetHash(magnet)
-		return nil, magnet, hash, err
+		return nil, magnet, hash, candidate.size, err
 	}
 	if len(content) == 0 {
-		return nil, "", "", nil
+		return nil, "", "", 0, nil
 	}
 	material, err := metainfo.ParseMaterial(content)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", 0, err
 	}
-	return content, "", material.Hash, nil
+	return content, "", material.Hash, material.TotalBytes, nil
 }
 
 func originalBrushMagnetHash(address string) (string, error) {

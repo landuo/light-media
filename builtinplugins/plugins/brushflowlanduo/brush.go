@@ -2,6 +2,7 @@ package brushflowlanduo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -9,6 +10,9 @@ import (
 
 	pyre "light-media/builtinplugins/plugins/brushflowlanduo/compat/pythonre"
 )
+
+var errBrushInsufficientSpace = errors.New("保存目录剩余空间不足")
+var errBrushUnknownSize = errors.New("种子体积无法确认")
 
 func (p *Core) Brush(ctx context.Context, id string) error {
 	t, ok := p.task(id)
@@ -341,32 +345,29 @@ func (p *Core) brushCandidates(ctx context.Context, t Task, s Site, ts, all *Rec
 	r["candidate_count"] = len(candidates)
 	sort.SliceStable(candidates, func(i, j int) bool { return text(candidates[i]["pubdate"]) > text(candidates[j]["pubdate"]) })
 	size := seedingSize(ts)
+	skippedForSpace := false
 	for _, v := range candidates {
 		if why := budget.blockReason(); why != "" {
 			reason(r, why, 1)
 			r["result"] = "precondition_blocked"
 			break
 		}
-		adding := number(v["size"])
-		if adding < 0 {
-			adding = 0
-		}
-		passed, why, e := CanAddSize(ctx, &SizeTask{Downloader: t.S("downloader"), DiskSize: floatptr(t.Row["disksize"])}, size, adding, floatptr(p.Config().Settings["global_disksize"]), global, p.sizeTasks(), p)
+		passed, why, e := p.candidateCondition(ctx, t, v, all)
 		if e != nil {
 			return e
 		}
 		if !passed {
 			reason(r, why, 1)
-			r["result"] = "waiting_for_space"
-			p.h.Log(ctx, "info", fmt.Sprintf("刷流任务 [%s] 已达到保种上限，暂停添加新种子，等待保种删除释放空间", t.Name()))
-			break
+			continue
 		}
-		passed, why, e = p.candidateCondition(ctx, t, v, all)
+		adding := max(number(v["size"]), 0)
+		passed, why, e = CanAddSize(ctx, &SizeTask{Downloader: t.S("downloader"), DiskSize: floatptr(t.Row["disksize"])}, size, adding, floatptr(p.Config().Settings["global_disksize"]), global, p.sizeTasks(), p)
 		if e != nil {
 			return e
 		}
 		if !passed {
 			reason(r, why, 1)
+			skippedForSpace = true
 			continue
 		}
 		record := p.candidateRecord(t, s, v)
@@ -381,6 +382,15 @@ func (p *Core) brushCandidates(ctx context.Context, t Task, s Site, ts, all *Rec
 			}
 		}
 		hash, e := p.h.Download(ctx, t, v, record, p.h.RandomTag())
+		if errors.Is(e, errBrushInsufficientSpace) {
+			reason(r, errBrushInsufficientSpace.Error(), 1)
+			skippedForSpace = true
+			continue
+		}
+		if errors.Is(e, errBrushUnknownSize) {
+			reason(r, errBrushUnknownSize.Error(), 1)
+			continue
+		}
 		if e != nil {
 			return e
 		}
@@ -388,9 +398,11 @@ func (p *Core) brushCandidates(ctx context.Context, t Task, s Site, ts, all *Rec
 			reason(r, "下载器添加失败", 1)
 			continue
 		}
-		// Reserve the slot immediately, even if the downloader list still lags.
+		// Reserve the slot and size immediately, even if the downloader list still lags.
 		budget.taskCount++
 		budget.globalCount++
+		size += adding
+		global += adding
 		ts.Set(hash, record)
 		all.Set(hash, record)
 		if t.B("del_no_free") {
@@ -398,8 +410,6 @@ func (p *Core) brushCandidates(ctx context.Context, t Task, s Site, ts, all *Rec
 				return e
 			}
 		}
-		size += number(v["size"])
-		global += number(v["size"])
 		r["added_count"] = number(r["added_count"]) + 1
 		r["added_titles"] = append(list(r["added_titles"]), v["title"])
 		if e = p.h.Event(ctx, Event{Name: "brushflow_download_added", Hash: hash, Data: record, Downloader: t.S("downloader")}); e != nil {
@@ -412,7 +422,12 @@ func (p *Core) brushCandidates(ctx context.Context, t Task, s Site, ts, all *Rec
 	}
 	r["filtered_count"] = mathMax(number(r["candidate_count"])-number(r["added_count"]), 0)
 	if r["result"] == nil {
-		r["result"] = "completed"
+		if skippedForSpace && number(r["added_count"]) == 0 {
+			r["result"] = "waiting_for_space"
+			p.h.Log(ctx, "info", fmt.Sprintf("刷流任务 [%s] 有候选种子因容量不足跳过，等待释放空间", t.Name()))
+		} else {
+			r["result"] = "completed"
+		}
 	}
 	return nil
 }

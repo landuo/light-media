@@ -49,6 +49,11 @@ type BrushAddRequestV1 struct {
 	DownloaderSourceAddRequestV1
 }
 
+type BrushAddResultV1 struct {
+	DownloaderSourceMutationResultV1
+	SkipReason string `json:"skip_reason,omitempty"`
+}
+
 func (r BrushAddRequestV1) Validate() error {
 	if r.SiteID == "" || r.MaterialID == "" || r.TaskID == "" || r.Torrent != nil || r.Magnet != "" || r.URL != nil || r.Cookie != nil {
 		return errors.New("brush add requires bound site material and task")
@@ -76,9 +81,25 @@ func (b BrushSource) Transfer(ctx context.Context, downloaderID string) (BrushTr
 	return out, err
 }
 
-func (b BrushSource) Add(ctx context.Context, request BrushAddRequestV1) (DownloaderSourceMutationResultV1, error) {
+func (b BrushSource) Add(ctx context.Context, request BrushAddRequestV1) (BrushAddResultV1, error) {
 	if err := request.Validate(); err != nil {
-		return DownloaderSourceMutationResultV1{}, err
+		return BrushAddResultV1{}, err
 	}
-	return (Downloaders{Host: b.Host}).sourceMutation(ctx, BrushSourceAddCapability, request, request.DownloaderID)
+	var wire struct {
+		DownloaderMutationV1
+		NativeError *bool  `json:"native_error"`
+		SkipReason  string `json:"skip_reason"`
+	}
+	if err := (Downloaders{Host: b.Host}).hostRequest(ctx, BrushSourceAddCapability, request, &wire); err != nil {
+		return BrushAddResultV1{}, err
+	}
+	out, err := validateDownloaderMutation(request.DownloaderID, wire.DownloaderMutationV1, nil)
+	if err != nil {
+		return BrushAddResultV1{}, err
+	}
+	if wire.NativeError == nil || wire.SkipReason != "" && (out.Outcome != "rejected" ||
+		(wire.SkipReason != "insufficient_space" && wire.SkipReason != "unknown_size")) {
+		return BrushAddResultV1{}, errors.New("invalid brush addition outcome")
+	}
+	return BrushAddResultV1{DownloaderSourceMutationResultV1{DownloaderMutationV1: out, NativeError: *wire.NativeError}, wire.SkipReason}, nil
 }

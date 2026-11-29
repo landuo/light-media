@@ -20,6 +20,7 @@ import (
 type originalBrushSourceCandidate struct {
 	site, siteKey, resource, enclosure string
 	sourceID                           int64
+	size                               int64
 }
 
 type originalBrushSourceCall struct {
@@ -144,7 +145,8 @@ func (a *App) originalBrushSourceCandidates(ctx context.Context, scope originalB
 		if err != nil {
 			return err
 		}
-		candidates[material] = originalBrushSourceCandidate{site: site.ID, siteKey: key, sourceID: sourceID, resource: resource, enclosure: enclosure}
+		size, _ := originalResourceInteger(row["size"])
+		candidates[material] = originalBrushSourceCandidate{site: site.ID, siteKey: key, sourceID: sourceID, resource: resource, enclosure: enclosure, size: size}
 		out.Candidates = append(out.Candidates, plugins.BrushCandidateV1{MaterialID: material, Fields: fields})
 		return nil
 	}

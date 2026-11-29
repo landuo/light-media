@@ -373,6 +373,12 @@ func (*standardHost) Download(ctx context.Context, task Task, candidate, _ Row, 
 	if err != nil {
 		return "", err
 	}
+	switch result.SkipReason {
+	case "insufficient_space":
+		return "", errBrushInsufficientSpace
+	case "unknown_size":
+		return "", errBrushUnknownSize
+	}
 	if err := brushEffectBoundary(result.Outcome, result.FailureCode); err != nil || !result.Accepted {
 		return "", err
 	}

@@ -83,16 +83,19 @@ func TestBrushFlowGuardedSourceRecipeSameOrigin(t *testing.T) {
 	}, peer.URL+"/token?existing=1")
 	checkMaterial := func(skipTips bool) {
 		t.Helper()
-		content, magnet, hash, err := a.originalBrushMaterial(t.Context(), scope, candidate, skipTips)
+		content, magnet, hash, size, err := a.originalBrushMaterial(t.Context(), scope, candidate, skipTips)
 		if err != nil || magnet != "" || hash != expectedHash || string(content) != string(torrent) {
 			t.Fatalf("material was not resolved and parsed, bytes=%d validHash=%t err=%v", len(content), hash == expectedHash, err)
+		}
+		if size <= 0 {
+			t.Fatalf("torrent did not expose its content size: %d", size)
 		}
 	}
 	checkMaterial(true)
 	candidate.enclosure = "[]" + peer.URL + "/literal"
 	checkMaterial(false)
 	candidate.enclosure = encodeRecipe(map[string]any{"method": "get", "cookie": true, "header": headers}, peer.URL+"/cross-origin")
-	if _, _, _, err := a.originalBrushMaterial(t.Context(), scope, candidate, false); err == nil || !strings.Contains(err.Error(), "site_material_origin_mismatch") || crossed.Load() != 0 {
+	if _, _, _, _, err := a.originalBrushMaterial(t.Context(), scope, candidate, false); err == nil || !strings.Contains(err.Error(), "site_material_origin_mismatch") || crossed.Load() != 0 {
 		t.Fatalf("cross-origin recipe was not blocked before transport, foreign=%d err=%v", crossed.Load(), err)
 	}
 	mu.Lock()
