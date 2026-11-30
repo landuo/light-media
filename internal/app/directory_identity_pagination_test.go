@@ -100,6 +100,7 @@ func TestDirectoryFileIdentityUsesTVSeasonReleaseYear(t *testing.T) {
 			}
 			importCache(t, a, "directory-identify:tv:Friends 1997", page(tc.direct))
 			importCache(t, a, "directory-identify:tv:老友记 第四季", page(nil))
+			importCache(t, a, "directory-identify:tv:老友记", page(nil))
 			importCache(t, a, "directory-identify:tv:Friends", page(tc.clean))
 			for _, detail := range tc.clean {
 				importCache(t, a, fmt.Sprintf("media:tv:%d", detail.ID), detail)

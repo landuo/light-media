@@ -994,7 +994,7 @@ func directoryFirstTVTitle(results []catalog.Media, query string, year int) *cat
 	return best
 }
 
-func (a *App) directoryTitleMatches(ctx context.Context, kind string, year int, names []string, preferTVPremiere bool) (map[int64]catalog.Media, error) {
+func (a *App) directoryTitleMatches(ctx context.Context, kind string, year int, names []string, preferTVPremiere, exactTitles bool) (map[int64]catalog.Media, error) {
 	matches := map[int64]catalog.Media{}
 	titles := map[string]bool{}
 	queries := []string{}
@@ -1053,7 +1053,7 @@ func (a *App) directoryTitleMatches(ctx context.Context, kind string, year int, 
 				}
 				survivors = append(survivors, m)
 			}
-			if len(survivors) == 1 {
+			if !exactTitles && len(survivors) == 1 {
 				matches[survivors[0].ID] = survivors[0]
 				continue
 			}
@@ -1081,7 +1081,7 @@ func (a *App) directoryTVReleaseMatches(ctx context.Context, p media.ParseResult
 		names, year = []string{release[1]}, release[2]
 	}
 	// A release may use the season's year instead of the show's premiere.
-	matches, err := a.directoryTitleMatches(ctx, "tv", 0, names, false)
+	matches, err := a.directoryTitleMatches(ctx, "tv", 0, names, false, false)
 	if err != nil || p.Year == 0 && len(matches) <= 1 {
 		return matches, err
 	}
@@ -1151,15 +1151,15 @@ func (a *App) directoryFileIdentity(ctx context.Context, rule DirectoryRule, fil
 		if source := a.effectiveRecognitionSource(); source != "themoviedb" {
 			return a.directoryProviderIdentity(ctx, request, file, source)
 		}
-		matches, err := a.directoryTitleMatches(ctx, kind, p.Year, append([]string{p.Title}, p.AlternateTitles...), kind == "tv")
+		matches, bilingual, err := a.directoryBilingualTVMatches(ctx, p)
+		if !bilingual {
+			matches, err = a.directoryTitleMatches(ctx, kind, p.Year, append([]string{p.Title}, p.AlternateTitles...), kind == "tv", false)
+			if err == nil && len(matches) == 0 && kind == "tv" {
+				matches, err = a.directoryTVReleaseMatches(ctx, p)
+			}
+		}
 		if err != nil {
 			return request, err
-		}
-		if len(matches) == 0 && kind == "tv" {
-			matches, err = a.directoryTVReleaseMatches(ctx, p)
-			if err != nil {
-				return request, err
-			}
 		}
 		if len(matches) != 1 {
 			return request, bad("DIRECTORY_IDENTITY_REVIEW", "影视身份不唯一或不完整，请在“手动整理”中选择电影或电视剧类型，并查询或填写TheMovieDb编号")
