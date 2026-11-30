@@ -37,7 +37,7 @@ func (c *Client) sourceQBMutation(ctx context.Context, endpoint string, args url
 			}
 			continue
 		}
-		if status != http.StatusOK {
+		if status != http.StatusOK && status != http.StatusNoContent {
 			return statusError(status)
 		}
 		return nil

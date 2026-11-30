@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,29 +55,9 @@ func (c *Client) qbLogin(ctx context.Context) error {
 	return nil
 }
 func (c *Client) qb(ctx context.Context, method, endpoint, data, contentType string) ([]byte, error) {
-	if !c.loggedIn && (c.config.Username != "" || c.config.Password != "") {
-		if err := c.qbLogin(ctx); err != nil {
-			return nil, err
-		}
-	}
-	u := c.qbURL(endpoint)
-	body, _, status, err := c.request(ctx, method, u, []byte(data), contentType, "")
+	body, status, err := c.qbRequest(ctx, method, endpoint, data, contentType)
 	if err != nil {
 		return nil, err
-	}
-	// Authentication rejection precedes execution; only this rejection is retried.
-	if status == http.StatusForbidden || status == http.StatusUnauthorized {
-		if c.config.APIKey != "" {
-			return nil, statusError(status)
-		}
-		c.loggedIn = false
-		if err := c.qbLogin(ctx); err != nil {
-			return nil, err
-		}
-		body, _, status, err = c.request(ctx, method, u, []byte(data), contentType, "")
-		if err != nil {
-			return nil, err
-		}
 	}
 	// qBittorrent uses 204 for successful operations with no response body.
 	if status == http.StatusNoContent {
@@ -86,6 +67,34 @@ func (c *Client) qb(ctx context.Context, method, endpoint, data, contentType str
 		return nil, statusError(status)
 	}
 	return body, nil
+}
+
+func (c *Client) qbRequest(ctx context.Context, method, endpoint, data, contentType string) ([]byte, int, error) {
+	if !c.loggedIn && (c.config.Username != "" || c.config.Password != "") {
+		if err := c.qbLogin(ctx); err != nil {
+			return nil, 0, err
+		}
+	}
+	u := c.qbURL(endpoint)
+	body, _, status, err := c.request(ctx, method, u, []byte(data), contentType, "")
+	if err != nil {
+		return nil, 0, err
+	}
+	// Authentication rejection precedes execution; only this rejection is retried.
+	if status == http.StatusForbidden || status == http.StatusUnauthorized {
+		if c.config.APIKey != "" {
+			return nil, 0, statusError(status)
+		}
+		c.loggedIn = false
+		if err := c.qbLogin(ctx); err != nil {
+			return nil, 0, err
+		}
+		body, _, status, err = c.request(ctx, method, u, []byte(data), contentType, "")
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	return body, status, nil
 }
 
 type qbTask struct {
@@ -283,16 +292,12 @@ func (c *Client) qbAdd(ctx context.Context, in AddRequest, hashes []string) (Add
 	if err := w.Close(); err != nil {
 		return out, beforeMutation(failure("add", "multipart_failed"))
 	}
-	response, err := c.qb(ctx, http.MethodPost, "torrents/add", body.String(), w.FormDataContentType())
+	response, status, err := c.qbRequest(ctx, http.MethodPost, "torrents/add", body.String(), w.FormDataContentType())
 	if err != nil {
 		return out, err
 	}
-	// qB returns HTTP 200 for business rejection as well as acceptance.
-	if body := strings.TrimSpace(string(response)); body != "Ok." {
-		if body == "Fails." {
-			return out, rejectedMutation(failure("add", "torrent_rejected"))
-		}
-		return out, failure("add", "invalid_add_response")
+	if err = qbCheckAddResponse(status, response, hashes); err != nil {
+		return out, err
 	}
 	for attempt := 0; attempt < 5; attempt++ {
 		if attempt > 0 {
@@ -312,6 +317,39 @@ func (c *Client) qbAdd(ctx context.Context, in AddRequest, hashes []string) (Add
 		}
 	}
 	return out, failure("add", "accepted_but_not_observed")
+}
+
+func qbCheckAddResponse(status int, response []byte, hashes []string) error {
+	if status != http.StatusOK && status != http.StatusAccepted {
+		return statusError(status)
+	}
+	if status == http.StatusOK {
+		switch strings.TrimSpace(string(response)) {
+		case "Ok.":
+			return nil
+		case "Fails.":
+			return rejectedMutation(failure("add", "torrent_rejected"))
+		}
+	}
+	// WebAPI 2.14+ reports outcomes as JSON. This client submits one torrent;
+	// even a matching acknowledgment still requires a fresh hash lookup.
+	var result struct {
+		Success *int     `json:"success_count"`
+		Pending *int     `json:"pending_count"`
+		Failure *int     `json:"failure_count"`
+		Added   []string `json:"added_torrent_ids"`
+	}
+	if decode(response, &result) == nil && result.Success != nil && result.Pending != nil && result.Failure != nil &&
+		*result.Failure == 0 && result.Added != nil {
+		if status == http.StatusAccepted && *result.Pending == 1 && *result.Success == 0 && len(result.Added) == 0 {
+			return nil
+		}
+		if status == http.StatusOK && *result.Pending == 0 && *result.Success == 1 && len(result.Added) == 1 &&
+			slices.ContainsFunc(hashes, func(hash string) bool { return strings.EqualFold(hash, result.Added[0]) }) {
+			return nil
+		}
+	}
+	return failure("add", "invalid_add_response")
 }
 func (c *Client) qbControl(ctx context.Context, hash, action string) error {
 	if err := c.qbExists(ctx, hash); err != nil {
