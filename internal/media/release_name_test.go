@@ -46,6 +46,42 @@ func TestM2TSReleaseNamesUseTheSameIdentityParsing(t *testing.T) {
 	}
 }
 
+func TestFourDigitSeasonEpisodeReleaseNames(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		episodes []int
+		year     int
+	}{
+		{"One.Piece.S23E1160.1999.1080p.WEB-DL.mkv", []int{1160}, 1999},
+		{"One.Piece.S23 E1175.1080p.WEB-DL.mkv", []int{1175}, 0},
+		{"One.Piece.S23E1160-E1162.mkv", []int{1160, 1161, 1162}, 0},
+		{"One.Piece.S23E1160-1162.mkv", []int{1160, 1161, 1162}, 0},
+		{"One.Piece.S23E1160E1180.mkv", []int{1160, 1180}, 0},
+		{"One.Piece.S23E999E1000.mkv", []int{999, 1000}, 0},
+		{"One.Piece.S23E1160-2026.1080p.WEB-DL.mkv", []int{1160}, 2026},
+	} {
+		p := Parse(tc.name)
+		if p.Status != Parsed || p.Type != "episode" || p.Title != "One Piece" || p.Year != tc.year ||
+			p.Original == nil || p.Original.Season == nil || *p.Original.Season != 23 || !reflect.DeepEqual(p.Original.Episodes, tc.episodes) {
+			t.Errorf("%s: %+v numbering=%+v", tc.name, p, p.Original)
+		}
+	}
+	for _, name := range []string{
+		"One.Piece.S23E11600.mkv",
+		"One.Piece.S23E11600-2026.1080p.mkv",
+		"One.Piece.S23 E11600.mkv",
+		"One.Piece.S23E1160E11800.mkv",
+		"One.Piece.S23E1160-E11800.mkv",
+		"One.Piece.S23E1160-11800.mkv",
+		"One.Piece.S23E1160E1160.mkv",
+		"One.Piece.S23E1160.第1161集.mkv",
+	} {
+		if p := Parse(name); p.Status == Parsed {
+			t.Errorf("accepted ambiguous or out-of-range numbering: %s: %+v", name, p)
+		}
+	}
+}
+
 func TestMovieReleaseNamesKeepTechnicalSuffixOutOfIdentity(t *testing.T) {
 	for _, name := range []string{
 		"Joker.Folie.a.Deux.2024.2160p.AMZN.WEB-DL.H265.HDR.DDP5.1-ADWeb.mkv",

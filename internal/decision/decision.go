@@ -62,7 +62,7 @@ type Decision struct {
 
 var (
 	yearMarker       = regexp.MustCompile(`(?:19|20)[0-9]{2}`)
-	epMarker         = regexp.MustCompile(`(?i)(?:S[0-9]{1,2}E[0-9]{1,3}|EP\s*[0-9]{1,4}|第\s*[0-9一二三四五六七八九十百零〇两]+\s*[集话])`)
+	epMarker         = regexp.MustCompile(`(?i)(?:S[0-9]{1,2}[ ._]*E[0-9]+(?:(?:E[0-9]+)+|-E?[0-9]+)?|EP\s*[0-9]+|第\s*[0-9一二三四五六七八九十百零〇两]+\s*[集话])`)
 	seasonPack       = regexp.MustCompile(`(?i)(?:^|[ ._\-])S([0-9]{1,2})(?:$|[ ._\-])`)
 	qualityMarker    = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:4320p|2160p|1080p|1080i|720p|576p|480p|4k|8k|web[ ._-]?dl|webrip|blu[ ._-]?ray|bdrip|hdtv|remux|x26[45]|h[ ._-]?26[45]|hevc|avc|av1)(?:$|[^A-Za-z0-9])`)
 	resolutionMarker = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(4320p|2160p|1080p|1080i|720p|576p|480p|4k|8k)(?:$|[^A-Za-z0-9])`)
@@ -625,8 +625,17 @@ func titleIdentity(title string, m catalog.Media) (bool, int) {
 		// the only thing telling "Soul Land" (2018) from "Soul Land 2" (2023).
 		// Only a year after the title is a release year. A year inside the title
 		// ("2012") belongs to the name and must not become identity evidence.
-		if loc := yearMarker.FindStringIndex(stem[len(prefix):]); loc != nil {
-			year, _ := strconv.Atoi(stem[len(prefix)+loc[0] : len(prefix)+loc[1]])
+		tail := stem[len(prefix):]
+		if loc := epMarker.FindStringIndex(tail); loc != nil && yearMarker.MatchString(tail[loc[0]:loc[1]]) {
+			// A four-digit episode can look like a year. Keep a real release
+			// year recognized by the filename parser, then ignore episode tokens.
+			if parsed := media.Parse(resourceFilename(stem)); parsed.Type == "episode" && parsed.Year != 0 {
+				return true, parsed.Year
+			}
+			tail = epMarker.ReplaceAllString(tail, " ")
+		}
+		if loc := yearMarker.FindStringIndex(tail); loc != nil {
+			year, _ := strconv.Atoi(tail[loc[0]:loc[1]])
 			return true, year
 		}
 		return true, 0

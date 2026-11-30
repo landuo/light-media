@@ -189,6 +189,31 @@ func TestQualitySizeAndRegexPolicies(t *testing.T) {
 	}
 }
 
+func TestFourDigitEpisodesDoNotSupplyReleaseYears(t *testing.T) {
+	target := Target{
+		Media:  catalog.Media{ID: 37854, MediaType: "tv", Title: "航海王", Aliases: []string{"One Piece"}, Year: 1999},
+		Season: 23, SeasonYear: 2026, Episodes: []int{1175, 2000, 2001},
+		KnownEpisodes: []int{1175, 2000, 2001}, AiredEpisodes: []int{1175, 2000, 2001}, Auto: true,
+	}
+	for _, title := range []string{
+		"One Piece S23E1175 1999 1080p CR WEB-DL H.264 AAC-FROGWeb",
+		"One Piece S23 E1175 1080p",
+		"One Piece S23E2000 1080p",
+		"One Piece S23E2000-E2001 1080p",
+		"One Piece S23E2000 2026 1080p",
+		"One Piece S23E1175-2026.1080p",
+	} {
+		if d := Evaluate(resource(title), target, Policy{}); !d.Accepted {
+			t.Errorf("%s: %+v", title, d)
+		}
+	}
+	for _, title := range []string{"One Piece S23E2000 2017 1080p", "One Piece S23E1175-2017.1080p"} {
+		if d := Evaluate(resource(title), target, Policy{}); d.Accepted || !hasReason(d, "series_year_conflict") {
+			t.Errorf("real release year ignored: %s: %+v", title, d)
+		}
+	}
+}
+
 func TestProviderAliasesPreserveIdentityBoundaries(t *testing.T) {
 	target := movieTarget(true)
 	target.Media.Aliases = []string{"夜・王者", "A Different Official Title"}

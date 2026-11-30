@@ -34,10 +34,10 @@ type ParseResult struct {
 }
 
 var (
-	seasonEpisode      = regexp.MustCompile(`(?i)(?:^|[ ._\-])S(\d{1,2})E(\d{1,3})((?:E\d{1,3})+|-E?\d{1,3})?(?:$|[ ._\-])`)
-	markerCount        = regexp.MustCompile(`(?i)S\d{1,2}E\d{1,3}`)
-	explicitRange      = regexp.MustCompile(`(?i)^-E?(\d{1,3})$`)
-	extraEpisode       = regexp.MustCompile(`(?i)E(\d{1,3})`)
+	seasonEpisode      = regexp.MustCompile(`(?i)(?:^|[ ._\-])S(\d{1,2})E(\d{1,4})((?:E\d{1,4})+|-E?\d+)?(?:$|[ ._\-])`)
+	seasonEpisodeTag   = regexp.MustCompile(`(?i)S\d{1,2}[ ._]*E\d+`)
+	explicitRange      = regexp.MustCompile(`(?i)^-E?(\d+)$`)
+	extraEpisode       = regexp.MustCompile(`(?i)E(\d{1,4})`)
 	incompleteEP       = regexp.MustCompile(`(?i)^(?:E(?:$|\d)|S\d{1,2}E)`)
 	displayNumber      = regexp.MustCompile(`(?i)(?:第\s*(\d{1,4})\s*[集话]|(?:^|[ ._\-])EP\s*(\d{1,4})(?:$|[ ._\-]))`)
 	displayMarker      = regexp.MustCompile(`(?i)(?:第\s*[0-9一二三四五六七八九十百零〇两]+|(?:^|[ ._\-])EP\s*\d+)`)
@@ -54,7 +54,7 @@ var (
 // spacedSeasonEpisode matches the "S01 E43" / "S01.E43" / "S01_E43" forms that
 // many sites use. MoviePilot's recognizer accepts them, so a resource named that
 // way must not look like an unidentified file.
-var spacedSeasonEpisode = regexp.MustCompile(`(?i)(^|[ ._\-])S(\d{1,2})[ ._]+E(\d{1,3})`)
+var spacedSeasonEpisode = regexp.MustCompile(`(?i)(^|[ ._\-])S(\d{1,2})[ ._]+E(\d{1,4})`)
 
 // Parse is parseStrict with a fallback for spaced season/episode markers: when
 // the strict form yields no episode number, the markers are joined and parsed
@@ -85,7 +85,8 @@ func parseStrict(filename string) ParseResult {
 	}
 	stem := strings.TrimSuffix(filename, filepath.Ext(filename))
 	matches := seasonEpisode.FindAllStringSubmatchIndex(stem, -1)
-	if len(matches) > 1 || len(markerCount.FindAllString(stem, -1)) > 1 {
+	tags := seasonEpisodeTag.FindAllString(stem, -1)
+	if len(matches) > 1 || len(tags) > 1 {
 		return review("multiple_season_episode_markers")
 	}
 	if len(matches) == 1 {
@@ -106,12 +107,21 @@ func parseStrict(filename string) ParseResult {
 		}
 		end := m[5]
 		if m[7] >= 0 {
-			end = m[7]
+			// A bare hyphenated year followed by release quality is existing
+			// year evidence. Explicit -E still denotes a range.
+			if episodeReleaseYear.MatchString(stem[end:]) {
+				suffix = ""
+			} else {
+				end = m[7]
+			}
 		}
 		if incompleteEP.MatchString(strings.TrimLeft(stem[end:], " ._-")) {
 			return review("incomplete_or_conflicting_episode_suffix")
 		}
 		if r := explicitRange.FindStringSubmatch(suffix); r != nil {
+			if len(r[1]) > 4 {
+				return review("invalid_or_excessive_episode_range")
+			}
 			last, _ := strconv.Atoi(r[1])
 			if last <= first || last-first > 50 {
 				return review("invalid_or_excessive_episode_range")
@@ -155,6 +165,9 @@ func parseStrict(filename string) ParseResult {
 			year, _ = strconv.Atoi(match[1])
 		}
 		return ParseResult{Status: Parsed, Type: "episode", Title: title, AlternateTitles: alternates, Year: year, Original: &Numbering{Season: &season, Episodes: episodes, Form: "season_episode"}}
+	}
+	if len(tags) == 1 {
+		return review("invalid_season_episode_marker")
 	}
 	if a := absoluteEP.FindAllStringSubmatchIndex(stem, -1); len(a) > 0 {
 		if len(a) != 1 {
