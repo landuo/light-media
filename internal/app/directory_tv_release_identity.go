@@ -13,13 +13,29 @@ import (
 
 var directoryChineseSeasonSuffix = regexp.MustCompile(`第\s*[0-9一二三四五六七八九十]+\s*季$`)
 
+func directoryLocalizedSeasonAliases(p media.ParseResult) ([]string, error) {
+	if p.Type != "episode" || p.Original == nil || p.Original.Form != "season_episode" || p.Original.Season == nil {
+		return nil, nil
+	}
+	var localized []string
+	for _, name := range p.AlternateTitles {
+		suffix := directoryChineseSeasonSuffix.FindStringIndex(name)
+		if suffix == nil || suffix[0] == 0 {
+			continue
+		}
+		season, err := releasemeta.SearchInputKeyword(name[suffix[0]:])
+		if err != nil || season.Season == nil || !season.Season.IsInt64() || season.Season.Int64() != int64(*p.Original.Season) {
+			return nil, bad("DIRECTORY_NUMBERING_REVIEW", "中文季号与文件中的季集编号不一致，请在“手动整理”中确认")
+		}
+		localized = append(localized, strings.TrimSpace(name[:suffix[0]]))
+	}
+	return localized, nil
+}
+
 // A bilingual release with redundant season numbering provides two title
 // aliases and a release year. A partial hit or a solitary unrelated TV search
 // result cannot override that evidence.
 func (a *App) directoryBilingualTVMatches(ctx context.Context, p media.ParseResult) (map[int64]catalog.Media, bool, error) {
-	if p.Type != "episode" || p.Original == nil || p.Original.Form != "season_episode" || p.Original.Season == nil {
-		return nil, false, nil
-	}
 	primary, year := p.Title, p.Year
 	if release := directoryTVReleaseYear.FindStringSubmatch(primary); release != nil {
 		primary = release[1]
@@ -30,17 +46,9 @@ func (a *App) directoryBilingualTVMatches(ctx context.Context, p media.ParseResu
 	if year == 0 {
 		return nil, false, nil
 	}
-	var localized []string
-	for _, name := range p.AlternateTitles {
-		suffix := directoryChineseSeasonSuffix.FindStringIndex(name)
-		if suffix == nil || suffix[0] == 0 {
-			continue
-		}
-		season, err := releasemeta.SearchInputKeyword(name[suffix[0]:])
-		if err != nil || season.Season == nil || !season.Season.IsInt64() || season.Season.Int64() != int64(*p.Original.Season) {
-			return nil, true, bad("DIRECTORY_NUMBERING_REVIEW", "中文季号与文件中的季集编号不一致，请在“手动整理”中确认")
-		}
-		localized = append(localized, strings.TrimSpace(name[:suffix[0]]))
+	localized, err := directoryLocalizedSeasonAliases(p)
+	if err != nil {
+		return nil, true, err
 	}
 	if len(localized) == 0 {
 		return nil, false, nil

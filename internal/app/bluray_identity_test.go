@@ -21,9 +21,12 @@ func TestBlurayDiscPreviewRecognizesReleaseWithoutExplicitIdentity(t *testing.T)
 	other := catalog.Media{ID: 902, MediaType: "movie", Title: "另一部电影", OriginalTitle: "Another Film", Year: 2004}
 	importCache(t, a, "directory-identify:movie:Spider Man 2", catalog.Page{Page: 1, TotalPages: 1, TotalResults: 3, Results: []catalog.Media{distractor, other, movie}})
 	importCache(t, a, "media:movie:558", movie)
-	installMetadataFixture(t, a, "disc-preview", []string{"/3/movie/558", "/3/movie/558/images"}, func(r *http.Request) (*http.Response, error) {
+	installMetadataFixture(t, a, "disc-preview", []string{"/3/search/movie", "/3/movie/558", "/3/movie/558/images"}, func(r *http.Request) (*http.Response, error) {
 		body := `{"id":558,"title":"蜘蛛侠2","original_title":"Spider-Man 2","release_date":"2004-06-25","genres":[],"credits":{"cast":[],"crew":[]},"external_ids":{}}`
-		if strings.HasSuffix(r.URL.Path, "/images") {
+		switch r.URL.Path {
+		case "/3/search/movie":
+			body = `{"results":[{"id":902,"title":"另一部电影","original_title":"Another Film","release_date":"2004-06-26"},` + body + `]}`
+		case "/3/movie/558/images":
 			body = `{"id":558,"backdrops":[],"posters":[],"logos":[]}`
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -91,6 +94,11 @@ func TestBlurayDiscPreviewRecognizesReleaseWithoutExplicitIdentity(t *testing.T)
 	if err != nil || request.TMDBID != movie.ID || request.MediaType != movie.MediaType {
 		t.Fatalf("automatic monitor lost the disc identity: %+v, %v", request, err)
 	}
+	// An older installation with no provider can still check legacy cached titles.
+	a.cfgMu.Lock()
+	a.config.TMDB = TMDBConfig{}
+	a.cfgMu.Unlock()
+	a.invalidateSettings()
 	ambiguous := movie
 	ambiguous.ID = 9999
 	importCache(t, a, "directory-identify:movie:Spider Man 2", catalog.Page{Page: 1, TotalPages: 1, TotalResults: 2, Results: []catalog.Media{movie, ambiguous}})
@@ -124,9 +132,12 @@ func TestNestedSeasonDiscPreviewUsesReleaseNameAndKeepsPhysicalDisc(t *testing.T
 	show := catalog.Media{ID: 106379, MediaType: "tv", Title: "辐射", OriginalTitle: "Fallout", Year: 2024}
 	importCache(t, a, "directory-identify:tv:Fallout", catalog.Page{Page: 1, TotalPages: 1, TotalResults: 1, Results: []catalog.Media{show}})
 	importCache(t, a, "media:tv:106379", show)
-	installMetadataFixture(t, a, "season-discs", []string{"/3/tv/106379", "/3/tv/106379/images"}, func(r *http.Request) (*http.Response, error) {
+	installMetadataFixture(t, a, "season-discs", []string{"/3/search/tv", "/3/tv/106379", "/3/tv/106379/images"}, func(r *http.Request) (*http.Response, error) {
 		body := `{"id":106379,"name":"辐射","original_name":"Fallout","first_air_date":"2024-04-10","genres":[],"credits":{"cast":[],"crew":[]},"external_ids":{}}`
-		if strings.HasSuffix(r.URL.Path, "/images") {
+		switch r.URL.Path {
+		case "/3/search/tv":
+			body = `{"results":[` + body + `]}`
+		case "/3/tv/106379/images":
 			body = `{"id":106379,"backdrops":[],"posters":[],"logos":[]}`
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil

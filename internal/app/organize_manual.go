@@ -989,9 +989,12 @@ func (a *App) recognizeBrowserFile(ctx context.Context, path string) (any, error
 	if e != nil {
 		return nil, e
 	}
-	identity, e := a.media(ctx, request.MediaType, request.TMDBID)
-	if e != nil {
-		return nil, e
+	identity := request.providerIdentity
+	if !request.providerImport() {
+		identity, e = a.media(ctx, request.MediaType, request.TMDBID)
+		if e != nil {
+			return nil, e
+		}
 	}
 	return map[string]any{"media": identity, "parsed": files[0].Parsed, "season": request.Files[0].Season, "episodes": request.Files[0].Episodes}, nil
 }

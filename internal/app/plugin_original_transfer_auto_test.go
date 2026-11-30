@@ -45,6 +45,7 @@ func TestManualTVTransferRecognitionUsesMoviePilotMatcher(t *testing.T) {
 				},
 			}},
 			searchResults: `[{"id":32366,"name":"Fallout","original_name":"Fallout","first_air_date":"2006-01-01"},{"id":106379,"name":"辐射","original_name":"Fallout","first_air_date":"2024-04-10"}]`,
+			wantSearches:  1,
 		},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
@@ -209,6 +210,7 @@ func TestOriginalAutomaticManualNameEventRetainsMetadata(t *testing.T) {
 	a.cfgMu.Lock()
 	a.config.RecognizePluginFirst = true
 	a.cfgMu.Unlock()
+	a.invalidateSettings()
 	calls := 0
 	a.registerOriginalChainHandler("name.recognize", originalMutableEventHandler{ID: "owned-auto-name", Invoke: func(_ context.Context, event *plugins.MutableEvent) error {
 		calls++

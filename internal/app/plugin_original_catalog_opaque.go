@@ -131,6 +131,10 @@ func (a *App) originalCatalogRecognizeByMetaMethod(ctx context.Context, method s
 		}
 		return a.originalCatalogRecognizeMethod(ctx, method, kwargs, func() (json.RawMessage, error) { return native(meta) })
 	}
+	return a.originalCatalogRecognizeWithNameFallback(ctx, meta, call)
+}
+
+func (a *App) originalCatalogRecognizeWithNameFallback(ctx context.Context, meta *releasemeta.MetaObject, call func() (json.RawMessage, error)) (json.RawMessage, error) {
 	pluginCall := func() (json.RawMessage, error) {
 		data, _ := json.Marshal(map[string]any{"title": meta.Get("title")})
 		event := &plugins.MutableEvent{Type: "name.recognize", Data: data}

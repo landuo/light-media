@@ -3,19 +3,16 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"slices"
 	"strconv"
 
 	"light-media/internal/catalog"
 	"light-media/internal/plugins"
-	"light-media/internal/releasemeta"
 )
 
-// TransferChain.__handle_transfer uses the ordinary synchronous recognition
-// chain, then obtains images on that same MediaInfo before planning a transfer.
-// Keep existing native identity checks first, then use MoviePilot's TV
-// matcher when the strict directory lookup cannot identify the file.
-func (a *App) originalManualTransferIdentity(ctx context.Context, request ImportRequest, file ImportFileRequest, scanned importScanFile) (ImportRequest, error) {
+// The directory monitor and manual transfer use the same MetaInfo recognition
+// and enrich the resulting MediaInfo before planning.
+func (a *App) recognizeTransferFile(ctx context.Context, request ImportRequest, file ImportFileRequest, scanned importScanFile) (ImportRequest, error) {
 	phase := a.performanceStages(ctx, "transfer_identify", "parse_path")
 	defer phase("")
 	path := file.Path
@@ -52,68 +49,29 @@ func (a *App) originalManualTransferIdentity(ctx context.Context, request Import
 	} else if request.MediaType == "tv" {
 		meta.Set("type", "电视剧")
 	}
-	initialName, initialYear := meta.Name(), meta.Text("year")
+	shareMeta, err := meta.ToDict()
+	if err != nil {
+		return request, err
+	}
 	phase("recognize_media")
-	var identityReview *APIError
-	recognized, err := a.originalCatalogRecognizeByMetaMethod(ctx, "recognize_media", meta, func(current *releasemeta.MetaObject) (json.RawMessage, error) {
-		identityReview = nil
-		nativePhase := a.performanceStages(ctx, "transfer_native_identity", "parse_recognition")
-		defer nativePhase("")
-		source := request.originalRecognitionSource
-		if source == "" {
-			source = a.effectiveRecognitionSource()
-		}
-		if source != "themoviedb" {
-			fields, e := current.ToDict()
-			if e != nil {
-				return nil, e
-			}
-			kwargs, e := originalCatalogRecognitionCallKwargs(fields, map[string]any{"source": source})
-			if e != nil {
-				return nil, e
-			}
-			return a.originalHostMediaRecognizeNative(ctx, kwargs)
-		}
-		// NameRecognize may have changed the name/year before this retry.
-		if current.Name() != initialName || current.Text("year") != initialYear {
-			return a.originalMetadataRecognizeNative(ctx, current)
-		}
-		nativePhase("directory_lookup")
-		native, err := a.directoryFileIdentity(ctx, DirectoryRule{MediaType: "mixed", Mode: request.Mode}, scanned)
+	recognized, err := a.originalCatalogRecognizeWithNameFallback(ctx, meta, func() (json.RawMessage, error) {
+		fields, err := meta.ToDict()
 		if err != nil {
-			if !manualTVRecognitionFallback(request, file, scanned, err) {
-				var review *APIError
-				if errors.As(err, &review) && review.Code == "DIRECTORY_IDENTITY_REVIEW" {
-					if err := ctx.Err(); err != nil {
-						return nil, err
-					}
-					identityReview = review
-					return nil, nil
-				}
-				return nil, err
-			}
-			fields, err := current.ToDict()
-			if err != nil {
-				return nil, err
-			}
-			kwargs, err := originalCatalogRecognitionCallKwargs(fields, map[string]any{"source": "themoviedb", "mtype": "电视剧"})
-			if err != nil {
-				return nil, err
-			}
-			return a.originalHostMediaRecognizeTMDB(ctx, kwargs)
+			return nil, err
 		}
-		nativePhase("tmdb_detail")
-		full, err := a.nativeTransferTMDBInformation(ctx, catalog.Media{ID: native.TMDBID, MediaType: native.MediaType})
-		return full.MediaInfo, err
+		return a.originalHostMediaRecognizeMethod(ctx, "recognize_media", plugins.MediaRecognizeRequest{
+			Meta: fields, ShareMeta: shareMeta, Source: request.originalRecognitionSource, EpisodeGroup: request.EpisodeGroup,
+		})
 	})
 	if err != nil {
 		return request, err
 	}
 	if !originalModuleResultTruthy(recognized) {
-		if identityReview != nil {
-			return request, &APIError{"MEDIA_NOT_FOUND", identityReview.Message, 404}
+		message := "未识别到匹配的影视，请在“手动整理”中确认影视类型并查询或填写来源编号"
+		if request.originalRecognitionSource == "themoviedb" || request.originalRecognitionSource == "" && a.effectiveRecognitionSource() == "themoviedb" {
+			message = "未识别到匹配的影视，请在“手动整理”中选择电影或电视剧类型，并查询或填写TheMovieDb编号"
 		}
-		return request, originalRecognitionMissing()
+		return request, &APIError{"MEDIA_NOT_FOUND", message, 404}
 	}
 	phase("obtain_images")
 	recognized, err = a.originalTransferObtainImages(ctx, recognized)
@@ -124,51 +82,60 @@ func (a *App) originalManualTransferIdentity(ctx context.Context, request Import
 	if err != nil {
 		return request, err
 	}
-	out := ImportRequest{MediaType: identity.MediaType, TMDBID: identity.ID, originalResolvedMedia: recognized, Files: []ImportFileRequest{file}}
+	request.MediaType, request.TMDBID, request.originalResolvedMedia = identity.MediaType, identity.ID, recognized
 	if !validMedia(identity.MediaType, identity.ID) {
 		provider := originalChatMediaProvider{Source: identity.Source, ID: identity.SourceID}
 		info, e := originalChatProviderSearchInformation(recognized, &provider, identity.MediaType)
 		if e != nil {
 			return request, e
 		}
-		out.providerIdentity, out.originalManualProvider = info.Media, true
-		out.MediaType, out.TMDBID = info.Media.MediaType, 0
+		request.providerIdentity = info.Media
+		request.originalManualProvider, request.originalDirectoryProvider = request.Manual, !request.Manual
+		request.MediaType, request.TMDBID = info.Media.MediaType, 0
 	}
-	out.Files[0].originalResolvedMeta = meta
+	file.originalResolvedMeta = meta
 	if identity.MediaType == "tv" {
-		if n := meta.Number("begin_season"); n != nil && n.IsInt64() && n.Sign() >= 0 && n.Int64() <= 1000 {
-			out.Files[0].Season = int(n.Int64())
-			out.Files[0].SeasonExplicit = true
+		// Once the provider confirms a TV series, MetaInfo defaults an
+		// omitted season to 1 for numbered episodes.
+		meta.Set("type", "电视剧")
+		seasons, e := meta.SeasonList()
+		if e != nil {
+			return request, e
+		}
+		if len(seasons) > 1 || len(seasons) == 1 && (!seasons[0].IsInt64() || seasons[0].Sign() < 0 || seasons[0].Int64() > 1000) {
+			return request, bad("DIRECTORY_NUMBERING_REVIEW", "单个视频需要明确且有效的季号，请在“手动整理”中确认")
 		}
 		episodes, e := meta.EpisodeList()
 		if e != nil {
 			return request, e
 		}
-		out.Files[0].Episodes = nil
-		for _, n := range episodes {
-			if !n.IsInt64() || n.Sign() <= 0 || n.Int64() > 9999 {
-				return request, bad("DIRECTORY_NUMBERING_REVIEW", "剧集编号超出受支持范围")
+		if !file.SeasonExplicit && file.Season == 0 && len(seasons) == 1 && (meta.Number("begin_season") != nil || len(episodes) > 0 && !scanned.isOriginalDisc()) {
+			file.Season, file.SeasonExplicit = int(seasons[0].Int64()), true
+		}
+		if len(file.Episodes) == 0 {
+			for _, n := range episodes {
+				if !n.IsInt64() || n.Sign() <= 0 || n.Int64() > 9999 {
+					return request, bad("DIRECTORY_NUMBERING_REVIEW", "剧集编号超出受支持范围")
+				}
+				file.Episodes = append(file.Episodes, int(n.Int64()))
 			}
-			out.Files[0].Episodes = append(out.Files[0].Episodes, int(n.Int64()))
 		}
 	}
-	return out, nil
+	request.Files = []ImportFileRequest{file}
+	return request, nil
 }
 
-func manualTVRecognitionFallback(request ImportRequest, file ImportFileRequest, scanned importScanFile, err error) bool {
-	if request.MediaType == "movie" || scanned.InferredMedia != nil || scanned.IdentityReason != "" {
-		return false
+func (a *App) transferRecognitionAvailable(request ImportRequest) bool {
+	settings := a.Settings()
+	if request.originalRecognitionSource != "" || a.effectiveRecognitionSource() != "themoviedb" || settings.TMDB != (TMDBConfig{}) {
+		return true
 	}
-	var api *APIError
-	if !errors.As(err, &api) || api.Code != "DIRECTORY_IDENTITY_REVIEW" {
-		return false
+	for _, plugin := range a.originalLoadedPluginSnapshot() {
+		if slices.Contains(plugin.manifest.Methods, "get_module") && plugin.mayDeclareModule("recognize_media") {
+			return true
+		}
 	}
-	return request.MediaType == "tv" || scanned.Parsed.Type == "episode" ||
-		file.originalResolvedMeta != nil && file.originalResolvedMeta.Text("type") == "电视剧"
-}
-
-func (a *App) originalManualRecognitionAvailable() bool {
-	return a.effectiveRecognitionSource() != "themoviedb" || a.originalTransferHasHandlers() || a.originalEventHasHandler(plugins.EventQuery{Kind: plugins.ChainEventKind, Type: "name.recognize"})
+	return a.originalEventHasHandler(plugins.EventQuery{Kind: plugins.ChainEventKind, Type: "name.recognize"})
 }
 
 func (a *App) originalTransferObtainImages(ctx context.Context, recognized json.RawMessage) (json.RawMessage, error) {

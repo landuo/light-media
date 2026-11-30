@@ -1119,6 +1119,33 @@ func (a *App) directoryFileIdentity(ctx context.Context, rule DirectoryRule, fil
 		return request, bad("DIRECTORY_IDENTITY_REVIEW", "NFO身份存在疑问，请在“手动整理”中选择电影或电视剧类型，并查询或填写TheMovieDb编号")
 	}
 	hint := file.InferredMedia
+	if hint == nil && a.transferRecognitionAvailable(request) {
+		if _, err := directoryLocalizedSeasonAliases(file.Parsed); err != nil {
+			return request, err
+		}
+		request.Files[0].originalResolvedMeta = file.originalResolvedMeta
+		matched, err := a.recognizeTransferFile(ctx, request, request.Files[0], file)
+		if err != nil {
+			return request, err
+		}
+		if err := validateDirectoryMediaType(rule, matched.MediaType); err != nil {
+			return matched, err
+		}
+		result := matched.Files[0]
+		if matched.MediaType == "tv" {
+			var n media.Numbering
+			if result.SeasonExplicit {
+				n.Season = &result.Season
+			}
+			n.Episodes = result.Episodes
+			if err := file.validateImportNumbering(&n); err != nil {
+				return matched, err
+			}
+		}
+		return matched, nil
+	}
+	// Existing installations without a recognition provider can still use old
+	// directory lookup cache entries and the same NFO/download hints.
 	if file.isOriginalDisc() && (hint == nil || hint.Type == "tv" && file.Numbering == nil) {
 		parsed, err := a.discReleaseIdentity(ctx, file.Path, file.originalResolvedMeta)
 		if err != nil {
@@ -1148,9 +1175,6 @@ func (a *App) directoryFileIdentity(ctx context.Context, rule DirectoryRule, fil
 		if kind == "movie" && p.Year == 0 {
 			return request, bad("DIRECTORY_IDENTITY_REVIEW", "电影文件名缺少年份，请在“手动整理”中选择电影类型，并查询或填写TheMovieDb编号")
 		}
-		if source := a.effectiveRecognitionSource(); source != "themoviedb" {
-			return a.directoryProviderIdentity(ctx, request, file, source)
-		}
 		matches, bilingual, err := a.directoryBilingualTVMatches(ctx, p)
 		if !bilingual {
 			matches, err = a.directoryTitleMatches(ctx, kind, p.Year, append([]string{p.Title}, p.AlternateTitles...), kind == "tv", false)
@@ -1170,8 +1194,8 @@ func (a *App) directoryFileIdentity(ctx context.Context, rule DirectoryRule, fil
 		}
 		numbering = p.Original
 	}
-	if rule.MediaType != "" && rule.MediaType != "mixed" && rule.MediaType != request.MediaType {
-		return request, bad("DIRECTORY_MEDIA_TYPE", "影视类型与目录规则不符")
+	if err := validateDirectoryMediaType(rule, request.MediaType); err != nil {
+		return request, err
 	}
 	if request.MediaType == "tv" {
 		if err := file.validateImportNumbering(numbering); err != nil {
@@ -1188,4 +1212,11 @@ func (a *App) directoryFileIdentity(ctx context.Context, rule DirectoryRule, fil
 		return request, fmt.Errorf("目录文件缺少有效影视身份")
 	}
 	return request, nil
+}
+
+func validateDirectoryMediaType(rule DirectoryRule, kind string) error {
+	if rule.MediaType != "" && rule.MediaType != "mixed" && rule.MediaType != kind {
+		return bad("DIRECTORY_MEDIA_TYPE", "影视类型与目录规则不符")
+	}
+	return nil
 }

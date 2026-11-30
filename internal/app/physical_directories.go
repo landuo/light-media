@@ -162,18 +162,10 @@ func (a *App) prepareManualImport(ctx context.Context, request ImportRequest) (I
 			scanned := importScanFile{Path: file.Path, Parsed: a.parseManualImportFileContext(ctx, file), InferredMedia: hint, Numbering: numbering, IdentityReason: reason, originalItem: file.originalItem, originalResolvedMeta: file.originalResolvedMeta}
 			var inferred ImportRequest
 			var err error
-			if request.Manual && (request.originalRecognitionSource != "" || a.originalManualRecognitionAvailable()) {
-				inferred, err = a.originalManualTransferIdentity(ctx, request, file, scanned)
+			if scanned.InferredMedia == nil && scanned.IdentityReason == "" && a.transferRecognitionAvailable(request) {
+				inferred, err = a.recognizeTransferFile(ctx, request, file, scanned)
 			} else {
 				inferred, err = a.directoryFileIdentity(ctx, DirectoryRule{MediaType: "mixed", Mode: request.Mode}, scanned)
-				if request.Manual && manualTVRecognitionFallback(request, file, scanned, err) {
-					matched, fallbackErr := a.originalManualTransferIdentity(ctx, request, file, scanned)
-					if fallbackErr == nil {
-						inferred, err = matched, nil
-					} else if ctx.Err() != nil {
-						err = ctx.Err()
-					}
-				}
 			}
 			if err != nil {
 				return request, err
@@ -187,6 +179,7 @@ func (a *App) prepareManualImport(ctx context.Context, request ImportRequest) (I
 			request.MediaType, request.TMDBID = inferred.MediaType, inferred.TMDBID
 			request.originalResolvedMedia = inferred.originalResolvedMedia
 			request.providerIdentity, request.originalManualProvider = inferred.providerIdentity, inferred.originalManualProvider
+			request.originalDirectoryProvider = inferred.originalDirectoryProvider
 			request.Files[i].originalResolvedMeta = inferred.Files[0].originalResolvedMeta
 			if file.Season == 0 && !file.SeasonExplicit {
 				request.Files[i].Season = inferred.Files[0].Season
