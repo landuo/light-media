@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +13,91 @@ import (
 )
 
 const spiderManDiscName = "Spider-Man.2.2004.2160p.EUR.UHD.BluRay.HEVC.Atmos.TrueHD.7.1-DiY@HDHome"
+
+func TestBlurayDiscTitleDistinguishesTitleNumberFromReleaseYear(t *testing.T) {
+	for _, sample := range []struct {
+		name, release, discTitle, searchYear, localTitle, releaseDate string
+		id                                                            int64
+	}{
+		{"literal-year", "Cold War 1994 BluRay 1080p AVC TrueHD5.1-OurBits", "Cold War 1994", "", "寒战1994", "2026-04-30", 900141},
+		{"release-year", "The.Odyssey.2026.2160p.UHD.BluRay.HEVC.TrueHD.7.1", "The Odyssey", "2026", "奥德赛", "2026-07-17", 900142},
+	} {
+		for _, mode := range []string{"monitor", "manual"} {
+			t.Run(sample.name+"/"+mode, func(t *testing.T) {
+				a, source, library := importTestApp(t)
+				ctx := t.Context()
+				disc := filepath.Join(source, sample.release)
+				importWrite(t, filepath.Join(disc, "BDMV", "STREAM", "00001.m2ts"), []byte("synthetic disc stream"))
+				importWrite(t, filepath.Join(disc, "BDMV", "index.bdmv"), []byte("synthetic disc index"))
+				importWrite(t, filepath.Join(disc, "BDMV", "META", "DL", "bdmt_eng.xml"), []byte("\ufeff"+fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<disclib xmlns="urn:BDA:bdmv;disclib" xmlns:di="urn:BDA:bdmv;discinfo">
+  <di:discinfo><di:title><di:name>%s</di:name></di:title></di:discinfo>
+</disclib>`, sample.discTitle)))
+
+				detailPath := fmt.Sprintf("/3/movie/%d", sample.id)
+				originalTitle := sample.discTitle
+				if sample.searchYear == "" {
+					originalTitle = "寒戰1994"
+				}
+				movie := fmt.Sprintf(`{"id":%d,"media_type":"movie","title":%q,"original_title":%q,"release_date":%q}`, sample.id, sample.localTitle, originalTitle, sample.releaseDate)
+				detail := movie[:len(movie)-1] + fmt.Sprintf(`,"alternative_titles":{"titles":[{"iso_3166_1":"US","title":%q}]},"genres":[],"credits":{"cast":[],"crew":[]},"external_ids":{}}`, sample.discTitle)
+				var queries []string
+				originalHostMediaInstallOwnedTransport(t, a, func(r *http.Request) (int, string) {
+					switch r.URL.Path {
+					case "/3/search/movie", "/3/search/multi", "/3/search/tv":
+						query := r.URL.Query()
+						title, year := query.Get("query"), query.Get("year")
+						queries = append(queries, fmt.Sprintf("%s %s|%s", r.URL.Path, title, year))
+						if r.URL.Path != "/3/search/tv" && title == sample.discTitle && year == sample.searchYear {
+							return http.StatusOK, `{"results":[` + movie + `]}`
+						}
+						return http.StatusOK, `{"results":[]}`
+					case detailPath:
+						return http.StatusOK, detail
+					case detailPath + "/images":
+						return http.StatusOK, `{}`
+					default:
+						t.Errorf("unexpected TMDB request: %s", r.URL.Path)
+						return http.StatusNotFound, `{}`
+					}
+				})
+
+				var got catalog.Media
+				if mode == "monitor" {
+					_, err := a.saveManagedDirectory(ctx, DirectoryRule{
+						Name: "Disc test", SourcePath: source, LibraryPath: library, MediaType: "movie", Mode: "hardlink",
+						MonitorType: "monitor", Enabled: true, IncludeExisting: true, Scraping: importFlag(false),
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					rule := a.Settings().Directories[0]
+					directoryPoll(t, a, rule)
+					directoryAge(t, a, rule, disc)
+					directoryPoll(t, a, rule)
+					observed := directoryRecognize(t, a, rule, disc)
+					if observed.State != "queued" {
+						t.Fatalf("disc did not queue: %s, TMDB queries %v", observed.Reason, queries)
+					}
+					var plan ImportPlan
+					if err := a.Store.Get(ctx, "import_plan", observed.PlanID, &plan); err != nil || len(plan.Files) != 1 || plan.Files[0].Source != disc || plan.Files[0].DirectoryDigest == "" {
+						t.Fatalf("monitor lost the whole disc: %+v, %v", plan.Files, err)
+					}
+					got = plan.Media
+				} else {
+					out, err := a.manualOrganize(ctx, manualOrganizeRequest{Paths: []string{disc}, TargetPath: library, Preview: true, Interactive: true, Scraping: importFlag(false)})
+					if err != nil || len(out.Items) != 1 || out.Failed != 0 || out.Items[0].Status != "ready" || out.Items[0].Source != disc {
+						t.Fatalf("disc preview did not resolve: %+v, TMDB queries %v, %v", out, queries, err)
+					}
+					got = out.Items[0].Media
+				}
+				if got.ID != sample.id || got.MediaType != "movie" || got.Year != 2026 || got.Title != sample.localTitle {
+					t.Fatalf("incorrect movie identity: %+v, TMDB queries %v", got, queries)
+				}
+			})
+		}
+	}
+}
 
 func TestBlurayDiscPreviewRecognizesReleaseWithoutExplicitIdentity(t *testing.T) {
 	a, source, library := importTestApp(t)

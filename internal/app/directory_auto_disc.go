@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/xml"
 	"fmt"
+	"io"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -125,13 +127,67 @@ func parseTransferDiscMeta(path string, parse func(string) (*releasemeta.MetaObj
 			return release, nil
 		}
 	}
-	return parse(path)
+	meta, err := parse(path)
+	if err != nil || meta == nil || meta.Text("type") == "电视剧" {
+		return meta, err
+	}
+	year := sourceStringValue(meta.Get("year"))
+	if meta.Name() == "" || len(year) != 4 {
+		return meta, nil
+	}
+	if title := discTitleWithParsedYear(path, meta.Name(), year); title != "" {
+		if err := meta.SetName(title); err != nil {
+			return nil, err
+		}
+		meta.Set("year", nil)
+		meta.Set("type", "电影")
+	}
+	return meta, nil
 }
 
 func (a *App) originalDiscPathMeta(ctx context.Context, path string) (*releasemeta.MetaObject, error) {
 	return parseTransferDiscMeta(path, func(p string) (*releasemeta.MetaObject, error) {
 		return a.originalTransferPathMeta(ctx, p)
 	})
+}
+
+// The disc's title can confirm that the four digits split off by MetaInfo
+// belong to the name, before matching the shortened name to another movie.
+func discTitleWithParsedYear(path, name, year string) string {
+	dir, err := importDir(filepath.Join(path, "BDMV", "META", "DL"), false)
+	if err != nil {
+		return ""
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return ""
+	}
+	want := originalHostMediaClearName(name + year)
+	const maxDiscMetadataSize = 64 << 10
+	for _, entry := range entries {
+		filename := strings.ToLower(entry.Name())
+		if !entry.Type().IsRegular() || !strings.HasPrefix(filename, "bdmt_") || !strings.HasSuffix(filename, ".xml") {
+			continue
+		}
+		file, info, err := importRegularAt(dir, filepath.Join(dir.Name(), entry.Name()))
+		if err != nil {
+			continue
+		}
+		var metadata struct {
+			XMLName xml.Name `xml:"disclib"`
+			Title   string   `xml:"discinfo>title>name"`
+		}
+		if info.Size() <= maxDiscMetadataSize {
+			err = xml.NewDecoder(io.LimitReader(file, maxDiscMetadataSize)).Decode(&metadata)
+		}
+		file.Close()
+		title := strings.TrimSpace(metadata.Title)
+		if err == nil && strings.HasSuffix(title, year) && originalHostMediaClearName(title) == want {
+			return title
+		}
+	}
+	return ""
 }
 
 // A disc's release name has no video extension. Use the same path metadata
