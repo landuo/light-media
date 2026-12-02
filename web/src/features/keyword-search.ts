@@ -1,5 +1,13 @@
 import { APIError, searchStream } from '../api.ts';
 import { boundedRead } from './bounded-read.ts';
+
+// The server owns the 15-second search budget and always closes the stream
+// with a terminal frame, including partial results. This browser watchdog must
+// outlive that budget plus request/response latency: when both timers start at
+// 15 seconds, a slow link cancels the response just before the terminal frame
+// arrives and turns usable results into a timeout error.
+const keywordSearchWatchdog = 20000;
+
 export async function keywordResourceSearch(
   body: Record<string, any>,
   signal: AbortSignal,
@@ -19,7 +27,7 @@ export async function keywordResourceSearch(
       }
       throw error;
     }
-  }, signal, 15000);
+  }, signal, keywordSearchWatchdog);
 }
 export function resourceTitleQuery(title: string, fallback = '') {
   const clean = title

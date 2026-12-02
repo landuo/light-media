@@ -93,7 +93,14 @@ test('release title is only a suggested catalog query, never an automatically se
 });
 
 test('browser keyword deadline preserves complete frames even when the transport never closes', async (t) => {
-  for (const scenario of ['timeout', 'unconfirmed filter', 'no frame', 'cancel', 'complete']) {
+  for (const scenario of [
+    'timeout',
+    'unconfirmed filter',
+    'no frame',
+    'cancel',
+    'complete',
+    'late complete',
+  ]) {
     await t.test(scenario, async (t) => {
       t.mock.timers.enable({ apis: ['setTimeout'] });
       const original = globalThis.fetch;
@@ -136,7 +143,14 @@ test('browser keyword deadline preserves complete frames even when the transport
       await (scenario === 'no frame' ? opened.promise : published.promise);
       t.mock.timers.tick(14999);
       assert.equal(network.aborted, false);
-      if (scenario === 'complete') {
+      if (scenario === 'complete' || scenario === 'late complete') {
+        if (scenario === 'late complete') {
+          // A remote browser or reverse proxy can deliver the terminal frame
+          // after the server's 15-second budget. Cancelling it here would turn
+          // usable partial results into a timeout error.
+          t.mock.timers.tick(501);
+          assert.equal(network.aborted, false, 'watchdog outlives the server budget');
+        }
         const final = { ...initial, sites: [{ id: 'fast', status: 'ok', count: 1 }] };
         send('complete', final);
         assert.deepEqual(await search, final);
@@ -150,7 +164,7 @@ test('browser keyword deadline preserves complete frames even when the transport
         assert.equal(network.reason, user.signal.reason);
         assert.deepEqual(snapshots, [initial]);
       } else {
-        t.mock.timers.tick(1);
+        t.mock.timers.tick(5001);
         await assert.rejects(search, (error) => {
           assert.equal(error.code, 'search_wait_timeout');
           assert.match(

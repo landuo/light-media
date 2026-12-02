@@ -109,7 +109,9 @@ func (a *App) streamSearch(w http.ResponseWriter, r *http.Request) {
 
 // Leave time inside the caller's 15 seconds to encode and flush the final
 // cumulative result on a NAS. A slow progress write must never stop collection.
-const keywordDeliveryReserve = 500 * time.Millisecond
+// Keep a full second: a remote browser, a reverse proxy or a loaded NAS can
+// otherwise receive the terminal frame after the caller's own deadline.
+const keywordDeliveryReserve = time.Second
 
 func streamKeywordResults(ctx context.Context, deadline time.Time, progress func(SearchOutput), search func(context.Context) (SearchOutput, error)) (SearchOutput, error) {
 	var latest atomic.Pointer[SearchOutput]
