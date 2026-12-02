@@ -1,0 +1,93 @@
+{
+  "date": "2026-12-02",
+  "authorization": "用户明确要求部署到 NAS 并推送到远程 main。",
+  "scope": "关键词资源搜索终帧投递修复：浏览器 watchdog 20 秒、服务端终帧预留 1 秒，重建 web/dist。未修改插件、站点、下载器、订阅或媒体库配置。",
+  "source_commit": "14c84d40a472245a897c431ced2159040bc86198",
+  "remote_main": "14c84d40a472245a897c431ced2159040bc86198",
+  "remote_push": "eed28f10..14c84d40 HEAD -> main",
+  "previous": {
+    "version": "0.58.69",
+    "build": "nas-manual-eed28f10",
+    "image": "light-media-nas:0.58.69",
+    "image_id": "sha256:dbeb3da54eda06139226ef2be926797397f139f0fbc41d7d8b938b242373b845",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.69",
+    "binary_sha256": "0c3fe9b6639d71d531b45b3e5a0c69e62de9961614d31ed2b34b9de12de5adf7"
+  },
+  "deployed": {
+    "version": "0.58.70",
+    "build": "nas-manual-14c84d40",
+    "image": "light-media-nas:0.58.70",
+    "image_id": "sha256:b2e636aa80293fd9c4a4ae2fe2fe41f749de918c8df8a34900295b54ed76befc",
+    "image_created": "2026-12-02T10:28:03.501789266+08:00",
+    "image_platform": "linux/arm64",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.70",
+    "binary_size": 78446754,
+    "binary_sha256": "2a8ce94c5c7825302a88efdd818f2e55bff39f4f2936cc77358f9e0fde2e9b2e",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.70 -X light-media/internal/app.buildID=nas-manual-14c84d40\" -o light-media-server-0.58.70 ./cmd/server"
+  },
+  "host": {
+    "address": "192.168.8.129",
+    "hostname": "FN-EVO4",
+    "architecture": "aarch64",
+    "container": "light-media",
+    "container_status": "running",
+    "container_started_at": "2026-12-02T02:28:42.336121925Z",
+    "network_mode": "host",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml"
+  },
+  "health": {
+    "status": "ok",
+    "version": "0.58.70",
+    "build": "nas-manual-14c84d40",
+    "automation": "running",
+    "sample_latency_seconds": [1.348242, 0.077366, 0.079724],
+    "note": "部署前 11.79 秒样本是在资源搜索和刷流同时运行的高负载下取得，不能作为性能对照。"
+  },
+  "state_after": {
+    "plugins_loaded": 19,
+    "plugins_enabled": 14,
+    "plugin_jobs": 18,
+    "subscriptions_active": 6,
+    "directory_states": {
+      "动漫": {"imported": 267},
+      "国漫": {"imported": 58},
+      "电影": {"imported": 57},
+      "电视剧": {"complete": 2, "imported": 498}
+    },
+    "startup_reconcile": {
+      "ran_at": "2026-12-02T02:30:55.849987892Z",
+      "examined": 882,
+      "candidates": 7,
+      "released": 0,
+      "skipped": 7,
+      "states": {"baseline": 7, "complete": 2, "imported": 873},
+      "note": "7 个 baseline 项因 older than window 跳过；released=0，未写媒体库。"
+    },
+    "startup_transient": "02:29:43 插件宿主初始化期间出现一次读取插件命令/API/定时服务的失败日志，随后命令菜单元数据已准备；19 个插件、18 个调度项恢复，刷流任务已实际执行。"
+  },
+  "served_assets": {
+    "entry": "http://192.168.8.129:3120/",
+    "index": "assets/index-Bw71s8-O.js",
+    "keyword_chunk": "assets/KeywordResources-D3iPYjYI.js",
+    "watchdog_ms": 20000,
+    "verified": "LAN 入口实际返回新 index；共享 chunk 含 U=2e4，关键词 chunk 含 search_wait_timeout。"
+  },
+  "backups": {
+    "compose": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-keyword-search-watchdog-0.58.70",
+    "previous_binary": "/var/cache/light-media/light-media-server-0.58.69",
+    "previous_image": "light-media-nas:0.58.69"
+  },
+  "other_containers": {
+    "unchanged": true,
+    "sample": ["qb Up 5 days", "transmission Up 6 days", "memos Up 6 days", "vaultwarden Up 6 days (healthy)"]
+  },
+  "external_entry": "本次未从当前网络验证 https://server.accidia.top:28443/light-media/（请求超时，出口解析到 198.18.0.73）；反向代理配置未改动，LAN 入口已实际核对。",
+  "rollback": "恢复 compose.yaml.before-keyword-search-watchdog-0.58.70 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；0.58.69 二进制和镜像均保留。",
+  "checks": {
+    "web_tests": "667 passed / 0 failed",
+    "go_app_tests": "go test ./internal/app passed",
+    "embed_tests": "go test ./web passed",
+    "build": "go build ./... passed",
+    "vet": "go vet ./internal/app passed"
+  }
+}
