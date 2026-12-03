@@ -51,10 +51,10 @@ func TestKeywordPagesDedupeBeforeEvaluationAndRetainOtherSites(t *testing.T) {
 	for i := range rows {
 		rows[i] = sites.Resource{ID: strconv.Itoa(i), SiteID: "one", Title: "Demo.2024." + strconv.Itoa(i)}
 	}
-	first := page.evaluate(context.Background(), a, Policy{}, rows)
+	first := page.evaluate(context.Background(), a, rows)
 	other := rows[0]
 	other.SiteID = "two"
-	second := page.evaluate(context.Background(), a, Policy{}, append(rows, other))
+	second := page.evaluate(context.Background(), a, append(rows, other))
 	if len(early) != 16 || len(first) != 2 || len(second) != 1 || second[0].Resource.SiteID != "two" || page.total != 19 {
 		t.Fatalf("early=%d, first=%d, second=%+v, total=%d", len(early), len(first), second, page.total)
 	}

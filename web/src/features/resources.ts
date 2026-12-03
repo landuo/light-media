@@ -8,11 +8,6 @@ export type Candidate = {
 };
 // A raw keyword search does not need a media identity before downloading. Keep
 // unrelated parsing and user-rule explanations visible in that context.
-export function resourceReviewReasons(candidate: Candidate | undefined, showIdentityReview = true) {
-  return (candidate?.reasons || []).filter(
-    (reason) => showIdentityReview || reason !== 'media_identity_required',
-  );
-}
 export type ResourceFilters = {
   text: string;
   site: string | string[];
@@ -125,8 +120,10 @@ export function groupResources(items: Candidate[]) {
   const groups = new Map<string, Candidate[]>();
   for (const c of items) {
     const r = c.resource;
-    // Only the same release title, size and episode range can share a card.
-    // Unknown sizes stay independent: no guessed cross-site identity.
+    // MoviePilot groups by meta_info identity: name + resource_pix + edition +
+    // resource_team + season_episode + size. The native release carries no
+    // edition, so title, size, season/episode, resolution, codec, source and
+    // release group stand in for it. Unknown sizes stay independent.
     const key =
       r.size > 0
         ? [
@@ -134,6 +131,10 @@ export function groupResources(items: Candidate[]) {
             r.size,
             c.season || 0,
             (c.episodes || []).join(','),
+            String(r.resolution || ''),
+            String(r.codec || ''),
+            String(r.source || ''),
+            resourceGroup(c),
           ].join('|')
         : candidateKey(c);
     const group = groups.get(key);

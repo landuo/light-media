@@ -13,7 +13,6 @@ defineProps<{
   downloads: Record<string, string>;
   selected: string[];
   mediaTitle?: string;
-  showIdentityReview?: boolean;
   hasCandidates: boolean;
   loading: boolean;
 }>();
@@ -46,7 +45,6 @@ defineEmits<{
       :downloads="downloads"
       :selected="selected"
       :media-title="mediaTitle"
-      :show-identity-review="showIdentityReview"
       @download="$emit('download', $event)"
       @select="$emit('select', $event)"
     />
@@ -61,14 +59,17 @@ defineEmits<{
       :downloads="downloads"
       :selected="selected"
       :media-title="mediaTitle"
-      :show-identity-review="showIdentityReview"
       @download="$emit('download', $event)"
       @select="$emit('select', $event)"
     />
   </VCard>
-  <div v-else-if="loading" :class="view === 'card' ? 'release-grid' : 'resource-list'" aria-hidden="true">
+  <div
+    v-else-if="loading"
+    :class="view === 'card' ? 'release-grid' : 'resource-list'"
+    aria-hidden="true"
+  >
     <VSkeletonLoader
-      v-for="index in (view === 'card' ? 6 : 3)"
+      v-for="index in view === 'card' ? 6 : 3"
       :key="index"
       :type="view === 'card' ? 'article, actions' : 'list-item-avatar-two-line'"
     />
@@ -76,7 +77,9 @@ defineEmits<{
   <div v-else class="empty-state resource-empty">
     <VIcon icon="mdi-file-search-outline" size="64" color="grey-lighten-1" />
     <h3>{{ hasCandidates ? '没有符合筛选条件的资源' : '没有搜索到资源' }}</h3>
-    <VBtn v-if="hasCandidates" color="primary" variant="text" @click="$emit('clear')">清空筛选</VBtn>
+    <VBtn v-if="hasCandidates" color="primary" variant="text" @click="$emit('clear')"
+      >清空筛选</VBtn
+    >
   </div>
   <VBtn
     v-if="hasCandidates"

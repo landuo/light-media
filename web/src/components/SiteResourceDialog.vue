@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { api, bytes, date, errorText, friendly, label, toast } from '../api';
-import { candidateKey, resourceReviewReasons, type Candidate } from '../features/resources';
+import { candidateKey, type Candidate } from '../features/resources';
 import ResourceCard from './ResourceCard.vue';
 import AddDownloadDialog from './AddDownloadDialog.vue';
 import AppIcon from './AppIcon.vue';
@@ -134,16 +134,11 @@ onUnmounted(() => {
                     type="checkbox"
                     :aria-label="'选择 ' + candidate.resource.title"
                     :checked="selected.includes(candidateKey(candidate))"
-                    :disabled="!candidate.accepted && !candidate.needs_confirmation"
                     @change="select(candidate)"
                   />
                 </td>
                 <td class="resource-title-cell">
-                  <button
-                    class="resource-title"
-                    :disabled="!candidate.accepted && !candidate.needs_confirmation"
-                    @click="open(candidate)"
-                  >
+                  <button class="resource-title" @click="open(candidate)">
                     {{ candidate.resource.title }}
                   </button>
                   <p v-if="candidate.resource.subtitle">{{ candidate.resource.subtitle }}</p>
@@ -172,10 +167,6 @@ onUnmounted(() => {
                       label(downloaded[candidateKey(candidate)])
                     }}</span>
                   </div>
-                  <details v-if="resourceReviewReasons(candidate, false).length">
-                    <summary>{{ candidate.accepted ? '资源信息' : '不符合搜索规则' }}</summary>
-                    <p>{{ resourceReviewReasons(candidate, false).map(friendly).join('；') }}</p>
-                  </details>
                 </td>
                 <td>{{ date(candidate.resource.published_at) }}</td>
                 <td>{{ candidate.resource.size > 0 ? bytes(candidate.resource.size) : '未知' }}</td>
@@ -197,7 +188,6 @@ onUnmounted(() => {
                     class="icon-button"
                     :aria-label="'下载 ' + candidate.resource.title"
                     title="下载"
-                    :disabled="!candidate.accepted && !candidate.needs_confirmation"
                     @click="open(candidate)"
                   >
                     <AppIcon name="download" />
@@ -215,7 +205,6 @@ onUnmounted(() => {
             :names="names"
             :downloads="downloaded"
             :selected="selected"
-            :show-identity-review="false"
             @select="select"
             @download="open"
           />

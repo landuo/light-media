@@ -6,7 +6,6 @@ import {
   APIError,
   action,
   ui,
-  emptyPolicy,
   bytes,
   label,
   date,
@@ -24,11 +23,9 @@ import {
   groupResources,
   promotionKind,
   promotionRemaining,
-  resourceReviewReasons,
   suggestedDownloadEpisodes,
   type Candidate,
 } from '../features/resources';
-import Policy from './Policy.vue';
 import AppIcon from './AppIcon.vue';
 import ResourceFilterBar from './ResourceFilterBar.vue';
 import ResourceSearchResults from './ResourceSearchResults.vue';
@@ -51,7 +48,6 @@ const query = ref(params.get('query') || ''),
   receivedFinalResult = ref(false),
   initialized = ref(false),
   selectedSites = ref<string[]>([]),
-  policy = ref(emptyPolicy()),
   filters = ref(emptyResourceFilters()),
   view = ref(localStorage.getItem('light-media.resource-view') || 'card'),
   sort = ref('default'),
@@ -79,9 +75,7 @@ const names = computed<Record<string, string>>(() =>
   ),
   groups = computed(() => groupResources(filtered.value));
 const eligible = computed(() =>
-    (view.value === 'card' ? groups.value.map((g) => g[0]!) : filtered.value).filter(
-      (c) => c.accepted || c.needs_confirmation,
-    ),
+    view.value === 'card' ? groups.value.map((g) => g[0]!) : filtered.value,
   ),
   allSelected = computed(
     () =>
@@ -92,7 +86,9 @@ function setView(value: string) {
   view.value = value;
   localStorage.setItem('light-media.resource-view', value);
 }
-onActivated(() => { view.value = localStorage.getItem('light-media.resource-view') || 'card'; });
+onActivated(() => {
+  view.value = localStorage.getItem('light-media.resource-view') || 'card';
+});
 function options(key: string) {
   return [...new Set(candidates.value.map((c) => String(c.resource[key] || 'unknown')))].sort();
 }
@@ -154,7 +150,6 @@ async function search() {
       query: query.value.trim(),
       site_ids: selectedSites.value,
       page: page.value,
-      policy: policy.value,
     }),
   );
   try {
@@ -249,24 +244,19 @@ onUnmounted(() => {
   </div>
   <section v-if="searchOptionsOpen" class="panel">
     <form class="search-field resource-keyword-form" @submit.prevent="submitSearch">
-      <VTextField v-model="query" label="搜索资源关键词" density="compact" enterkeyhint="search" required /><button
-        class="primary"
-      >
-        搜索
-      </button>
+      <VTextField
+        v-model="query"
+        label="搜索资源关键词"
+        density="compact"
+        enterkeyhint="search"
+        required
+      /><button class="primary">搜索</button>
     </form>
     <div class="site-selector">
-      <label
-        v-for="s in enabledSites"
-        :key="s.id"
-        class="check"
+      <label v-for="s in enabledSites" :key="s.id" class="check"
         ><input v-model="selectedSites" type="checkbox" :value="s.id" />{{ s.name || s.id }}</label
       >
     </div>
-    <details>
-      <summary>搜索规则</summary>
-      <Policy :model="policy" />
-    </details>
     <div class="button-row">
       <button
         class="primary"
@@ -333,7 +323,6 @@ onUnmounted(() => {
       :names="names"
       :downloads="downloaded"
       :selected="selected"
-      :show-identity-review="false"
       :has-candidates="!!candidates.length"
       :loading="loading"
       @update:view="setView"

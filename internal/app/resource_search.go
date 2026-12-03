@@ -6,12 +6,13 @@ import (
 	"strings"
 
 	"light-media/internal/catalog"
-	"light-media/internal/decision"
 	"light-media/internal/media"
 	"light-media/internal/sites"
 )
 
-// Keyword search applies resource filters without inventing a TMDB identity.
+// Keyword resource search mirrors MoviePilot's /api/v1/search/title: the site
+// rows are returned as-is, without resource filter rules. Rule groups only
+// apply where MoviePilot applies them (priority rule groups / subscribe chain).
 // Directory organization performs the separate media recognition step.
 func (a *App) searchResources(ctx context.Context, in SearchRequest) (SearchOutput, error) {
 	ctx, stop := context.WithTimeout(ctx, interactiveSearchBudget)
@@ -20,7 +21,6 @@ func (a *App) searchResources(ctx context.Context, in SearchRequest) (SearchOutp
 	if err != nil {
 		return SearchOutput{}, err
 	}
-	in.Policy.FilterParams = snapshotAdditionalFilter(in.Policy.FilterParams).params
 	in.Query = strings.TrimSpace(in.Query)
 	if in.Query == "" || len([]rune(in.Query)) > 200 || strings.ContainsAny(in.Query, "\x00\r\n") {
 		return SearchOutput{}, bad("INVALID_QUERY", "请输入200字以内的资源关键词")
@@ -30,9 +30,6 @@ func (a *App) searchResources(ctx context.Context, in SearchRequest) (SearchOutp
 	}
 	if in.Page < 1 || in.Page > 500 || len(in.SiteIDs) > 128 {
 		return SearchOutput{}, bad("INVALID_SEARCH", "搜索页码或站点范围无效")
-	}
-	if err := validateSubscriptionPolicy(in.Policy); err != nil {
-		return SearchOutput{}, err
 	}
 	out := SearchOutput{Candidates: []Candidate{}, Sites: []SiteStatus{}, WorkflowID: a.workflow(ctx, in.WorkflowID, catalog.Media{}), CachedAt: now()}
 	fetch := func(siteCtx context.Context, config SiteConfig, page int) (sites.SearchResult, error) {
@@ -63,7 +60,7 @@ func (a *App) searchResources(ctx context.Context, in SearchRequest) (SearchOutp
 			// event, preserving its real site status and elapsed time.
 			siteCtx = context.WithValue(siteCtx, originalResourcePageProgressKey{}, originalResourcePageProgress(func(_ SiteConfig, accumulated sites.SearchResult, finished bool) {
 				if !finished && len(accumulated.Resources) > published {
-					if candidates := page.evaluate(siteCtx, a, in.Policy, accumulated.Resources[published:]); len(candidates) != 0 {
+					if candidates := page.evaluate(siteCtx, a, accumulated.Resources[published:]); len(candidates) != 0 {
 						emit(candidates)
 					}
 					published = len(accumulated.Resources)
@@ -73,13 +70,13 @@ func (a *App) searchResources(ctx context.Context, in SearchRequest) (SearchOutp
 		} else {
 			result, err = in.resourceBatch.site(siteCtx, config)
 		}
-		candidates := page.evaluate(siteCtx, a, in.Policy, result.Resources[published:])
+		candidates := page.evaluate(siteCtx, a, result.Resources[published:])
 		return siteSearchOutput{status: a.searchStatus(siteCtx, config.ID, page.total, err, 0), candidates: candidates}
 	})
 	if err != nil {
 		return out, err
 	}
-	a.log("INFO", "sites", "keyword_search_completed", "关键词搜索完成，资源筛选规则已应用；影视身份由整理流程单独识别", out.WorkflowID, "")
+	a.log("INFO", "sites", "keyword_search_completed", "关键词搜索完成，按 MoviePilot 资源搜索语义返回全部站点结果；影视身份由下载与整理流程单独识别", out.WorkflowID, "")
 	return out, nil
 }
 
@@ -91,11 +88,10 @@ type keywordCandidatePage struct {
 	total int
 }
 
-func (page *keywordCandidatePage) evaluate(ctx context.Context, a *App, policy Policy, resources []sites.Resource) []Candidate {
+func (page *keywordCandidatePage) evaluate(ctx context.Context, a *App, resources []sites.Resource) []Candidate {
 	// Keep most of a large result page if its last titles take us past the deadline.
 	const batchSize = 16
 	candidates := make([]Candidate, 0, min(batchSize, len(resources)))
-	native := decision.NativePolicy(decisionPolicy(policy))
 	for _, resource := range resources {
 		if ctx.Err() != nil {
 			break
@@ -112,11 +108,10 @@ func (page *keywordCandidatePage) evaluate(ctx context.Context, a *App, policy P
 			candidates = make([]Candidate, 0, batchSize)
 		}
 		season, episodes := a.resourceNumberingSuggestionContext(ctx, resource.Title)
-		choice := decision.EvaluateResourceContext(ctx, resource, native)
-		if choice.Accepted {
-			choice.Reasons = append(choice.Reasons, "media_identity_required")
-		}
-		candidates = append(candidates, Candidate{Resource: resource, Accepted: choice.Accepted, NeedsConfirmation: choice.Accepted, Reasons: choice.Reasons, Season: season, Episodes: episodes})
+		// MoviePilot's resource search returns every torrent the site listed; a
+		// rejected row is dropped by its rule groups rather than annotated. The
+		// season/episode pair stays a syntax-only hint for the download dialog.
+		candidates = append(candidates, Candidate{Resource: resource, Accepted: true, Reasons: []string{}, Season: season, Episodes: episodes})
 		page.total++
 	}
 	return candidates
@@ -166,11 +161,7 @@ func (a *App) browseManagedSiteResources(ctx context.Context, key, query string,
 	out.Sites = append(out.Sites, a.searchStatus(ctx, key, len(result.Resources), err, 0))
 	for _, resource := range result.Resources {
 		season, episodes := a.resourceNumberingSuggestionContext(ctx, resource.Title)
-		choice := decision.EvaluateResource(resource, decision.Policy{})
-		if choice.Accepted {
-			choice.Reasons = append(choice.Reasons, "media_identity_required")
-		}
-		out.Candidates = append(out.Candidates, Candidate{Resource: resource, Accepted: choice.Accepted, NeedsConfirmation: choice.Accepted, Reasons: choice.Reasons, Season: season, Episodes: episodes})
+		out.Candidates = append(out.Candidates, Candidate{Resource: resource, Accepted: true, Reasons: []string{}, Season: season, Episodes: episodes})
 	}
 	return out, nil
 }

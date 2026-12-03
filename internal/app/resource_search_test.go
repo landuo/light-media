@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,7 +27,7 @@ func keywordFixtureListing(fragments ...string) string {
 	return header + rows + "</table>"
 }
 
-func TestKeywordResourceHTTPListingAppliesPolicyWithoutIdentity(t *testing.T) {
+func TestKeywordResourceListingReturnsEverySiteRowWithoutRuleFiltering(t *testing.T) {
 	a := newTestApp(t)
 	fragments := []string{}
 	for i, row := range []struct {
@@ -48,7 +47,7 @@ func TestKeywordResourceHTTPListingAppliesPolicyWithoutIdentity(t *testing.T) {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.URL.Path != "/torrents.php" {
-			t.Errorf("policy search fetched private material: %s", r.URL.Path)
+			t.Errorf("keyword search fetched private material: %s", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
@@ -56,28 +55,19 @@ func TestKeywordResourceHTTPListingAppliesPolicyWithoutIdentity(t *testing.T) {
 	}))
 	defer site.Close()
 	workflowConfigure(t, a, site.URL, "http://127.0.0.1:1")
-	out, e := a.searchResources(context.Background(), SearchRequest{Query: "arbitrary keyword", Policy: Policy{Include: "WEB-DL", Resolution: "2160p", FreeOnly: true, Exclude: "CAM"}})
+	// MoviePilot's resource search never applies resource rules: the same rows
+	// come back even when the request carries a subscription policy.
+	out, e := a.searchResources(context.Background(), SearchRequest{Query: "arbitrary keyword", Policy: Policy{Include: "WEB-DL", Resolution: "2160p", FreeOnly: true, Exclude: "CAM", MinSeeders: 99}})
 	if e != nil || len(out.Candidates) != 5 {
-		t.Fatalf("raw policy search: %+v %v", out, e)
+		t.Fatalf("raw listing: %+v %v", out, e)
 	}
-	reasons := map[string]string{"1": "", "2": "resolution_mismatch", "3": "include_not_matched", "4": "excluded_by_pattern", "5": "free_promotion_not_confirmed"}
 	for _, candidate := range out.Candidates {
-		reason, ok := reasons[candidate.Resource.ID]
-		if !ok {
-			t.Fatal("unexpected resource", candidate.Resource.ID)
-		}
-		if reason == "" {
-			if !candidate.Accepted || !candidate.NeedsConfirmation {
-				t.Fatal("matching resource not accepted", candidate)
-			}
-			continue
-		}
-		if candidate.Accepted || candidate.NeedsConfirmation || !slices.Contains(candidate.Reasons, reason) {
-			t.Fatalf("policy failure became downloadable: %+v want=%s", candidate, reason)
+		if !candidate.Accepted || candidate.NeedsConfirmation || len(candidate.Reasons) != 0 {
+			t.Fatalf("resource search annotated a row with rule state: %+v", candidate)
 		}
 	}
-	if out.Candidates[0].Resource.ID != "1" || requests.Load() != 1 {
-		t.Fatal("accepted-first sorting/private material", out.Candidates, requests.Load())
+	if requests.Load() != 1 {
+		t.Fatal("keyword search repeated the listing request", requests.Load())
 	}
 	var count int
 	count = countRecordKinds(t, a.Store.DB, "intent", "native_download", "material_blob")
@@ -124,8 +114,11 @@ func TestKeywordResourceSearchDoesNotInventIdentityOrFetchPrivateMaterial(t *tes
 	if err != nil || len(result.Candidates) != 1 {
 		t.Fatalf("keyword search failed %+v %v", result, err)
 	}
-	if !result.Candidates[0].NeedsConfirmation || result.Candidates[0].Reasons[0] != "media_identity_required" || requests.Load() != 1 {
-		t.Fatal("search asserted identity or fetched metainfo", result)
+	if !result.Candidates[0].Accepted || result.Candidates[0].NeedsConfirmation || len(result.Candidates[0].Reasons) != 0 || requests.Load() != 1 {
+		t.Fatal("search asserted identity or attached rule state", result)
+	}
+	if result.Candidates[0].Season != 0 || len(result.Candidates[0].Episodes) != 0 {
+		t.Fatal("search invented an episode scope for a movie title", result.Candidates[0])
 	}
 	var intents, blobs int
 	a.Store.DB.QueryRow(`SELECT count(*) FROM downloadhistory WHERE 1=1`).Scan(&intents)

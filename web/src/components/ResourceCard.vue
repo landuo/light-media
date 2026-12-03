@@ -6,19 +6,17 @@ import { VDialog } from 'vuetify/components/VDialog';
 import { VIcon } from 'vuetify/components/VIcon';
 import AppIcon from './AppIcon.vue';
 import { resourceTitleQuery } from '../features/keyword-search';
-import { bytes, date, friendly, label } from '../api';
+import { bytes, date, label } from '../api';
 import {
   candidateKey,
   promotionKind,
   promotionRemaining,
-  resourceReviewReasons,
   resourceGroup,
   type Candidate,
 } from '../features/resources';
 const props = defineProps<{
   layout?: string;
   mediaTitle?: string;
-  showIdentityReview?: boolean;
   candidates: Candidate[];
   names: Record<string, string>;
   downloads: Record<string, string>;
@@ -26,13 +24,17 @@ const props = defineProps<{
 }>();
 const first = computed(() => props.candidates[0]!);
 const title = computed(() => props.mediaTitle || resourceTitleQuery(first.value.resource.title));
-const siteName = computed(() => props.names[first.value.resource.site_id] || first.value.resource.site_id);
-const siteIconFailed = ref(false);
-watch(() => first.value.resource.site_id, () => { siteIconFailed.value = false; });
-const moreSources = ref(false);
-const reviewReasons = computed(() =>
-  resourceReviewReasons(props.candidates[0], props.showIdentityReview !== false),
+const siteName = computed(
+  () => props.names[first.value.resource.site_id] || first.value.resource.site_id,
 );
+const siteIconFailed = ref(false);
+watch(
+  () => first.value.resource.site_id,
+  () => {
+    siteIconFailed.value = false;
+  },
+);
+const moreSources = ref(false);
 const emit = defineEmits<{ download: [candidate: Candidate]; select: [candidate: Candidate] }>();
 function downloadSource(candidate: Candidate) {
   moreSources.value = false;
@@ -68,20 +70,11 @@ function relativeDate(value: string) {
       'is-downloaded': downloads[candidateKey(first)],
       'list-layout': layout === 'list',
     }"
-    :tabindex="candidates[0]!.accepted || candidates[0]!.needs_confirmation ? 0 : -1"
+    tabindex="0"
     :aria-label="'下载资源 ' + candidates[0]!.resource.title"
-    @click="
-      (candidates[0]!.accepted || candidates[0]!.needs_confirmation) &&
-      $emit('download', candidates[0]!)
-    "
-    @keydown.enter.self="
-      (candidates[0]!.accepted || candidates[0]!.needs_confirmation) &&
-      $emit('download', candidates[0]!)
-    "
-    @keydown.space.self.prevent="
-      (candidates[0]!.accepted || candidates[0]!.needs_confirmation) &&
-      $emit('download', candidates[0]!)
-    "
+    @click="$emit('download', candidates[0]!)"
+    @keydown.enter.self="$emit('download', candidates[0]!)"
+    @keydown.space.self.prevent="$emit('download', candidates[0]!)"
   >
     <span :class="['promo', promotionKind(first.resource)]">{{ promotion(first.resource) }}</span>
     <div class="release-heading">
@@ -99,7 +92,6 @@ function relativeDate(value: string) {
           type="checkbox"
           :aria-label="'选择 ' + first.resource.title"
           :checked="selected.includes(candidateKey(first))"
-          :disabled="!first.accepted && !first.needs_confirmation"
           @change="$emit('select', first)"
       /></label>
       <span class="site-name" :title="siteName">
@@ -115,13 +107,25 @@ function relativeDate(value: string) {
         {{ siteName }}
       </span>
       <span class="release-counts">
-        <span class="green" title="做种人数"><VIcon icon="mdi-arrow-up" size="16" />{{ first.resource.seeders >= 0 ? first.resource.seeders : '未知' }}</span>
-        <span v-if="first.resource.leechers !== 0" class="peers" title="下载人数"><VIcon icon="mdi-arrow-down" size="16" />{{ first.resource.leechers >= 0 ? first.resource.leechers : '未知' }}</span>
+        <span class="green" title="做种人数"
+          ><VIcon icon="mdi-arrow-up" size="16" />{{
+            first.resource.seeders >= 0 ? first.resource.seeders : '未知'
+          }}</span
+        >
+        <span v-if="first.resource.leechers !== 0" class="peers" title="下载人数"
+          ><VIcon icon="mdi-arrow-down" size="16" />{{
+            first.resource.leechers >= 0 ? first.resource.leechers : '未知'
+          }}</span
+        >
       </span>
     </div>
     <p class="release-title" :title="first.resource.title">{{ first.resource.title }}</p>
-    <p v-if="first.resource.subtitle" class="release-description" :title="first.resource.subtitle">{{ first.resource.subtitle }}</p>
-    <p v-if="first.resource.published_at" class="hint"><AppIcon name="clock" />{{ relativeDate(first.resource.published_at) }}</p>
+    <p v-if="first.resource.subtitle" class="release-description" :title="first.resource.subtitle">
+      {{ first.resource.subtitle }}
+    </p>
+    <p v-if="first.resource.published_at" class="hint">
+      <AppIcon name="clock" />{{ relativeDate(first.resource.published_at) }}
+    </p>
     <div class="tags">
       <span v-if="first.resource.source" class="quality-source">{{ first.resource.source }}</span>
       <span v-if="first.resource.resolution" class="quality-resolution">{{
@@ -138,12 +142,6 @@ function relativeDate(value: string) {
         label(downloads[candidateKey(first)])
       }}</span>
     </div>
-    <details v-if="reviewReasons.length" class="release-review" @click.stop @keydown.stop>
-      <summary :class="first.needs_confirmation ? 'warning' : 'hint'">
-        {{ first.accepted ? '匹配详情' : first.needs_confirmation ? '需要核对' : '不符合当前规则' }}
-      </summary>
-      <p>{{ reviewReasons.map(friendly).join('；') }}</p>
-    </details>
     <div class="release-actions" @click.stop @keydown.stop>
       <VBtn
         v-if="candidates.length > 1"
@@ -153,7 +151,8 @@ function relativeDate(value: string) {
         size="small"
         variant="text"
         @click="moreSources = true"
-      >更多来源 ({{ candidates.length - 1 }})</VBtn>
+        >更多来源 ({{ candidates.length - 1 }})</VBtn
+      >
       <span class="release-size">{{
         first.resource.size > 0 ? bytes(first.resource.size) : '体积未知'
       }}</span>
@@ -173,15 +172,28 @@ function relativeDate(value: string) {
     <VCard>
       <VCardTitle class="source-heading">
         <span>其他来源</span>
-        <VBtn icon="mdi-close" size="small" variant="text" aria-label="关闭其他来源" @click="moreSources = false" />
+        <VBtn
+          icon="mdi-close"
+          size="small"
+          variant="text"
+          aria-label="关闭其他来源"
+          @click="moreSources = false"
+        />
       </VCardTitle>
       <VCardText class="source-list">
-        <div v-for="candidate in candidates.slice(1)" :key="candidateKey(candidate)" class="source-row">
+        <div
+          v-for="candidate in candidates.slice(1)"
+          :key="candidateKey(candidate)"
+          class="source-row"
+        >
           <span class="source-summary">
             <strong>{{ names[candidate.resource.site_id] || candidate.resource.site_id }}</strong>
             <small>
-              {{ promotion(candidate.resource) }} · {{ candidate.resource.size > 0 ? bytes(candidate.resource.size) : '体积未知' }}
-              · <VIcon icon="mdi-arrow-up" size="14" color="success" />{{ candidate.resource.seeders >= 0 ? candidate.resource.seeders : '未知' }}
+              {{ promotion(candidate.resource) }} ·
+              {{ candidate.resource.size > 0 ? bytes(candidate.resource.size) : '体积未知' }} ·
+              <VIcon icon="mdi-arrow-up" size="14" color="success" />{{
+                candidate.resource.seeders >= 0 ? candidate.resource.seeders : '未知'
+              }}
             </small>
           </span>
           <a
@@ -192,14 +204,11 @@ function relativeDate(value: string) {
             class="release-link"
             aria-label="站点详情"
             title="站点详情"
-          ><VIcon icon="mdi-arrow-top-right" size="18" /></a>
-          <VBtn
-            color="primary"
-            size="small"
-            variant="text"
-            :disabled="!candidate.accepted && !candidate.needs_confirmation"
-            @click="downloadSource(candidate)"
-          >下载</VBtn>
+            ><VIcon icon="mdi-arrow-top-right" size="18"
+          /></a>
+          <VBtn color="primary" size="small" variant="text" @click="downloadSource(candidate)"
+            >下载</VBtn
+          >
         </div>
       </VCardText>
     </VCard>
@@ -386,8 +395,13 @@ h3 {
   align-items: center;
   white-space: nowrap;
 }
-.release-counts { gap: 8px; }
-.release-counts > span { gap: 2px; font-weight: 600; }
+.release-counts {
+  gap: 8px;
+}
+.release-counts > span {
+  gap: 2px;
+  font-weight: 600;
+}
 .site-name {
   display: flex;
   align-items: center;
@@ -476,8 +490,12 @@ h3 {
 .release-card .tags .quality-group {
   background: #00897b;
 }
-.release-card .tags .quality-hr { background: #212121; }
-.release-card .tags .quality-expiry { background: #7e57c2; }
+.release-card .tags .quality-hr {
+  background: #212121;
+}
+.release-card .tags .quality-expiry {
+  background: #7e57c2;
+}
 .release-review {
   margin: -8px 0 12px;
   padding: 0;
@@ -509,7 +527,10 @@ h3 {
   padding: 2px 8px;
   font-size: 10px;
 }
-.more-sources-button { margin-inline-end: auto; letter-spacing: 0; }
+.more-sources-button {
+  margin-inline-end: auto;
+  letter-spacing: 0;
+}
 .release-link {
   display: inline-flex;
   align-items: center;
@@ -522,17 +543,34 @@ h3 {
   width: 18px;
   height: 18px;
 }
-.source-heading { display: flex; align-items: center; justify-content: space-between; }
-.source-list { max-height: 60vh; overflow-y: auto; padding-block: 0; }
+.source-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.source-list {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding-block: 0;
+}
 .source-row {
   display: flex;
   align-items: center;
   gap: 4px;
   padding-block: 8px;
 }
-.source-row + .source-row { border-top: 1px solid var(--line); }
-.source-summary { display: grid; min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.source-summary small { color: var(--muted); }
+.source-row + .source-row {
+  border-top: 1px solid var(--line);
+}
+.source-summary {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.source-summary small {
+  color: var(--muted);
+}
 @media (hover: none) {
   .selection {
     display: block;
