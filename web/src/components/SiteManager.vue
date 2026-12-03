@@ -335,7 +335,9 @@ function refresh(row: any, quiet = false): Promise<boolean> {
   return promise;
 }
 function pumpTests() {
-  while (!disposed && activeTests < 3 && testQueue.length) {
+  // 站点卡片测试与批量测试一样，全部站点同时发起。此前限制 3 个在途请求，
+  // 会让第 4 个站点停在「排队中」，与「所有站点一起并发测试」的要求不符。
+  while (!disposed && testQueue.length) {
     const job = testQueue.shift()!;
     activeTests++;
     void runTest(job);
@@ -551,7 +553,11 @@ onUnmounted(() => {
             <SiteIcon
               :url="homepage(row)"
               :name="row.config.name"
-              :cached="row.has_cached_icon === false ? undefined : `/api/sites/manage/${encodeURIComponent(row.config.id)}/icon`"
+              :cached="
+                row.has_cached_icon === false
+                  ? undefined
+                  : `/api/sites/manage/${encodeURIComponent(row.config.id)}/icon`
+              "
             />
             <div class="site-card-identity">
               <h2>{{ row.config.name }}</h2>

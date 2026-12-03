@@ -302,24 +302,22 @@ function connectionRun({ count = 5, reloadFails = false } = {}) {
   return run;
 }
 
-test('batch connection tests use all sites, cap concurrency at three, and continue after business and network failures', async (t) => {
+test('batch connection tests start every site at once and continue after business and network failures', async (t) => {
   const run = connectionRun();
   const view = await mount(t, 'SiteManager', { api: run.api });
   view.label('全部测试').props.onClick();
   await settleConnectionTests();
-  assert.deepEqual(run.started, ['one', 'two', 'three']);
-  assert.equal(run.maximum, 3);
+  assert.deepEqual(run.started, ['one', 'two', 'three', 'four', 'five']);
+  assert.equal(run.maximum, 5, 'every site is in flight at the same time');
   assert.match(nodeText(view.label('示例一 资源')), /测试中/);
-  assert.match(nodeText(view.label('示例四 资源')), /排队中/);
+  assert.doesNotMatch(nodeText(view.label('示例四 资源')), /排队中/);
   assert.match(nodeText(view.label('站点连接测试进度')), /已完成 0 \/ 5/);
 
   run.complete('one');
   await settleConnectionTests();
   assert.ok(view.label('示例一 资源'), 'successful sites remain visible');
-  assert.deepEqual(run.started, ['one', 'two', 'three', 'four']);
   run.complete('two', { status: 'failed' });
   await settleConnectionTests();
-  assert.deepEqual(run.started, ['one', 'two', 'three', 'four', 'five']);
   run.complete('three', { status: 'failed', reject: true });
   run.complete('four');
   run.complete('five');
@@ -329,12 +327,12 @@ test('batch connection tests use all sites, cap concurrency at three, and contin
   assert.match(progress, /已完成 5 \/ 5/);
   assert.match(progress, /成功 3/);
   assert.match(progress, /失败 2/);
-  assert.equal(run.maximum, 3);
+  assert.equal(run.maximum, 5);
   assert.equal(run.loads, 2, 'one final list reload calibrates the finished batch');
   assert.equal(new Set(run.started).size, 5);
 });
 
-test('individual and batch connection tests share slots and deduplicate already running or queued sites', async (t) => {
+test('individual and batch connection tests start together and deduplicate already running sites', async (t) => {
   const run = connectionRun();
   const view = await mount(t, 'SiteManager', { api: run.api });
   const firstButton = view.label('测试 示例一');
@@ -348,21 +346,20 @@ test('individual and batch connection tests share slots and deduplicate already 
   view.label('全部测试').props.onClick();
   firstButton.props.onClick();
   await settleConnectionTests();
-  assert.deepEqual(run.started, ['one', 'two', 'three']);
+  assert.deepEqual(run.started, ['one', 'two', 'three', 'four', 'five']);
   view.label('测试 示例四').props.onClick();
   await settleConnectionTests();
-  assert.equal(run.started.length, 3, 'queued site cannot bypass the concurrency cap');
+  assert.equal(run.started.length, 5, 'a running site is not requested twice');
   run.complete('one');
   await settleConnectionTests();
   run.complete('two');
   await settleConnectionTests();
-  assert.deepEqual(run.started, ['one', 'two', 'three', 'four', 'five']);
   run.complete('three');
   run.complete('four');
   run.complete('five');
   await settleConnectionTests();
 
-  assert.equal(run.maximum, 3);
+  assert.equal(run.maximum, 5, 'the batch adds the remaining sites beside the two started by hand');
   assert.equal(run.active, 0);
   assert.equal(run.started.length, 5, 'each site is tested once across both entry points');
   assert.equal(new Set(run.started).size, 5);
@@ -394,22 +391,15 @@ test('out-of-order whole-list refresh responses preserve other site results when
   assert.match(progress, /失败 0/);
 });
 
-test('leaving site management cancels queued connection tests without sending new requests or reloading', async (t) => {
+test('leaving site management stops result updates from in-flight connection tests', async (t) => {
   const run = connectionRun();
   const view = await mount(t, 'SiteManager', { api: run.api });
   view.label('全部测试').props.onClick();
   await settleConnectionTests();
-  assert.deepEqual(run.started, ['one', 'two', 'three']);
+  assert.deepEqual(run.started, ['one', 'two', 'three', 'four', 'five']);
   view.unmount();
-  run.complete('one');
-  run.complete('two');
-  run.complete('three');
+  for (const id of run.started) run.complete(id);
   await settleConnectionTests();
-  assert.deepEqual(
-    run.started,
-    ['one', 'two', 'three'],
-    'unmounted queued sites are not contacted',
-  );
   assert.equal(run.loads, 1, 'the detached page does not start a final reload');
   assert.equal(run.active, 0);
   assert.equal(view.fixture.toasts.length, 0);
