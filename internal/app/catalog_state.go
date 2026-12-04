@@ -35,9 +35,12 @@ func (a *App) decorateMedia(ctx context.Context, items []catalog.Media) error {
 	}
 	defer tx.Rollback()
 	state := map[string]cardState{}
-	params := make([]any, len(keys)+1)
+	// The partial expression indexes are declared with a literal
+	// record_kind='asset' predicate; a bound parameter cannot prove that
+	// predicate, so the kind is inlined (it comes from the fixed list below).
+	params := make([]any, len(keys))
 	for i, k := range keys {
-		params[i+1] = k
+		params[i] = k
 	}
 	marks := strings.TrimRight(strings.Repeat("?,", len(keys)), ",")
 	// Each domain has a covering expression index on the media key. Without the
@@ -49,9 +52,8 @@ func (a *App) decorateMedia(ctx context.Context, items []catalog.Media) error {
 		"intent":       "intent_media_key_status",
 	}
 	for _, kind := range []string{"asset", "subscription", "intent"} {
-		params[0] = kind
 		table, _ := recordTableFor(kind)
-		rows, e := tx.QueryContext(ctx, `SELECT (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state') FROM `+table.name+` INDEXED BY `+mediaKeyIndex[kind]+` WHERE record_kind=? AND (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')) IN (`+marks+`)`, params...)
+		rows, e := tx.QueryContext(ctx, `SELECT (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state') FROM `+table.name+` INDEXED BY `+mediaKeyIndex[kind]+` WHERE record_kind='`+kind+`' AND (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')) IN (`+marks+`)`, params...)
 		if e != nil {
 			return e
 		}
