@@ -129,9 +129,11 @@ func TestStoreRoutesKindsToFeatureTables(t *testing.T) {
 	if err := store.DB.QueryRow(`SELECT tmdbid FROM subscribe WHERE uid='sub_9'`).Scan(&tmdb); err != nil || tmdb != 7 {
 		t.Fatalf("projection: %d %v", tmdb, err)
 	}
-	list, err := store.List(ctx, "subscription", 10, 0)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("list: %d %v", len(list), err)
+	// Listing is per-domain now (app.importPlanRecords, app.libraryAssetRecords...).
+	// The store itself only has to route the kind to its feature table.
+	var routed string
+	if err := store.DB.QueryRow(`SELECT payload FROM subscribe WHERE record_kind='subscription' AND uid='sub_9'`).Scan(&routed); err != nil || routed == "" {
+		t.Fatalf("kind routing: %q %v", routed, err)
 	}
 	// A payload-only update must keep typed columns current.
 	if _, err := store.DB.ExecContext(ctx, `UPDATE subscribe SET payload=json_set(payload,'$.state','paused') WHERE uid='sub_9'`); err != nil {

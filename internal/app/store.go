@@ -368,22 +368,6 @@ func (s *Store) Get(ctx context.Context, kind, key string, dst any) error {
 	}
 	return json.Unmarshal(b, dst)
 }
-func (s *Store) List(ctx context.Context, kind string, limit, offset int) ([]json.RawMessage, error) {
-	if limit < 1 || limit > 500 {
-		limit = 100
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	t, ok := recordTableFor(kind)
-	if !ok {
-		return s.listRecordPayloads(ctx, `SELECT payload FROM plugin_record WHERE kind=? ORDER BY updated_at DESC,id LIMIT ? OFFSET ?`, kind, limit, offset)
-	}
-	// A feature table can host several kinds (downloadhistory holds intents and
-	// native downloads, message holds notifications, cache_entry holds cache and
-	// resources). Listing without the discriminator would leak rows across kinds.
-	return s.listRecordPayloads(ctx, `SELECT payload FROM `+t.name+` WHERE record_kind=? ORDER BY updated_at DESC,`+recordKeyColumn(t)+` LIMIT ? OFFSET ?`, kind, limit, offset)
-}
 func (s *Store) Delete(ctx context.Context, kind, key string) error {
 	t, ok := recordTableFor(kind)
 	if !ok {

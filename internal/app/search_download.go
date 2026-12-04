@@ -1701,7 +1701,7 @@ func (a *App) downloadList(ctx context.Context, selected ...string) (any, error)
 	if len(selected) > 0 {
 		selector = selected[0]
 	}
-	intents, e := a.Store.List(ctx, "intent", 200, 0)
+	intents, e := a.downloadIntentRecords(ctx, 200)
 	if e != nil {
 		return nil, e
 	}
@@ -1709,7 +1709,7 @@ func (a *App) downloadList(ctx context.Context, selected ...string) (any, error)
 	if e != nil {
 		return nil, e
 	}
-	native, e := a.Store.List(ctx, "native_download", 200, 0)
+	native, e := a.nativeDownloadRecords(ctx, 200)
 	if e != nil {
 		return nil, e
 	}

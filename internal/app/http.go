@@ -262,7 +262,7 @@ func (a *App) handler() http.Handler {
 		automation := a.control
 		a.controlMu.Unlock()
 		payload["automation"] = automation
-		if raw, err := a.Store.List(r.Context(), "subscription", 500, 0); err == nil {
+		if raw, err := a.activeSubscriptionRecords(r.Context(), 500); err == nil {
 			active, due := 0, 0
 			earliest := ""
 			now := time.Now()
@@ -813,9 +813,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case p == "import/plans" && method == "GET":
 		// The page reads the newest plans first and appends on demand. Reading all
 		// 100 payloads at once scanned 0.9 MB across the HDD and took seconds.
-		out, e = a.Store.List(ctx, "import_plan", listLimit(r, 100), atoi(r.URL.Query().Get("offset")))
+		out, e = a.importPlanRecords(ctx, listLimit(r, 100), atoi(r.URL.Query().Get("offset")))
 	case p == "assets" && method == "GET":
-		out, e = a.Store.List(ctx, "asset", listLimit(r, 500), atoi(r.URL.Query().Get("offset")))
+		out, e = a.libraryAssetRecords(ctx, listLimit(r, 500), atoi(r.URL.Query().Get("offset")))
 	case p == "assets/candidates" && method == "GET":
 		out, e = a.libraryCandidates(ctx, r.URL.Query().Get("root_id"), atoi(r.URL.Query().Get("limit")), r.URL.Query().Get("cursor"))
 	case p == "assets/register" && method == "POST":
@@ -843,7 +843,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "notifications/"):
 		out, e = a.notificationAPI(r, strings.TrimPrefix(p, "notifications/"))
 	case p == "audit" && method == "GET":
-		out, e = a.Store.List(ctx, "audit", 100, 0)
+		out, e = a.auditRecords(ctx, 100)
 	case p == "logs" && method == "GET":
 		out, e = a.queryLogs(ctx, logQuery(r))
 	case p == "logs/health" && method == "GET":
