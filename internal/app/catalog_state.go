@@ -40,10 +40,18 @@ func (a *App) decorateMedia(ctx context.Context, items []catalog.Media) error {
 		params[i+1] = k
 	}
 	marks := strings.TrimRight(strings.Repeat("?,", len(keys)), ",")
+	// Each domain has a covering expression index on the media key. Without the
+	// explicit INDEXED BY hint SQLite scans every row and reads its payload
+	// (2.6k assets = ~39 s on the NAS HDD) before every browse/detail response.
+	mediaKeyIndex := map[string]string{
+		"asset":        "asset_media_key_status",
+		"subscription": "subscription_media_key_status",
+		"intent":       "intent_media_key_status",
+	}
 	for _, kind := range []string{"asset", "subscription", "intent"} {
 		params[0] = kind
 		table, _ := recordTableFor(kind)
-		rows, e := tx.QueryContext(ctx, `SELECT (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state') FROM `+table.name+` WHERE record_kind=? AND (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')) IN (`+marks+`)`, params...)
+		rows, e := tx.QueryContext(ctx, `SELECT (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state') FROM `+table.name+` INDEXED BY `+mediaKeyIndex[kind]+` WHERE record_kind=? AND (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')) IN (`+marks+`)`, params...)
 		if e != nil {
 			return e
 		}
