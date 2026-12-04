@@ -127,6 +127,9 @@ var mpTables = map[string]recordTable{
 			`CREATE INDEX IF NOT EXISTS ix_message_read ON message(read)`,
 			`CREATE INDEX IF NOT EXISTS notification_unread ON message(read)`,
 			`CREATE INDEX IF NOT EXISTS notification_display_order ON message(updated_at DESC,id)`,
+			// /api/message/web (MoviePilot web history) orders by the payload timestamp
+			// expression. Without this index every page scanned and sorted all rows (4-6 s).
+			`CREATE INDEX IF NOT EXISTS message_web_order ON message(coalesce(json_extract(payload,'$.source_registered_at'),substr(json_extract(payload,'$.created_at'),1,19)) DESC,id DESC) WHERE record_kind IN ('notification','message')`,
 			notificationOrderIndex,
 			`DROP INDEX IF EXISTS notification_time_uid`,
 		}},
@@ -309,7 +312,11 @@ var nativeTables = []recordTable{
 	{name: "media_exclusion", cols: []recordColumn{{"media_key", "$.media_key", "TEXT", ""}, {"blocked", "$.blocked", "INTEGER", ""}},
 		idx: []string{`CREATE INDEX IF NOT EXISTS media_exclusion_key ON media_exclusion(media_key)`}},
 	{name: "import_plan", cols: []recordColumn{{"state", "$.state", "TEXT", ""}, {"intent_id", "$.intent_id", "TEXT", ""}, {"media_key", "$.media_key", "TEXT", ""}, {"created_at", "$.created_at", "TEXT", ""}},
-		idx: []string{`CREATE INDEX IF NOT EXISTS import_plan_state ON import_plan(state)`, `CREATE INDEX IF NOT EXISTS import_plan_intent ON import_plan(intent_id)`, `CREATE INDEX IF NOT EXISTS import_plan_created ON import_plan(created_at,id)`}},
+		idx: []string{`CREATE INDEX IF NOT EXISTS import_plan_state ON import_plan(state)`, `CREATE INDEX IF NOT EXISTS import_plan_intent ON import_plan(intent_id)`, `CREATE INDEX IF NOT EXISTS import_plan_created ON import_plan(created_at,id)`,
+			// Store.List reads WHERE record_kind=? ORDER BY updated_at DESC,id. Without this
+			// covering index each list request scanned the whole payload table (31 MB on
+			// the NAS) and took 8-50 s.
+			`CREATE INDEX IF NOT EXISTS import_plan_list ON import_plan(record_kind,updated_at DESC,id)`}},
 	{name: "import_plan_file", cols: []recordColumn{{"plan_id", "$.plan_id", "TEXT", ""}, {"status", "$.status", "TEXT", ""}, {"source", "$.source", "TEXT", ""}},
 		idx: []string{`CREATE INDEX IF NOT EXISTS import_plan_file_plan ON import_plan_file(plan_id,status)`, `CREATE INDEX IF NOT EXISTS import_plan_file_source ON import_plan_file(source)`}},
 	{name: "import_receipt", cols: []recordColumn{{"target", "$.target", "TEXT", ""}, {"state", "$.state", "TEXT", ""}, {"plan_id", "$.plan_id", "TEXT", ""}},
@@ -322,7 +329,10 @@ var nativeTables = []recordTable{
 		idx: []string{`CREATE INDEX IF NOT EXISTS managed_file_asset ON managed_file(asset_id)`, `CREATE INDEX IF NOT EXISTS managed_file_path ON managed_file(path)`, `CREATE INDEX IF NOT EXISTS managed_file_sha ON managed_file(sha256)`,
 			`CREATE INDEX IF NOT EXISTS managed_file_video_inode ON managed_file(json_extract(payload,'$.snapshot.device'),json_extract(payload,'$.snapshot.inode')) WHERE json_extract(payload,'$.kind')='video'`}},
 	{name: "library_asset", cols: []recordColumn{{"path", "$.path", "TEXT", ""}, {"root_id", "$.root_id", "TEXT", ""}, {"state", "$.state", "TEXT", ""}, {"media_key", "$.media_key", "TEXT", ""}, {"fnos_guid", "$.fnos_guid", "TEXT", ""}},
-		idx: []string{`CREATE INDEX IF NOT EXISTS library_asset_path ON library_asset(path)`, `CREATE INDEX IF NOT EXISTS asset_path ON library_asset(path)`, `CREATE INDEX IF NOT EXISTS asset_media_key_status ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state')) WHERE record_kind='asset'`, `CREATE INDEX IF NOT EXISTS asset_media_key ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')))`, `CREATE INDEX IF NOT EXISTS library_asset_root ON library_asset(root_id,state)`, `CREATE INDEX IF NOT EXISTS library_asset_media ON library_asset(media_key)`}},
+		idx: []string{`CREATE INDEX IF NOT EXISTS library_asset_path ON library_asset(path)`, `CREATE INDEX IF NOT EXISTS asset_path ON library_asset(path)`, `CREATE INDEX IF NOT EXISTS asset_media_key_status ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state')) WHERE record_kind='asset'`, `CREATE INDEX IF NOT EXISTS asset_media_key ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')))`, `CREATE INDEX IF NOT EXISTS library_asset_root ON library_asset(root_id,state)`, `CREATE INDEX IF NOT EXISTS library_asset_media ON library_asset(media_key)`,
+			// Same list path as import_plan: the asset list and status counts read
+			// record_kind plus updated_at order, so keep a covering index.
+			`CREATE INDEX IF NOT EXISTS library_asset_list ON library_asset(record_kind,updated_at DESC,id)`}},
 	{name: "library_asset_proof", cols: []recordColumn{{"asset_id", "$.asset_id", "TEXT", ""}, {"path", "$.path", "TEXT", ""}}},
 	{name: "library_asset_presence", cols: []recordColumn{{"asset_id", "$.asset_id", "TEXT", ""}, {"present", "$.present", "INTEGER", ""}}},
 	{name: "library_candidate", cols: []recordColumn{{"root_id", "$.root_id", "TEXT", ""}, {"state", "$.state", "TEXT", ""}, {"path", "$.path", "TEXT", ""}},
