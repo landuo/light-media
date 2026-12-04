@@ -57,7 +57,15 @@ func New(credentials Credentials) *Client {
 }
 
 func NewWithProxy(credentials Credentials, config networkproxy.Config) *Client {
-	transport, err := config.Transport(nil)
+	// Use the same explicit proxy transport as the connectivity test. The
+	// generic Config.Transport wrapper falls back to a direct connection when
+	// the proxy reports one failure, and a direct TMDB request cannot succeed
+	// behind the GFW: it burns 12 s per attempt and stalls every catalog page.
+	proxy := config.HTTPS
+	if proxy == "" {
+		proxy = config.HTTP
+	}
+	transport, err := networkproxy.Apply(nil, proxy)
 	if err != nil {
 		c := newClient(credentials, nil, 250*time.Millisecond)
 		c.configError = &Error{Code: "invalid_input"}
