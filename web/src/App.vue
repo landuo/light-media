@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { VTextField } from 'vuetify/components/VTextField';
-import { ref, shallowRef, onMounted, onUnmounted, computed, watch, defineAsyncComponent } from 'vue';
+import {
+  ref,
+  shallowRef,
+  onMounted,
+  onUnmounted,
+  computed,
+  watch,
+  defineAsyncComponent,
+} from 'vue';
 import { api, action, ui, go, errorText, date } from './api';
 import { createPluginNavigation, pluginNavigationTarget } from './features/plugin-navigation';
 import { boundedRead } from './features/bounded-read';
@@ -50,6 +58,10 @@ const PluginAuthLogin = defineAsyncComponent(() => import('./components/PluginAu
 const pluginNavigation = createPluginNavigation(() => api('/plugins/navigation'));
 const pluginNavItems = pluginNavigation.state;
 function normalizeRoute(value: string) {
+  // A bookmark or manual entry may use "#/settings" while the in-app router
+  // writes "#settings". Without stripping the leading slash every pageKey is
+  // empty and the content area renders nothing.
+  value = value.replace(/^\/+/, '');
   if (['library', 'assets'].includes(value.split('?')[0]!.split('/')[0]!)) return 'files';
   if (value.split('?')[0] === 'downloaders') return 'settings?tab=system';
   if (value.split('?')[0] === 'directories') return 'settings?tab=directory';
@@ -151,7 +163,8 @@ function chooseNotificationTab() {
   if (
     !systemMessages.value.items.length &&
     (notifications.value.items.length || notificationError.value)
-  ) return 'tasks';
+  )
+    return 'tasks';
   return 'system';
 }
 function selectNotificationTab(tab: 'system' | 'tasks') {
@@ -305,7 +318,8 @@ async function loadStatus() {
     const status = await readSession('/status?view=navigation', true);
     if (generation === authGeneration && auth.value?.authenticated) {
       ui.status = status;
-      if (request === notificationRead && !notificationsOpen.value) hasUnreadTasks.value = !!status.has_unread;
+      if (request === notificationRead && !notificationsOpen.value)
+        hasUnreadTasks.value = !!status.has_unread;
       if (status?.starting === true && readiness.value === true) {
         readiness.value = false;
         void checkReadiness();
@@ -676,7 +690,8 @@ onUnmounted(() => {
           >
             后台任务<span v-if="hasUnreadTasks && notifications.unread" class="badge">{{
               notifications.unread
-            }}</span><span
+            }}</span
+            ><span
               v-else-if="hasUnreadTasks"
               class="tab-unread-dot"
               aria-label="有未读后台通知"
@@ -840,7 +855,7 @@ onUnmounted(() => {
               !searchComponent &&
               ![
                 'calendar',
-      'discover',
+                'discover',
                 'recommend-browse',
                 'explore',
                 'explore-detail',
