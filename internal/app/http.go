@@ -811,9 +811,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			out, e = a.executeImport(ctx, in.PlanID, in.FileIDs)
 		}
 	case p == "import/plans" && method == "GET":
-		out, e = a.Store.List(ctx, "import_plan", 100, 0)
+		// The page reads the newest plans first and appends on demand. Reading all
+		// 100 payloads at once scanned 0.9 MB across the HDD and took seconds.
+		out, e = a.Store.List(ctx, "import_plan", listLimit(r, 100), atoi(r.URL.Query().Get("offset")))
 	case p == "assets" && method == "GET":
-		out, e = a.Store.List(ctx, "asset", 500, atoi(r.URL.Query().Get("offset")))
+		out, e = a.Store.List(ctx, "asset", listLimit(r, 500), atoi(r.URL.Query().Get("offset")))
 	case p == "assets/candidates" && method == "GET":
 		out, e = a.libraryCandidates(ctx, r.URL.Query().Get("root_id"), atoi(r.URL.Query().Get("limit")), r.URL.Query().Get("cursor"))
 	case p == "assets/register" && method == "POST":
@@ -873,6 +875,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, out)
 }
 func atoi(s string) int { v, _ := strconv.Atoi(s); return v }
+
+// listLimit bounds a paged list request. An absent or invalid value keeps the
+// endpoint default, so existing callers see the old response size.
+func listLimit(r *http.Request, fallback int) int {
+	if v := atoi(r.URL.Query().Get("limit")); v > 0 {
+		return v
+	}
+	return fallback
+}
 func (a *App) navigationStatus(ctx context.Context) (map[string]any, error) {
 	var active int
 	var hasUnread bool

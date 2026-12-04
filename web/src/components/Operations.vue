@@ -66,6 +66,12 @@ const props = defineProps<{ view: string; initialJob?: string }>(),
   live = ref(false),
   logGap = ref(''),
   assetQuery = ref(''),
+  assetPageSize = 60,
+  assetExhausted = ref(false),
+  assetAppending = ref(false),
+  planPageSize = 30,
+  planExhausted = ref(false),
+  planAppending = ref(false),
   plans = ref<any[]>([]);
 const candidates = ref<any[]>([]),
   candidateCursor = ref(''),
@@ -120,13 +126,51 @@ async function load(silent = false) {
   try {
     if (props.view === 'downloads') data.value = await api('/downloads');
     else if (props.view === 'library') {
-      data.value = (await api('/assets')) || [];
+      // Read only the first screen. The remaining assets are appended on demand;
+      // pulling every payload in one request took seconds on the NAS HDD.
+      assetExhausted.value = false;
+      data.value = (await api('/assets?limit=' + assetPageSize)) || [];
+      assetExhausted.value = data.value.length < assetPageSize;
       await loadCandidates();
-    } else if (props.view === 'organize') plans.value = (await api('/import/plans')) || [];
+    } else if (props.view === 'organize') {
+      planExhausted.value = false;
+      plans.value = (await api('/import/plans?limit=' + planPageSize)) || [];
+      planExhausted.value = plans.value.length < planPageSize;
+    }
   } catch (e) {
     error.value = errorText(e);
   } finally {
     loading.value = false;
+  }
+}
+async function loadMoreAssets() {
+  if (assetAppending.value || assetExhausted.value) return;
+  assetAppending.value = true;
+  error.value = '';
+  try {
+    const next =
+      (await api('/assets?limit=' + assetPageSize + '&offset=' + data.value.length)) || [];
+    data.value = [...data.value, ...next];
+    assetExhausted.value = next.length < assetPageSize;
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    assetAppending.value = false;
+  }
+}
+async function loadMorePlans() {
+  if (planAppending.value || planExhausted.value) return;
+  planAppending.value = true;
+  error.value = '';
+  try {
+    const next =
+      (await api('/import/plans?limit=' + planPageSize + '&offset=' + plans.value.length)) || [];
+    plans.value = [...plans.value, ...next];
+    planExhausted.value = next.length < planPageSize;
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    planAppending.value = false;
   }
 }
 function logQueryMatches(query: string) {
@@ -602,6 +646,9 @@ onUnmounted(() => {
           </tbody>
         </table>
       </div>
+      <button v-if="!planExhausted" class="small" :disabled="planAppending" @click="loadMorePlans">
+        {{ planAppending ? '正在加载…' : '加载更多整理计划' }}
+      </button>
     </details></template
   >
   <template v-else-if="view === 'organize'"
@@ -894,6 +941,14 @@ onUnmounted(() => {
         加载更多待确认文件
       </button>
     </section>
+    <button
+      v-if="filteredAssets.length && !assetExhausted"
+      class="small"
+      :disabled="assetAppending"
+      @click="loadMoreAssets"
+    >
+      {{ assetAppending ? '正在加载…' : '加载更多媒体资产' }}
+    </button>
     <div v-if="!filteredAssets.length && !loading" class="empty-state">
       <span>▤</span>
       <h3>还没有登记的媒体资产</h3>
@@ -939,9 +994,7 @@ onUnmounted(() => {
             </td>
             <td class="job-timing">
               <small>更新：{{ date(j.updated_at) }}</small>
-              <small v-if="j.state === 'queued'">
-                计划：{{ date(j.run_at * 1000) }}
-              </small>
+              <small v-if="j.state === 'queued'"> 计划：{{ date(j.run_at * 1000) }} </small>
               <small>{{ j.attempt > 0 ? `已尝试 ${j.attempt} 次` : '尚未执行' }}</small>
             </td>
             <td>
@@ -956,9 +1009,7 @@ onUnmounted(() => {
                 ><button
                   class="small danger"
                   @click="jobAction(j, 'cancel')"
-                  :disabled="
-                    !['queued', 'running'].includes(j.state)
-                  "
+                  :disabled="!['queued', 'running'].includes(j.state)"
                 >
                   取消
                 </button>
@@ -1291,9 +1342,7 @@ onUnmounted(() => {
         ><button
           class="danger"
           @click="jobAction(jobDetail.job, 'cancel')"
-          :disabled="
-            !['queued', 'running'].includes(jobDetail.job.state)
-          "
+          :disabled="!['queued', 'running'].includes(jobDetail.job.state)"
         >
           取消任务
         </button>
