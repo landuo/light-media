@@ -71,7 +71,9 @@ const notificationListSQL = `SELECT payload,(` + notificationUnreadSQL + `) FROM
 func (a *App) notifications(ctx context.Context) (any, error) {
 	// The scalar count and the ordered page share one SQLite snapshot. A
 	// notification arriving during a poll cannot produce a badge without a row.
-	rows, err := a.Store.reader().QueryContext(ctx, notificationListSQL, 100)
+	// 50 recent notifications fill the panel; reading 100 payloads from the HDD
+	// took over two seconds on a cold page open.
+	rows, err := a.Store.reader().QueryContext(ctx, notificationListSQL, 50)
 	if err != nil {
 		return nil, err
 	}
