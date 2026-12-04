@@ -14,7 +14,7 @@ import (
 // requests go straight out instead of waiting again.
 const (
 	// proxyFailureCooldown skips a proxy that just refused or timed out.
-	proxyFailureCooldown = 60 * time.Second
+	proxyFailureCooldown = 30 * time.Second
 	// proxyFailureThreshold is one transport failure: a dead endpoint fails
 	// the same way on every attempt, so a single sample is enough to step
 	// aside for the cooldown.
@@ -92,7 +92,22 @@ func replayable(req *http.Request) bool {
 
 func (t *fallbackTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.proxyUsable() {
-		return t.direct.RoundTrip(req)
+		res, err := t.direct.RoundTrip(req)
+		if err == nil {
+			return res, nil
+		}
+		// The direct route can be unusable for a proxied target (TMDB etc.).
+		// Trying the proxy again keeps one transient failure from turning the
+		// whole cooldown window into repeated timeouts.
+		if !replayable(req) {
+			return res, err
+		}
+		proxyRes, proxyErr := t.proxy.RoundTrip(req.Clone(req.Context()))
+		if proxyErr == nil {
+			t.recordProxySuccess()
+			return proxyRes, nil
+		}
+		return res, err
 	}
 	res, err := t.proxy.RoundTrip(req)
 	if err == nil {
