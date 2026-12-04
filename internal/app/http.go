@@ -939,12 +939,11 @@ func (a *App) publicSettingsContext(ctx context.Context) (map[string]any, error)
 	secretState := map[string]any{"tmdb": c.TMDB.APIKey != "" || c.TMDB.AccessToken != "", "fnos": c.FNOS.Password != "", "api_token": c.APIToken != ""}
 	secretState["proxy_host"] = c.ProxyHost != ""
 	secretState["github_token"], secretState["repo_github_token"] = c.GitHubToken != "", c.RepoGitHubToken != ""
-	// Only password inputs stay masked. Every other stored value (API keys,
-	// access tokens, cookies, proxy address) is returned verbatim so the user
-	// can read and edit what is actually saved.
+	// Every stored value (API keys, access tokens, cookies, proxy address and
+	// passwords) is returned verbatim so the user can read and edit what is
+	// actually saved. Nothing is masked in the settings form.
 	proxyEndpoint := c.ProxyHost
 	c.ClearProxyHost = false
-	c.FNOS.Password = ""
 	siteState := map[string]bool{}
 	for i := range c.Sites {
 		siteState[c.Sites[i].ID] = c.Sites[i].Cookie != "" || c.Sites[i].APIKey != ""
@@ -952,7 +951,6 @@ func (a *App) publicSettingsContext(ctx context.Context) (map[string]any, error)
 	downState := map[string]bool{}
 	for i := range c.Downloaders {
 		downState[c.Downloaders[i].ID] = c.Downloaders[i].Password != "" || c.Downloaders[i].APIKey != ""
-		c.Downloaders[i].Password = ""
 		c.Downloaders[i].ClearAPIKey = false
 	}
 	secretState["sites"], secretState["downloaders"] = siteState, downState

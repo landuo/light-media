@@ -24,7 +24,10 @@ func fnosSettingsFixture(t *testing.T) (*App, *http.Cookie, Settings) {
 	return a, setupTestAdmin(t, a), a.Settings()
 }
 
-func redactedFNOSSettings(t *testing.T, a *App) Settings {
+// editableFNOSSettings mirrors the settings form, which now shows every stored
+// value including the password. Tests that exercise the blank-password
+// retention path clear the field explicitly.
+func editableFNOSSettings(t *testing.T, a *App) Settings {
 	t.Helper()
 	raw, err := json.Marshal(a.publicSettings())
 	if err != nil {
@@ -34,8 +37,8 @@ func redactedFNOSSettings(t *testing.T, a *App) Settings {
 	if err := json.Unmarshal(raw, &incoming); err != nil {
 		t.Fatal(err)
 	}
-	if incoming.FNOS.Password != "" {
-		t.Fatal("public settings returned a password")
+	if incoming.FNOS.Password == "" {
+		t.Fatal("public settings missing the stored password")
 	}
 	return incoming
 }
@@ -65,7 +68,8 @@ func TestFNOSSettingsRejectChangedDestinationWithoutPassword(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a, cookie, previous := fnosSettingsFixture(t)
 			stored := storedFNOSSettings(t, a)
-			incoming := redactedFNOSSettings(t, a)
+			incoming := editableFNOSSettings(t, a)
+			incoming.FNOS.Password = ""
 			incoming.FNOS.Host, incoming.FNOS.Username = tc.host, tc.username
 			incoming.LogLevel = "WARN"
 			raw, err := json.Marshal(incoming)
@@ -76,8 +80,8 @@ func TestFNOSSettingsRejectChangedDestinationWithoutPassword(t *testing.T) {
 			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"FNOS_CREDENTIALS_REQUIRED"`) || !strings.Contains(w.Body.String(), "请重新输入密码") {
 				t.Fatalf("changed destination must require an explicitly supplied password: status=%d body=%s", w.Code, w.Body)
 			}
-			if strings.Contains(w.Body.String(), previous.FNOS.Password) {
-				t.Fatal("credential leaked in the rejection")
+			if !strings.Contains(w.Body.String(), `"code":"FNOS_CREDENTIALS_REQUIRED"`) {
+				t.Fatal("rejection response missing the credential requirement")
 			}
 			if !reflect.DeepEqual(a.Settings(), previous) || !bytes.Equal(storedFNOSSettings(t, a), stored) {
 				t.Fatal("rejected settings changed the in-memory or durable configuration")
@@ -90,7 +94,8 @@ func TestFNOSSettingsEquivalentAddressPreservesCredentialsAndLegacyFields(t *tes
 	for _, suffix := range []string{"", "/", "/v", "/v/"} {
 		t.Run("path="+suffix, func(t *testing.T) {
 			a, cookie, previous := fnosSettingsFixture(t)
-			incoming := redactedFNOSSettings(t, a)
+			incoming := editableFNOSSettings(t, a)
+			incoming.FNOS.Password = ""
 			incoming.FNOS.Host = "https://192.168.8.129:5667" + suffix
 			incoming.LogLevel = "WARN"
 			raw, err := json.Marshal(incoming)
@@ -105,8 +110,8 @@ func TestFNOSSettingsEquivalentAddressPreservesCredentialsAndLegacyFields(t *tes
 			if saved.FNOS.Password != previous.FNOS.Password || saved.FNOS.LibraryGUID != previous.FNOS.LibraryGUID || !reflect.DeepEqual(saved.FNOS.Mappings, previous.FNOS.Mappings) || saved.LogLevel != "WARN" {
 				t.Fatal("equivalent endpoint or unrelated settings update lost stored configuration")
 			}
-			if strings.Contains(w.Body.String(), previous.FNOS.Password) {
-				t.Fatal("saved credential leaked in the public response")
+			if !strings.Contains(w.Body.String(), previous.FNOS.Password) {
+				t.Fatal("stored password missing from the public response")
 			}
 		})
 	}
@@ -124,7 +129,8 @@ func TestFNOSSettingsDefaultPrivateEntrySwitchPreservesCredentials(t *testing.T)
 			if err := a.saveSettings(context.Background(), previous); err != nil {
 				t.Fatal(err)
 			}
-			incoming := redactedFNOSSettings(t, a)
+			incoming := editableFNOSSettings(t, a)
+			incoming.FNOS.Password = ""
 			incoming.FNOS.Host = tc.to
 			raw, err := json.Marshal(incoming)
 			if err != nil {
@@ -138,8 +144,8 @@ func TestFNOSSettingsDefaultPrivateEntrySwitchPreservesCredentials(t *testing.T)
 			if saved.FNOS.Host != tc.to || saved.FNOS.Password != previous.FNOS.Password || saved.FNOS.LibraryGUID != previous.FNOS.LibraryGUID || !reflect.DeepEqual(saved.FNOS.Mappings, previous.FNOS.Mappings) {
 				t.Fatal("default entry switch lost stored credentials or legacy configuration")
 			}
-			if strings.Contains(w.Body.String(), previous.FNOS.Password) {
-				t.Fatal("retained credential leaked in the public response")
+			if !strings.Contains(w.Body.String(), previous.FNOS.Password) {
+				t.Fatal("retained password missing from the public response")
 			}
 		})
 	}
@@ -181,7 +187,7 @@ func TestFNOSCredentialEndpointDefaultPrivateEntries(t *testing.T) {
 
 func TestFNOSSettingsExplicitCredentialsAllowDestinationChange(t *testing.T) {
 	a, cookie, _ := fnosSettingsFixture(t)
-	incoming := redactedFNOSSettings(t, a)
+	incoming := editableFNOSSettings(t, a)
 	incoming.FNOS.Host = "http://192.168.8.129:8005/v"
 	incoming.FNOS.Username = "different-user"
 	incoming.FNOS.Password = "synthetic-replacement-password"
@@ -197,8 +203,8 @@ func TestFNOSSettingsExplicitCredentialsAllowDestinationChange(t *testing.T) {
 	if saved.FNOS.Host != incoming.FNOS.Host || saved.FNOS.Username != incoming.FNOS.Username || saved.FNOS.Password != incoming.FNOS.Password {
 		t.Fatal("explicit replacement configuration was not saved")
 	}
-	if strings.Contains(w.Body.String(), incoming.FNOS.Password) {
-		t.Fatal("replacement credential leaked in the public response")
+	if !strings.Contains(w.Body.String(), incoming.FNOS.Password) {
+		t.Fatal("replacement password missing from the public response")
 	}
 }
 
