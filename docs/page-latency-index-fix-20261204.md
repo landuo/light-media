@@ -51,3 +51,34 @@
 - `/api/downloads` 仍一次返回约 1.5 MB，接近 1 秒；下载管理页有实时状态，暂未改分页。
 - `/api/import/plans` 冷启动首次约 1.3 s，属于 HDD 上首个请求的随机读成本；再次访问 22 ms。
 - 若要求所有首屏在机械盘上稳定 <1 s，下一步是减少主库随机读：把数据目录迁到 eMMC，或清理/归档 `decision_log`（542 MB）、`import_meta`（316 MB），或为资产与计划提供只含投影列的轻量列表接口。
+
+
+## 追加：按 MoviePilot 分域查询（0.58.76–0.58.79）
+
+`Store.List(kind, limit, offset)` 是 v1 单表时代的通用取页入口，拆表后仍被四个 HTTP 接口共用。它只能 `SELECT payload` + 固定 `updated_at` 排序，无法按域投影，漏索引就全表扫描。按 MoviePilot 每域一个 Oper/repository 的做法改为各域专用查询：
+
+| 业务 | 专用方法 | SQL 与索引 |
+| --- | --- | --- |
+| 整理计划 | `importPlanRecords` | `import_plan`，`INDEXED BY import_plan_list` |
+| 媒体资产 | `libraryAssetRecords` | `library_asset`，`INDEXED BY library_asset_list` |
+| 审计 | `auditRecords` | `plugin_record`，`INDEXED BY plugin_record_updated` |
+| 下载意图 / 原生下载 | `downloadIntentRecords` / `nativeDownloadRecords` | `downloadhistory`，`INDEXED BY download_list`（新增 `(record_kind,updated_at DESC,uid)`） |
+| 通知历史 | `notificationRecords` | `message` |
+| 健康订阅统计 | `activeSubscriptionRecords` | `subscribe ... WHERE state='active'` |
+
+共用部分只剩 `scanPayloadRows`（把 payload 列扫成记录，不含表/kind/排序语义）。`Store.List` 已删除，测试与 `storetest` 改用专用方法或直接 SQL。
+
+首批数据量也压到一屏：资产 12 条、整理计划 10 条、下载 40 条、通知面板 50 条，均有「加载更多」。
+
+### 冷启动实测（0.58.79，重启后立即）
+
+| 接口 | 耗时 |
+| --- | ---: |
+| `/api/downloads?limit=40` | 493 ms |
+| `/api/import/plans?limit=10` | 455 ms |
+| `/api/assets?limit=12` | 722 ms |
+| `/api/notifications` | 615 ms |
+| `/api/status` | 403 ms |
+| `/api/jobs` | 132 ms |
+| `/api/message/web` | 63 ms |
+| `/api/audit` | 112 ms |

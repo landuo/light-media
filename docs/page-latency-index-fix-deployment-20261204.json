@@ -5,16 +5,20 @@
   "source_commit": "61e04942",
   "remote_main": "4f8de5c7",
   "deployed": {
-    "version": "0.58.75",
-    "build": "nas-manual-61e04942",
-    "image": "light-media-nas:0.58.75",
-    "image_id": "sha256:bc07a4557ecfbe1e5dab6a130b47cfa801e5946cfc3e9c86f1f449657344536e",
-    "binary_path": "/var/cache/light-media/light-media-server-0.58.75",
-    "binary_sha256": "29fc4d6afa74ce1f5896e4d0610340c9f047a7efd40216fced87a4f6c5bdc70b",
-    "entry_index": "assets/index-CJixjmFw.js",
+    "version": "0.58.79",
+    "build": "nas-manual-6351141e",
+    "image": "light-media-nas:0.58.79",
+    "image_id": "sha256:79223b87cbdb859c9634b8d7371bb3a0a80e2a265debbf72f3b0d7bf6253028a",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.79",
+    "binary_sha256": "923765be400014b65a04a3c3b1b3b1ac525d81a996bb8edc6c138994a3e4ece9",
+    "entry_index": "assets/index-C9AxCgrY.js",
     "intermediate": [
       "0.58.73 索引修复（sha256 ebafbf9c...d56e5）",
-      "0.58.74 分页 60/30（sha256 7b15502d...a920e）"
+      "0.58.74 分页 60/30（sha256 7b15502d...a920e）",
+      "0.58.75 首批 24/20（sha256 29fc4d6a...c70b）",
+      "0.58.76 各域专用查询（sha256 c0eb5564...b497）",
+      "0.58.77 计划首批 10（sha256 72056bd5...3543）",
+      "0.58.78 资产 12/通知 50（sha256 238fd235...8e05）"
     ]
   },
   "root_cause": [
@@ -27,7 +31,9 @@
     "import_plan / library_asset 增加 (record_kind,updated_at DESC,id) 覆盖索引。",
     "message 增加 message_web_order 部分表达式索引，查询改用 id 排序。",
     "/api/assets 与 /api/import/plans 支持 limit；页面首批 24 条 / 20 条，底部加载更多。",
-    "新增查询计划测试防止索引回退。"
+    "新增查询计划测试防止索引回退。",
+    "各业务域专用列表查询，删除 Store.List；downloadhistory 增加 (record_kind,updated_at DESC,uid) 索引",
+    "资产 12 / 计划 10 / 下载 40 / 通知 50 首批 + 加载更多"
   ],
   "measured": {
     "before_0.58.72": {
@@ -50,6 +56,16 @@
       "assets_limit24": "111 ms",
       "import_plans_limit20": "22 ms",
       "status": "261 ms"
+    },
+    "after_0.58.79_cold": {
+      "downloads_limit40": "493 ms",
+      "import_plans_limit10": "455 ms",
+      "assets_limit12": "722 ms",
+      "notifications": "615 ms",
+      "status": "403 ms",
+      "jobs": "132 ms",
+      "message_web": "63 ms",
+      "audit": "112 ms"
     }
   },
   "host": {
