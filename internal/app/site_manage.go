@@ -193,7 +193,6 @@ func (a *App) managedSites(ctx context.Context) (any, error) {
 		}
 		configured := siteCredentialConfigured(s)
 		credentials := siteSecretState(s)
-		hideSiteSecrets(&s)
 		rows = append(rows, map[string]any{"config": s, "has_cached_icon": icons[s.ID], "credential_configured": configured, "credential_state": credentials, "connection": latest.Connection, "stats": stats, "stale": stats != nil && latest.Connection.Status != "ok"})
 	}
 	if err = tx.Commit(); err != nil {

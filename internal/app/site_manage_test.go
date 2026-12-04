@@ -23,8 +23,10 @@ func TestManagedSiteCRUDProtectsCredentialsAndAdaptation(t *testing.T) {
 		t.Fatal(e)
 	}
 	raw, _ := json.Marshal(result)
-	if strings.Contains(string(raw), s.Cookie) {
-		t.Fatal("site credential exposed in ordinary response")
+	// The editor shows the stored credential verbatim; passwords are the only
+	// masked inputs.
+	if !strings.Contains(string(raw), s.Cookie) {
+		t.Fatal("site credential missing from editable response")
 	}
 	if len(a.Settings().Sites) != 1 || a.Settings().Sites[0].ID == "" {
 		t.Fatal("new site not persisted")

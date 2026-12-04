@@ -65,6 +65,17 @@ async function save() {
 }
 
 onMounted(async () => {
+  // Settings now returns the stored token verbatim, so the field shows it
+  // directly. The dedicated reveal endpoint stays as a fallback for older hosts.
+  try {
+    const settings = await refreshSettings();
+    if (typeof settings.api_token === 'string' && settings.api_token) {
+      draft.value = settings.api_token;
+      return;
+    }
+  } catch {
+    // fall through to the reveal endpoint
+  }
   if (!props.configured) return;
   try {
     draft.value = (await api('/settings/api-token/reveal', {}, 'POST')).token || '';
