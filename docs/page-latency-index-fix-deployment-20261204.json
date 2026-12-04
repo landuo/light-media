@@ -3,7 +3,7 @@
   "authorization": "用户要求排查并修正部署实例中仍有页面未在 1 秒内展示的问题。",
   "scope": "页面首屏接口延迟：列表查询补覆盖索引，资产与整理计划分页。未修改插件、站点凭据、下载器、订阅或媒体库配置。",
   "source_commit": "61e04942",
-  "remote_main": "61e04942",
+  "remote_main": "4f8de5c7",
   "deployed": {
     "version": "0.58.75",
     "build": "nas-manual-61e04942",
@@ -57,7 +57,14 @@
     "hostname": "FN-EVO4",
     "container": "light-media",
     "version_before": "0.58.72",
-    "health": {"status": "ok", "automation": "running", "plugins_loaded": 19, "plugins_enabled": 14, "subscriptions_active": 6, "VmRSS": 106692608}
+    "health": {
+      "status": "ok",
+      "automation": "running",
+      "plugins_loaded": 19,
+      "plugins_enabled": 14,
+      "subscriptions_active": 6,
+      "VmRSS": 106692608
+    }
   },
   "backups": {
     "compose": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-page-latency-0.58.75",
@@ -77,5 +84,6 @@
     "未做浏览器整页导航计时（会接管用户已登录窗口）；本次测量的是各页面首屏接口耗时。",
     "downloads 1.5 MB 单次响应未分页，热读约 0.9 s。",
     "外网反代入口未复核。"
-  ]
+  ],
+  "remote_push": "2f70b884..4f8de5c7 HEAD -> main"
 }
