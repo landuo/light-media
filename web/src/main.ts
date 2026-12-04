@@ -6,7 +6,12 @@ import { pluginUI } from './plugin-ui';
 import './forms.css';
 const app = createApp(App);
 app.use(pluginUI);
-app.config.errorHandler = () => reportFrontendError('VUE_RENDER_ERROR');
+// Keep the fixed-classification report, and leave the actual error in the
+// console: a rendered page that silently turns blank is undiagnosable otherwise.
+app.config.errorHandler = (error, _instance, info) => {
+  console.error('[vue-render]', info, error);
+  reportFrontendError('VUE_RENDER_ERROR');
+};
 window.addEventListener('unhandledrejection', () => reportFrontendError('UNHANDLED_REJECTION'));
 window.addEventListener('error', () => reportFrontendError('SCRIPT_ERROR'));
 app.mount('#app');
