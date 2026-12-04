@@ -8,6 +8,7 @@ import (
 	"io"
 	"light-media/internal/logging"
 	"light-media/internal/networkproxy"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -192,7 +193,15 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, result 
 	if c.credentials.AccessToken != "" {
 		request.Header.Set("Authorization", "Bearer "+c.credentials.AccessToken)
 	}
+	started := time.Now()
 	response, err := c.http.Do(request)
+	// One line per upstream attempt: the path only, never the query (api_key).
+	log.Printf("catalog upstream path=%s elapsed_ms=%d err=%v status=%d", path, time.Since(started).Milliseconds(), err, func() int {
+		if response == nil {
+			return 0
+		}
+		return response.StatusCode
+	}())
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return &Error{Code: "canceled"}
