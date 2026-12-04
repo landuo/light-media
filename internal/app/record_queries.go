@@ -21,9 +21,9 @@ const (
 	activeSubscriptionListSQL = `SELECT payload FROM subscribe
  WHERE record_kind='subscription' AND state='active' ORDER BY updated_at DESC,uid LIMIT ?`
 	downloadIntentListSQL = `SELECT payload FROM downloadhistory INDEXED BY download_list
- WHERE record_kind='intent' ORDER BY updated_at DESC,uid LIMIT ?`
+ WHERE record_kind='intent' ORDER BY updated_at DESC,uid LIMIT ? OFFSET ?`
 	nativeDownloadListSQL = `SELECT payload FROM downloadhistory INDEXED BY download_list
- WHERE record_kind='native_download' ORDER BY updated_at DESC,uid LIMIT ?`
+ WHERE record_kind='native_download' ORDER BY updated_at DESC,uid LIMIT ? OFFSET ?`
 	notificationRecordListSQL = `SELECT payload FROM message
  WHERE record_kind='notification' ORDER BY updated_at DESC,id LIMIT ?`
 )
@@ -94,8 +94,11 @@ func (a *App) activeSubscriptionRecords(ctx context.Context, limit int) ([]json.
 }
 
 // downloadIntentRecords is the intent half of GET /api/downloads.
-func (a *App) downloadIntentRecords(ctx context.Context, limit int) ([]json.RawMessage, error) {
-	rows, err := a.Store.reader().QueryContext(ctx, downloadIntentListSQL, boundedListLimit(limit, 200))
+func (a *App) downloadIntentRecords(ctx context.Context, limit, offset int) ([]json.RawMessage, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := a.Store.reader().QueryContext(ctx, downloadIntentListSQL, boundedListLimit(limit, 200), offset)
 	if err != nil {
 		return nil, err
 	}
@@ -103,8 +106,11 @@ func (a *App) downloadIntentRecords(ctx context.Context, limit int) ([]json.RawM
 }
 
 // nativeDownloadRecords is the native-download half of GET /api/downloads.
-func (a *App) nativeDownloadRecords(ctx context.Context, limit int) ([]json.RawMessage, error) {
-	rows, err := a.Store.reader().QueryContext(ctx, nativeDownloadListSQL, boundedListLimit(limit, 200))
+func (a *App) nativeDownloadRecords(ctx context.Context, limit, offset int) ([]json.RawMessage, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := a.Store.reader().QueryContext(ctx, nativeDownloadListSQL, boundedListLimit(limit, 200), offset)
 	if err != nil {
 		return nil, err
 	}

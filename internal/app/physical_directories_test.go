@@ -214,7 +214,7 @@ func TestDisabledDownloaderIsNotPolledAndDoesNotLoseExistingIntent(t *testing.T)
 	if _, err := a.downloader(d.ID); fileCode(err) != "DOWNLOADER_DISABLED" {
 		t.Fatal("disabled instance accepted explicit submission", err)
 	}
-	if _, err := a.downloadList(context.Background()); err != nil {
+	if _, err := a.downloadList(context.Background(), "", 200, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.pollDownloads(context.Background()); err != nil {

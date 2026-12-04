@@ -57,7 +57,7 @@ func TestOriginalNoticeMissingProviderKeepsActualCoreSubscriptionSuccess(t *test
 	if err := a.Store.Get(context.Background(), "subscription", result.Data.ID, &saved); err != nil {
 		t.Fatal("successful subscription was rolled back", err)
 	}
-	rows, err := a.Store.List(context.Background(), "notification", 10, 0)
+	rows, err := a.notificationRecords(context.Background(), 10)
 	if err != nil || len(rows) != 1 {
 		t.Fatal("history before failed dispatch was lost", err, len(rows))
 	}

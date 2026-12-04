@@ -53,7 +53,7 @@ func TestDownloadListScopesQBToDownloadingApplicationTasks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := a.downloadList(ctx, "qb")
+	result, err := a.downloadList(ctx, "qb", 200, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestDownloadListTransmissionUsesOnlyOwnDownloadAndDownloadQueueStates(t *te
 	}))
 	defer server.Close()
 	a.config.Downloaders = []DownloaderConfig{{Config: download.Config{ID: "tr", Kind: "tr", BaseURL: server.URL}}}
-	result, err := a.downloadList(context.Background(), "tr")
+	result, err := a.downloadList(context.Background(), "tr", 200, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

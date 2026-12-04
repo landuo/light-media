@@ -122,7 +122,7 @@ func TestSubscriptionQualityActualFullModeNonePackFinishesAndThenOrganizes(t *te
 			if e = a.Store.Get(ctx, "subscription", s.ID, &current); e != nil || current.CurrentPriority == nil || *current.CurrentPriority != 100 || !current.BestVersionFull {
 				t.Fatal("actual full mode acceptance lost source priority", current.CurrentPriority, e)
 			}
-			rows, e := a.Store.List(ctx, "intent", 10, 0)
+			rows, e := a.downloadIntentRecords(ctx, 10, 0)
 			if e != nil || len(rows) != 1 {
 				t.Fatal(e, len(rows))
 			}

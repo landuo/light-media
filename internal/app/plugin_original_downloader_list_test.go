@@ -62,7 +62,7 @@ func TestOriginalDownloaderListActualSDKFixedSource(t *testing.T) {
 			if sample.Selected != nil {
 				selector = "owned"
 			}
-			result, err := a.downloadList(context.Background(), selector)
+			result, err := a.downloadList(context.Background(), selector, 200, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

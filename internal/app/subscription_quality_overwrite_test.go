@@ -117,7 +117,7 @@ func TestSubscriptionQualityActualDirectoryOverwriteAndCoexistence(t *testing.T)
 			if e = a.checkSubscription(ctx, importClaim(t, a, "subscription", s.ID), s.ID, s.Revision); e != nil {
 				t.Fatal(e)
 			}
-			raw, e := a.Store.List(ctx, "intent", 10, 0)
+			raw, e := a.downloadIntentRecords(ctx, 10, 0)
 			if e != nil || len(raw) != 1 {
 				t.Fatal(e, len(raw))
 			}

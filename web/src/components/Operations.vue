@@ -69,6 +69,9 @@ const props = defineProps<{ view: string; initialJob?: string }>(),
   assetPageSize = 12,
   assetExhausted = ref(false),
   assetAppending = ref(false),
+  downloadPageSize = 40,
+  downloadExhausted = ref(false),
+  downloadAppending = ref(false),
   planPageSize = 10,
   planExhausted = ref(false),
   planAppending = ref(false),
@@ -124,8 +127,13 @@ async function load(silent = false) {
   if (!silent) loading.value = true;
   error.value = '';
   try {
-    if (props.view === 'downloads') data.value = await api('/downloads');
-    else if (props.view === 'library') {
+    if (props.view === 'downloads') {
+      // The download page renders every intent payload; 40 rows keep the cold
+      // read inside a second and the rest is appended on demand.
+      downloadExhausted.value = false;
+      data.value = await api('/downloads?limit=' + downloadPageSize);
+      downloadExhausted.value = (data.value?.intents?.length || 0) < downloadPageSize;
+    } else if (props.view === 'library') {
       // Read only the first screen. The remaining assets are appended on demand;
       // pulling every payload in one request took seconds on the NAS HDD.
       assetExhausted.value = false;
@@ -141,6 +149,27 @@ async function load(silent = false) {
     error.value = errorText(e);
   } finally {
     loading.value = false;
+  }
+}
+async function loadMoreDownloads() {
+  if (downloadAppending.value || downloadExhausted.value || !data.value) return;
+  downloadAppending.value = true;
+  error.value = '';
+  try {
+    const next = await api(
+      '/downloads?limit=' + downloadPageSize + '&offset=' + (data.value.intents?.length || 0),
+    );
+    data.value = {
+      ...data.value,
+      intents: [...(data.value.intents || []), ...(next.intents || [])],
+      native_downloads: [...(data.value.native_downloads || []), ...(next.native_downloads || [])],
+      instances: next.instances || data.value.instances,
+    };
+    downloadExhausted.value = (next.intents || []).length < downloadPageSize;
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    downloadAppending.value = false;
   }
 }
 async function loadMoreAssets() {
@@ -626,6 +655,14 @@ onUnmounted(() => {
         </tbody>
       </table>
     </div>
+    <button
+      v-if="data?.intents?.length && !downloadExhausted"
+      class="small"
+      :disabled="downloadAppending"
+      @click="loadMoreDownloads"
+    >
+      {{ downloadAppending ? '正在加载…' : '加载更多下载' }}
+    </button>
     <div v-if="!data?.intents?.length && !loading" class="empty-state">
       <span>↓</span>
       <h3>还没有本程序发起的下载</h3>

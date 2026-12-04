@@ -113,7 +113,7 @@ func TestOnePieceSubscriptionValidatesFourDigitListingAndTorrentFiles(t *testing
 			}
 			a.scheduleSubscriptions(ctx, next)
 			reorgRunJob(t, a, reorgJob(t, a, "subscription", sub.ID))
-			rows, err := a.Store.List(ctx, "intent", 10, 0)
+			rows, err := a.downloadIntentRecords(ctx, 10, 0)
 			if err != nil || searches.Load() == 0 || materialRequests.Load() == 0 {
 				t.Fatalf("the scheduled search never validated the four-digit candidate and its torrent: searches=%d materials=%d intents=%d err=%v", searches.Load(), materialRequests.Load(), len(rows), err)
 			}

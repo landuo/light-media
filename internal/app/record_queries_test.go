@@ -72,12 +72,12 @@ func TestDomainListQueriesKeepTheirOwnKindOrderAndBounds(t *testing.T) {
 	}
 	equal("library assets", assets, "a")
 
-	intents, err := a.downloadIntentRecords(ctx, 10)
+	intents, err := a.downloadIntentRecords(ctx, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	equal("download intents", intents, "a")
-	native, err := a.nativeDownloadRecords(ctx, 10)
+	native, err := a.nativeDownloadRecords(ctx, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

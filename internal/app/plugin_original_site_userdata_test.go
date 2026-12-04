@@ -178,7 +178,7 @@ func TestOriginalSiteUpdatedActualSDKConsumerCommitMessagesAndClone(t *testing.T
 	if count("notification") != 3 {
 		t.Fatal("real notification source did not deduplicate")
 	}
-	items, err := a.Store.List(context.Background(), "notification", 100, 0)
+	items, err := a.notificationRecords(context.Background(), 100)
 	if err != nil {
 		t.Fatal(err)
 	}

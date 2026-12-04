@@ -193,7 +193,7 @@ func TestSourcePrivateSchedulerStopActualASI(t *testing.T) {
 				view = fresh
 			}
 			privateHistory(t, view, m.PluginID, sites, mode != "HTTP-error")
-			notices, e := view.Store.List(context.Background(), "notification", 20, 0)
+			notices, e := view.notificationRecords(context.Background(), 20)
 			if e != nil || len(notices) == 0 {
 				t.Error("private stop lost actual notification history", len(notices), e)
 			}

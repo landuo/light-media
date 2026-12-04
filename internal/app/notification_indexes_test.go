@@ -189,7 +189,7 @@ func TestNotificationPollIndexedLargeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if _, err := a.Store.List(ctx, "notification", 100, 0); err != nil {
+	if _, err := a.notificationRecords(ctx, 100); err != nil {
 		t.Fatal(err)
 	}
 	var unread int

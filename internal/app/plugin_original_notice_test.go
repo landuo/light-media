@@ -119,7 +119,7 @@ func TestOriginalNoticeActualSDKRoutesEventsHistoryAndModuleDelivery(t *testing.
 	if err != nil || !strings.Contains(string(event.Value), "owned title") {
 		t.Fatal("notice.message not consumed by actual worker", err, string(event.Value))
 	}
-	history, err := a.Store.List(context.Background(), "notification", 100, 0)
+	history, err := a.notificationRecords(context.Background(), 100)
 	if err != nil || len(history) != 1 {
 		t.Fatal("history not recorded", err, len(history))
 	}
@@ -133,7 +133,7 @@ func TestOriginalNoticeActualSDKRoutesEventsHistoryAndModuleDelivery(t *testing.
 		t.Fatal("recipient integers lost precision", message)
 	}
 	a.wg.Wait()
-	history, err = a.Store.List(context.Background(), "notification", 100, 0)
+	history, err = a.notificationRecords(context.Background(), 100)
 	if err != nil || len(history) != 2 {
 		t.Fatal("directed history missing", err, len(history))
 	}
@@ -185,7 +185,7 @@ func TestOriginalNoticeActualSDKRoutesEventsHistoryAndModuleDelivery(t *testing.
 	if out.Failed != 0 || len(out.Errors) != 0 {
 		t.Fatal("source zero-module result was turned into a sender failure", out)
 	}
-	history, err = a.Store.List(context.Background(), "notification", 100, 0)
+	history, err = a.notificationRecords(context.Background(), 100)
 	if err != nil || len(history) != 3 {
 		t.Fatal("save_history or failed-send ordering", len(history), err)
 	}

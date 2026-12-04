@@ -426,7 +426,7 @@ func TestSubscriptionQualityActualBatchFullPackFirstKnownFailureFallbackUnknownS
 				if e == nil || len(observed) != 1 {
 					t.Fatal("missing root did not stop local acceptance", observed, e)
 				}
-				rows, ce := a.Store.List(ctx, "intent", 10, 0)
+				rows, ce := a.downloadIntentRecords(ctx, 10, 0)
 				if ce != nil || len(rows) != 1 {
 					t.Fatal(ce, len(rows))
 				}
@@ -456,7 +456,7 @@ func TestSubscriptionQualityActualBatchFullPackFirstKnownFailureFallbackUnknownS
 					t.Fatal("known receipt lost or continued cancelled batch", observed, e)
 				}
 				var fact subscriptionQualityAccepted
-				rows, ce := a.Store.List(ctx, "intent", 10, 0)
+				rows, ce := a.downloadIntentRecords(ctx, 10, 0)
 				if ce != nil {
 					t.Fatal(ce)
 				}
@@ -614,7 +614,7 @@ func TestSubscriptionQualityActualBatchFullPackFirstKnownFailureFallbackUnknownS
 				t.Fatal("batch did not preserve full-pack success / known failure fallthrough", observed)
 			}
 			if branch == "full_pack" || extra {
-				rows, e := a.Store.List(ctx, "intent", 10, 0)
+				rows, e := a.downloadIntentRecords(ctx, 10, 0)
 				if e != nil || len(rows) != 1 {
 					t.Fatal(e, len(rows))
 				}

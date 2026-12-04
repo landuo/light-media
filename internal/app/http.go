@@ -651,7 +651,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case p == "downloads" && method == "GET" && r.URL.Query().Get("view") == "cards":
 		out, e = a.downloadCards(ctx, r.URL.Query().Get("downloader_id"))
 	case p == "downloads" && method == "GET":
-		out, e = a.downloadList(ctx, r.URL.Query().Get("downloader_id"))
+		out, e = a.downloadList(ctx, r.URL.Query().Get("downloader_id"), listLimit(r, 200), atoi(r.URL.Query().Get("offset")))
 	case strings.HasPrefix(p, "downloads/native/") && method == "GET":
 		var record NativeDownload
 		e = a.Store.Get(ctx, "native_download", strings.TrimPrefix(p, "downloads/native/"), &record)

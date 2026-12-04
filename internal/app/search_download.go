@@ -1696,12 +1696,8 @@ func actualSizePolicy(size int64, p Policy) error {
 	}
 	return nil
 }
-func (a *App) downloadList(ctx context.Context, selected ...string) (any, error) {
-	selector := ""
-	if len(selected) > 0 {
-		selector = selected[0]
-	}
-	intents, e := a.downloadIntentRecords(ctx, 200)
+func (a *App) downloadList(ctx context.Context, selector string, limit, offset int) (any, error) {
+	intents, e := a.downloadIntentRecords(ctx, limit, offset)
 	if e != nil {
 		return nil, e
 	}
@@ -1709,7 +1705,7 @@ func (a *App) downloadList(ctx context.Context, selected ...string) (any, error)
 	if e != nil {
 		return nil, e
 	}
-	native, e := a.nativeDownloadRecords(ctx, 200)
+	native, e := a.nativeDownloadRecords(ctx, limit, offset)
 	if e != nil {
 		return nil, e
 	}

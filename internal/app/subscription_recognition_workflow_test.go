@@ -176,7 +176,7 @@ func TestSubscriptionRecognitionActualSelectionContextSurvivesRestartAndRecheck(
 				}
 			})
 			a := f.app
-			selected, err := a.Store.List(ctx, "intent", 10, 0)
+			selected, err := a.downloadIntentRecords(ctx, 10, 0)
 			if err != nil || len(selected) != 2 {
 				t.Fatal("actual subscription did not select both episodes with local words", err)
 			}
@@ -523,7 +523,7 @@ func newRecognitionSelectionFixture(t *testing.T, configure ...func(*recognition
 	if changed, err := a.finishJob(ctx, check, "succeeded", "", "", time.Now().Unix()); err != nil || !changed {
 		t.Fatal("check did not finish", err)
 	}
-	selected, err := a.Store.List(ctx, "intent", 100, 0)
+	selected, err := a.downloadIntentRecords(ctx, 100, 0)
 	wantIntents := 2
 	if f.expectedIntents != nil {
 		wantIntents = *f.expectedIntents

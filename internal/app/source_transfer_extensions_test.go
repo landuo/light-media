@@ -381,7 +381,7 @@ func TestInstalledTransferExtraAssociation(t *testing.T) {
 func TestSubscriptionQualityActualCustomAudioUsesFrozenExtensionSnapshots(t *testing.T) {
 	qualityActualMovieWorkflow(t, "custom_audio", func(a *App, _ Subscription) {
 		ctx := context.Background()
-		raw, e := a.Store.List(ctx, "asset", 20, 0)
+		raw, e := a.libraryAssetRecords(ctx, 20, 0)
 		if e != nil {
 			t.Fatal(e)
 		}

@@ -174,7 +174,7 @@ func TestOriginalSubscriptionSharedSearchKeepsActualDownloadAttribution(t *testi
 	if after.Calls["module_execute"] != 1 || after.Calls["module_page_size"] != 1 {
 		t.Fatal("actual multi-episode/two-site job repeated recognition/search", after.Calls)
 	}
-	raw, err := f.app.Store.List(context.Background(), "intent", 10, 0)
+	raw, err := f.app.downloadIntentRecords(context.Background(), 10, 0)
 	if err != nil || len(raw) != 2 {
 		t.Fatal("missing actual selected intents", len(raw), err)
 	}

@@ -116,7 +116,7 @@ func ordinaryMovieDownloadWorkflow(t *testing.T, kind string, after func(*App, S
 	if e = a.checkSubscription(ctx, j, s.ID, s.Revision); e != nil {
 		t.Fatal(e)
 	}
-	raw, e := a.Store.List(ctx, "intent", 10, 0)
+	raw, e := a.downloadIntentRecords(ctx, 10, 0)
 	if e != nil || len(raw) != 1 {
 		t.Fatal("actual ordinary subscription did not plan one resource", len(raw), e)
 	}

@@ -180,7 +180,7 @@ func TestPluginNoticeV2CoreTemplateHistoryReceiptColdAndLostACK(t *testing.T) {
 			if title != "诛仙 (2022) S04 已添加订阅" {
 				t.Fatal("original source template was replaced", title)
 			}
-			histories, e := a.Store.List(ctx, "notification", 10, 0)
+			histories, e := a.notificationRecords(ctx, 10)
 			if e != nil || len(histories) != 1 || fixture.Sends.Load() != 1 || noticeV2AddedCount(t, a) != 1 {
 				t.Fatal("actual history/send/source event changed", len(histories), fixture.Sends.Load(), e)
 			}

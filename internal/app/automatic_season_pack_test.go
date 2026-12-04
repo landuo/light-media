@@ -94,7 +94,7 @@ func runAutomaticPackCheck(t *testing.T, a *App, s Subscription) {
 func TestAutomaticSeasonPackCreatesOneIntentForOnlyItsProvenMissingEpisodes(t *testing.T) {
 	a, s, adds := automaticPackApp(t, []string{"测试剧集 S01E01 1080p.mkv", "测试剧集 S01E02 1080p.mkv", "测试剧集 S01E03 1080p.mkv"}, false)
 	runAutomaticPackCheck(t, a, s)
-	rows, err := a.Store.List(context.Background(), "intent", 10, 0)
+	rows, err := a.downloadIntentRecords(context.Background(), 10, 0)
 	if err != nil || len(rows) != 1 {
 		t.Fatal("expected exactly one pack intent", len(rows), err)
 	}
@@ -124,7 +124,7 @@ func TestAutomaticSeasonPackCreatesOneIntentForOnlyItsProvenMissingEpisodes(t *t
 		t.Fatal("pack was not submitted exactly once", adds.Load())
 	}
 	runAutomaticPackCheck(t, a, s)
-	again, _ := a.Store.List(context.Background(), "intent", 10, 0)
+	again, _ := a.downloadIntentRecords(context.Background(), 10, 0)
 	if len(again) != 1 {
 		t.Fatal("reserved pack was created twice", len(again))
 	}
@@ -138,7 +138,7 @@ func TestOrdinarySubscriptionChecksKnownEpisodesWithLongerManualTotal(t *testing
 	}
 	runAutomaticPackCheck(t, a, s)
 	var intent Intent
-	rows, err := a.Store.List(ctx, "intent", 10, 0)
+	rows, err := a.downloadIntentRecords(ctx, 10, 0)
 	if err != nil || len(rows) != 1 || json.Unmarshal(rows[0], &intent) != nil || !reflect.DeepEqual(intent.Episodes, []int{3}) {
 		t.Fatalf("expected one intent for the known missing episode: count=%d, episodes=%v, err=%v", len(rows), intent.Episodes, err)
 	}
@@ -178,7 +178,7 @@ func TestAutomaticSeasonPackUnsafeFilesRequireManualReviewWithoutIntent(t *testi
 				a.Store.DB.Exec(`INSERT INTO asset_slots VALUES(?,?,?,?)`, mediaKey(s.Media), 1, 1, "existing-fixture")
 			}
 			runAutomaticPackCheck(t, a, s)
-			rows, _ := a.Store.List(context.Background(), "intent", 10, 0)
+			rows, _ := a.downloadIntentRecords(context.Background(), 10, 0)
 			if len(rows) != 0 || adds.Load() != 0 {
 				t.Fatal("unsafe pack became a download", len(rows), adds.Load())
 			}
@@ -202,7 +202,7 @@ func TestAutomaticSeasonPackFreezesOnlyProvenSubsetAndRechecksAirDatesBeforeAdd(
 			}
 			a, s, adds := automaticPackApp(t, files, false)
 			runAutomaticPackCheck(t, a, s)
-			rows, _ := a.Store.List(context.Background(), "intent", 10, 0)
+			rows, _ := a.downloadIntentRecords(context.Background(), 10, 0)
 			if len(rows) != 1 {
 				t.Fatal("subset did not yield exactly one intent", len(rows))
 			}

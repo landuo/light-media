@@ -230,7 +230,7 @@ func qualityActualMovieWorkflow(t *testing.T, boundary string, completion ...fun
 	} else if err != nil && boundary != "revision_after_add_import" && boundary != "removed_after_add_import" {
 		t.Fatal(err)
 	}
-	raw, err := a.Store.List(ctx, "intent", 10, 0)
+	raw, err := a.downloadIntentRecords(ctx, 10, 0)
 	if err != nil || len(raw) != 1 {
 		t.Fatal("actual quality download", len(raw), err)
 	}

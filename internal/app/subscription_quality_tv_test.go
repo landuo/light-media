@@ -210,7 +210,7 @@ func TestSubscriptionQualitySingleSeasonPackOnlyImprovesSelectedEpisodeThroughRe
 			if e = a.checkSubscription(ctx, importClaim(t, a, "subscription", s.ID), s.ID, s.Revision); e != nil {
 				t.Fatal(e)
 			}
-			rows, e := a.Store.List(ctx, "intent", 10, 0)
+			rows, e := a.downloadIntentRecords(ctx, 10, 0)
 			if e != nil || len(rows) != 1 {
 				t.Fatal("partial-pack quality planning", len(rows), e)
 			}
