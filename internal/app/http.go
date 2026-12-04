@@ -1301,12 +1301,22 @@ func (a *App) catalogAPI(r *http.Request, action string) (any, error) {
 		if q.Get("list") == "top_rated" {
 			ttl = 6 * time.Hour
 		}
+		stageStart := time.Now()
+		a.log("INFO", "catalog", "browse_stage", "start key="+key, "", "")
 		cachedAt, e = a.cached(ctx, key, ttl, &p, func() (any, error) {
+			fetchStart := time.Now()
+			a.log("INFO", "catalog", "browse_stage", "fetch_start elapsed="+strconv.FormatInt(time.Since(stageStart).Milliseconds(), 10), "", "")
+			var value any
+			var fetchErr error
 			if action == "search" {
-				return a.catalog().Search(ctx, query, kind, page)
+				value, fetchErr = a.catalog().Search(ctx, query, kind, page)
+			} else {
+				value, fetchErr = a.catalog().Browse(ctx, kind, q.Get("list"), page)
 			}
-			return a.catalog().Browse(ctx, kind, q.Get("list"), page)
+			a.log("INFO", "catalog", "browse_stage", "fetch_done elapsed="+strconv.FormatInt(time.Since(fetchStart).Milliseconds(), 10)+" err="+fmt.Sprint(fetchErr), "", "")
+			return value, fetchErr
 		})
+		a.log("INFO", "catalog", "browse_stage", "cached_done elapsed="+strconv.FormatInt(time.Since(stageStart).Milliseconds(), 10)+" err="+fmt.Sprint(e), "", "")
 		if e == nil {
 			e = a.decorateMedia(ctx, p.Results)
 		}
