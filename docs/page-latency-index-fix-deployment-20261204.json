@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-04",
+  "authorization": "用户要求排查并修正部署实例中仍有页面未在 1 秒内展示的问题。",
+  "scope": "页面首屏接口延迟：列表查询补覆盖索引，资产与整理计划分页。未修改插件、站点凭据、下载器、订阅或媒体库配置。",
+  "source_commit": "61e04942",
+  "remote_main": "61e04942",
+  "deployed": {
+    "version": "0.58.75",
+    "build": "nas-manual-61e04942",
+    "image": "light-media-nas:0.58.75",
+    "image_id": "sha256:bc07a4557ecfbe1e5dab6a130b47cfa801e5946cfc3e9c86f1f449657344536e",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.75",
+    "binary_sha256": "29fc4d6afa74ce1f5896e4d0610340c9f047a7efd40216fced87a4f6c5bdc70b",
+    "entry_index": "assets/index-CJixjmFw.js",
+    "intermediate": [
+      "0.58.73 索引修复（sha256 ebafbf9c...d56e5）",
+      "0.58.74 分页 60/30（sha256 7b15502d...a920e）"
+    ]
+  },
+  "root_cause": [
+    "Store.List 的 WHERE record_kind=? ORDER BY updated_at DESC,id 在 import_plan / library_asset 无索引，EXPLAIN 为 SCAN + TEMP B-TREE。",
+    "/api/message/web 按 payload 时间表达式排序，无索引，全表扫描并临时排序。",
+    "主库 1.2 GB 位于机械盘，只读连接页缓存 1 MiB，import_plan 31 MB / library_asset 23 MB 的 payload 冷读是随机 4 KiB I/O。",
+    "首屏一次取完整列表（assets 500 条 2.7 MB、plans 100 条 0.9 MB）。"
+  ],
+  "fix": [
+    "import_plan / library_asset 增加 (record_kind,updated_at DESC,id) 覆盖索引。",
+    "message 增加 message_web_order 部分表达式索引，查询改用 id 排序。",
+    "/api/assets 与 /api/import/plans 支持 limit；页面首批 24 条 / 20 条，底部加载更多。",
+    "新增查询计划测试防止索引回退。"
+  ],
+  "measured": {
+    "before_0.58.72": {
+      "status": "16.4-20.9 s",
+      "jobs_first": "14.5 s",
+      "import_plans": "19.6-50.1 s",
+      "message_web": "4.5-6.6 s",
+      "assets_first": ">120 s",
+      "downloads": "0.87-0.92 s"
+    },
+    "after_0.58.75_cold": {
+      "status": "497 ms",
+      "jobs": "213 ms",
+      "message_web": "206 ms",
+      "assets_limit24": "778 ms",
+      "import_plans_limit20": "1298 ms",
+      "downloads": "919 ms"
+    },
+    "after_0.58.75_warm": {
+      "assets_limit24": "111 ms",
+      "import_plans_limit20": "22 ms",
+      "status": "261 ms"
+    }
+  },
+  "host": {
+    "address": "192.168.8.129",
+    "hostname": "FN-EVO4",
+    "container": "light-media",
+    "version_before": "0.58.72",
+    "health": {"status": "ok", "automation": "running", "plugins_loaded": 19, "plugins_enabled": 14, "subscriptions_active": 6, "VmRSS": 106692608}
+  },
+  "backups": {
+    "compose": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-page-latency-0.58.75",
+    "previous_binary": "/var/cache/light-media/light-media-server-0.58.74",
+    "previous_image": "light-media-nas:0.58.74"
+  },
+  "rollback": "恢复 compose.yaml.before-page-latency-0.58.75 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；0.58.74/0.58.73/0.58.72 的二进制与镜像均保留。",
+  "checks": {
+    "go_build": "go build ./... passed",
+    "go_vet": "go vet ./internal/app passed",
+    "index_plan_test": "TestRecordListIndexesCoverSlowPageQueries passed",
+    "web_check": "npm run check passed",
+    "web_tests": "666 passed / 0 failed",
+    "web_build": "npm run build passed"
+  },
+  "not_verified": [
+    "未做浏览器整页导航计时（会接管用户已登录窗口）；本次测量的是各页面首屏接口耗时。",
+    "downloads 1.5 MB 单次响应未分页，热读约 0.9 s。",
+    "外网反代入口未复核。"
+  ]
+}
