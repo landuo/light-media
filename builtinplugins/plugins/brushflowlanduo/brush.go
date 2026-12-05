@@ -415,6 +415,15 @@ func (p *Core) brushCandidates(ctx context.Context, t Task, s Site, ts, all *Rec
 		if e = p.h.Event(ctx, Event{Name: "brushflow_download_added", Hash: hash, Data: record, Downloader: t.S("downloader")}); e != nil {
 			return e
 		}
+		if t.B("del_no_free") {
+			// Record what the free check actually saw, so a later site-side
+			// download charge can be traced to a specific release and deadline.
+			until, source := "未标明截止", ""
+			if expiry, from := p.resolveExpiry(t, record); expiry != nil {
+				until, source = iso(*expiry), from
+			}
+			p.h.Log(ctx, "info", fmt.Sprintf("刷流任务 [%s] 免费核实通过：%s|截止 %s|来源 %s|大小 %.2f GiB", t.Name(), text(v["title"]), until, source, adding/(1<<30)))
+		}
 		p.h.Log(ctx, "info", fmt.Sprintf("刷流任务 [%s] 新增种子：%s|%s", t.Name(), text(v["title"]), text(v["description"])))
 		if e = p.addNotice(ctx, t, v); e != nil {
 			return e
