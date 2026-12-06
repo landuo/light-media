@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -325,7 +326,16 @@ func (c *Client) requestHTTP(ctx context.Context, method string, u *url.URL, bod
 			return nil, "", err
 		}
 	}
+	started := time.Now()
 	res, err := c.http.Do(req)
+	if elapsed := time.Since(started); elapsed > time.Second {
+		status := 0
+		if res != nil {
+			status = res.StatusCode
+		}
+		// Path only: queries may carry passkeys or API keys.
+		log.Printf("site slow request path=%s elapsed_ms=%d status=%d err=%v", u.Path, elapsed.Milliseconds(), status, err)
+	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, "", context.DeadlineExceeded
