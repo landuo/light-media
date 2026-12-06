@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"light-media/internal/plugins/statistic"
@@ -198,47 +199,81 @@ func (a *App) runSiteRefresh(ctx context.Context, job Job) error {
 			total++
 		}
 	}
+	// Every enabled site is refreshed independently. A tracker that takes 15 s
+	// must not hold back the rest of the batch, and a site that answers first is
+	// persisted first. The worker bound keeps tracker concurrency and SQLite
+	// writer contention sane; network latency dominates each collection.
+	const siteRefreshWorkers = 4
+	sem := make(chan struct{}, siteRefreshWorkers)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var fatal error
 	done := 0
 	for _, site := range config.Sites {
 		if !site.Enabled {
 			continue
 		}
-		if err := a.jobCancelled(ctx, job); err != nil {
-			return err
-		}
-		a.event(ctx, job, "INFO", "site_refresh", "progress", fmt.Sprintf("正在刷新站点数据（%d/%d）%s", done+1, total, site.Name))
-		snapshot, err := a.collectManagedSite(ctx, site.ID, job.ID+":"+site.ID, &siteCollectionHooks{Origin: siteCollectionOrigin{Kind: "job", ID: job.ID, Generation: int64(job.Generation)}, Auto: true, RequestGuard: func(requestCtx context.Context) error { return a.jobCancelled(requestCtx, job) }, Guard: func(tx *sql.Tx) error {
-			var valid int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE id=? AND generation=? AND state='running'`, job.ID, job.Generation).Scan(&valid); err != nil {
-				return err
+		wg.Add(1)
+		go func(site SiteConfig) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
 			}
-			if valid != 1 {
-				return bad("JOB_CANCELLED", "站点刷新任务已取消")
+			if a.jobCancelled(ctx, job) != nil {
+				return
 			}
-			return nil
-		}})
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			var post *siteMessagePostError
-			if errors.As(err, &post) {
-				return err
+			mu.Lock()
+			done++
+			position := done
+			mu.Unlock()
+			a.event(ctx, job, "INFO", "site_refresh", "progress", fmt.Sprintf("正在刷新站点数据（%d/%d）%s", position, total, site.Name))
+			snapshot, err := a.collectManagedSite(ctx, site.ID, job.ID+":"+site.ID, &siteCollectionHooks{Origin: siteCollectionOrigin{Kind: "job", ID: job.ID, Generation: int64(job.Generation)}, Auto: true, RequestGuard: func(requestCtx context.Context) error { return a.jobCancelled(requestCtx, job) }, Guard: func(tx *sql.Tx) error {
+				var valid int
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE id=? AND generation=? AND state='running'`, job.ID, job.Generation).Scan(&valid); err != nil {
+					return err
+				}
+				if valid != 1 {
+					return bad("JOB_CANCELLED", "站点刷新任务已取消")
+				}
+				return nil
+			}})
+			if ctx.Err() != nil {
+				return
 			}
-			var api *APIError
-			if errors.As(err, &api) && (api.Code == "JOB_CANCELLED" || api.Code == "AUTOMATION_PAUSED") {
-				return err
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				var post *siteMessagePostError
+				if errors.As(err, &post) {
+					if fatal == nil {
+						fatal = err
+					}
+					return
+				}
+				var api *APIError
+				if errors.As(err, &api) && (api.Code == "JOB_CANCELLED" || api.Code == "AUTOMATION_PAUSED") {
+					if fatal == nil {
+						fatal = err
+					}
+					return
+				}
+				a.event(ctx, job, "WARN", "site_refresh", "site_failed", "站点 "+site.Name+" 刷新失败，请在站点管理查看连接状态")
+			} else if snapshot.Connection.Status == "ok" {
+				anyUpdated = true
+			} else {
+				a.event(ctx, job, "WARN", "site_refresh", "site_failed", "站点 "+site.Name+" 刷新失败，请在站点管理查看连接状态")
 			}
-			a.event(ctx, job, "WARN", "site_refresh", "site_failed", "站点 "+site.Name+" 刷新失败，请在站点管理查看连接状态")
-		} else if snapshot.Connection.Status == "ok" {
-			anyUpdated = true
-		} else {
-			a.event(ctx, job, "WARN", "site_refresh", "site_failed", "站点 "+site.Name+" 刷新失败，请在站点管理查看连接状态")
-		}
-		if err == nil && snapshot.SourceData != nil {
-			anyData = true
-		}
-		done++
+			if err == nil && snapshot.SourceData != nil {
+				anyData = true
+			}
+		}(site)
+	}
+	wg.Wait()
+	if fatal != nil {
+		return fatal
 	}
 	if err := a.jobCancelled(ctx, job); err != nil {
 		return err
