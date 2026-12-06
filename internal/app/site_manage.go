@@ -347,7 +347,6 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	if e != nil {
 		return siteSnapshot{}, e
 	}
-	started := time.Now()
 	snapshot := siteSnapshot{SiteID: key, Name: s.Name, Domain: siteStatisticDomain(s), ConfigKey: a.managedSiteKey(s)}
 	if hooks != nil && hooks.SourceDomain != nil {
 		snapshot.Domain = *hooks.SourceDomain
@@ -406,6 +405,10 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 		nativeSourceData = nativeData
 		return nativeStats, nativeData, nativeErr
 	}
+	// The card's latency is the account request itself, matching MoviePilot's
+	// SiteChain.test. Local setup, parsing, message marking and persistence are
+	// deliberately excluded so "slow" means the tracker answered slowly.
+	probeStarted := time.Now()
 	if hooks != nil {
 		observed, snapshot.SourceData, e = a.originalSiteUserData(ctx, s, collectNative)
 		if snapshot.SourceData != nil {
@@ -414,6 +417,7 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	} else {
 		observed, snapshot.SourceData, e = collectNative()
 	}
+	probeElapsed := time.Since(probeStarted).Milliseconds()
 	if hooks != nil && hooks.SourceResult != nil && sites.SourceUserRequestRejected(e) {
 		return siteSnapshot{}, e
 	}
@@ -431,7 +435,7 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	if hooks != nil && siteMessageAdmissionFailureCode(e) != "" {
 		return siteSnapshot{}, e
 	}
-	snapshot.Connection = managedConnection{Status: "ok", CheckedAt: now(), DurationMS: time.Since(started).Milliseconds()}
+	snapshot.Connection = managedConnection{Status: "ok", CheckedAt: now(), DurationMS: probeElapsed}
 	if e != nil {
 		snapshot.Connection.Status = "failed"
 		snapshot.Connection.Error = a.clean(e.Error())
