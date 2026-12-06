@@ -372,6 +372,7 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	// The existing site-card endpoint is a connection test. Only real refresh
 	// jobs and the plugin refresh API may read/mark messages, as in MoviePilot.
 	readMessages := messageOption.enabled && hooks != nil
+	var probeElapsed int64
 	collectNative := func() (sites.UserStats, *sites.SourceUserData, error) {
 		var nativeStats sites.UserStats
 		var nativeData *sites.SourceUserData
@@ -391,12 +392,14 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 				return nil
 			})
 			var err error
+			probeStarted := time.Now()
 			if hooks != nil {
 				snapshot.SourceOutcome = "none"
 				nativeStats, nativeData, err = client.SourceUserStats(ctx, sites.UserStatsOptions{ReadMessages: readMessages, Location: shanghai()})
 			} else {
 				nativeStats, err = client.UserStatsWithOptions(ctx, sites.UserStatsOptions{ReadMessages: readMessages})
 			}
+			probeElapsed = time.Since(probeStarted).Milliseconds()
 			return err
 		})
 		if hooks != nil && hooks.OrdinaryEvent && nativeData == nil {
@@ -406,9 +409,9 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 		return nativeStats, nativeData, nativeErr
 	}
 	// The card's latency is the account request itself, matching MoviePilot's
-	// SiteChain.test. Local setup, parsing, message marking and persistence are
-	// deliberately excluded so "slow" means the tracker answered slowly.
-	probeStarted := time.Now()
+	// SiteChain.test. Site lock waits, cooldown checks, parsing, message marking
+	// and persistence are deliberately excluded so "slow" means the tracker
+	// answered slowly.
 	if hooks != nil {
 		observed, snapshot.SourceData, e = a.originalSiteUserData(ctx, s, collectNative)
 		if snapshot.SourceData != nil {
@@ -417,7 +420,6 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	} else {
 		observed, snapshot.SourceData, e = collectNative()
 	}
-	probeElapsed := time.Since(probeStarted).Milliseconds()
 	if hooks != nil && hooks.SourceResult != nil && sites.SourceUserRequestRejected(e) {
 		return siteSnapshot{}, e
 	}
