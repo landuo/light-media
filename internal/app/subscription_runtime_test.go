@@ -85,6 +85,44 @@ func TestSubscriptionPersistenceRevisionAndInflightReservation(t *testing.T) {
 		t.Fatal("pause/cancel released an inflight reservation")
 	}
 }
+
+// A save must remain a local write. MoviePilot's update path never re-reads
+// the provider, so an expired metadata cache may not turn "保存" into a slow
+// request that can be canceled or fail after the provider answers with an error.
+func TestSubscriptionEditDoesNotQueryProviderOrSeasonMetadata(t *testing.T) {
+	a := subscriptionTestApp(t)
+	ctx := context.Background()
+	request := subscriptionRequest(t)
+	s, e := a.saveSubscription(ctx, "", request)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, key := range []string{"media:tv:206484", "season:206484:4"} {
+		if e = a.Store.Delete(ctx, "cache", key); e != nil {
+			t.Fatal(e)
+		}
+	}
+	// Any provider request from the edit would be rejected here and recorded as
+	// a test failure instead of reaching the public API.
+	installMetadataFixture(t, a, "edit-fixture", nil, nil)
+	edit := subscriptionRequest(t)
+	edit.Keyword = "本地编辑"
+	edit.TotalEpisodes = 10
+	edit.Excluded = []int{2}
+	edit.EpisodeDates = map[int]string{2: "2026-10-20"}
+	edit.Revision = s.Revision
+	saved, e := a.saveSubscription(ctx, s.ID, edit)
+	if e != nil {
+		t.Fatalf("local edit required provider metadata: %v", e)
+	}
+	if saved.Keyword != edit.Keyword || saved.TotalEpisodes != 10 || len(saved.Excluded) != 1 || saved.EpisodeDates[2] != "2026-10-20" {
+		t.Fatalf("edit fields lost: %+v", saved)
+	}
+	if saved.Revision != s.Revision+1 || saved.Media.Title != s.Media.Title || saved.Media.ID != s.Media.ID {
+		t.Fatalf("edit revision or identity changed: %+v", saved)
+	}
+}
+
 func TestSubscriptionUnknownEpisodeAndPolicyValidation(t *testing.T) {
 	a := subscriptionTestApp(t)
 	ctx := context.Background()

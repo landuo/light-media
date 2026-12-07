@@ -205,7 +205,9 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 		if !providerNativeMedia(identity) {
 			return Subscription{}, invalidSubscriptionProvider()
 		}
-		if in.State == "paused" && snapshot.ID != "" && snapshot.Season == in.Season {
+		if snapshot.ID != "" && snapshot.Season == in.Season && in.source == nil {
+			// Editing keeps the identity and season already stored. MoviePilot's
+			// update path is local: it never re-reads the provider for a save.
 			m = snapshot.Media
 			providerEpisodes = slices.Clone(snapshot.ProviderEpisodes)
 		} else {
@@ -235,8 +237,14 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 			return Subscription{}, larkEvidenceError()
 		}
 		m = in.Media
-	} else if in.State == "paused" && snapshot.ID != "" {
+	} else if snapshot.ID != "" {
+		// The stored identity was already authenticated above; an edit must not
+		// depend on a fresh provider request. A still-fresh cached detail keeps
+		// the displayed metadata current without making the save wait on TMDB.
 		m = snapshot.Media
+		if cached, ok := a.freshCachedMedia(ctx, in.MediaType, in.TMDBID); ok {
+			m = cached
+		}
 	} else {
 		m, e = a.media(ctx, in.MediaType, in.TMDBID)
 		if e != nil {
@@ -313,52 +321,46 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 		if in.Season < 1 || in.Season > 99 {
 			return Subscription{}, bad("INVALID_SEASON", "请选择标准季号")
 		}
-		if in.State == "paused" && snapshot.ID != "" && snapshot.Season == in.Season {
-			for _, ep := range a.cachedSeasonEpisodes(ctx, snapshot) {
-				known[ep] = true
-			}
-			// Pausing remains local even when the provider is unavailable. Only
-			// numbers already confirmed in the stored subscription are added.
-			for _, values := range [][]int{snapshot.Episodes, snapshot.Excluded, snapshot.AllowEarly} {
-				for _, ep := range values {
+		// MoviePilot's update path only writes the submitted fields. Editing the
+		// same season therefore never resolves the season again, so a cold or
+		// failing provider cannot turn "保存" into a slow, canceled request.
+		skipEpisodeCheck := snapshot.ID != "" && snapshot.Season == in.Season
+		if !skipEpisodeCheck {
+			if providerNativeMedia(m) {
+				for _, ep := range providerEpisodes {
 					known[ep] = true
 				}
+			} else {
+				season, e := a.season(ctx, m.ID, in.Season)
+				if e != nil {
+					return Subscription{}, e
+				}
+				for _, ep := range season.Episodes {
+					known[ep.EpisodeNumber] = true
+					initialEpisodeDates[ep.EpisodeNumber] = ep.AirDate
+				}
 			}
-			for ep := range snapshot.EpisodeDates {
-				known[ep] = true
+			for _, values := range [][]int{episodes, excluded, early} {
+				for _, ep := range values {
+					if !known[ep] {
+						return Subscription{}, bad("UNKNOWN_EPISODE", "订阅集号必须已被元数据确认")
+					}
+				}
 			}
-		} else if providerNativeMedia(m) {
-			for _, ep := range providerEpisodes {
-				known[ep] = true
-			}
-		} else {
-			season, e := a.season(ctx, m.ID, in.Season)
-			if e != nil {
-				return Subscription{}, e
-			}
-			for _, ep := range season.Episodes {
-				known[ep.EpisodeNumber] = true
-				initialEpisodeDates[ep.EpisodeNumber] = ep.AirDate
-			}
-		}
-		for _, values := range [][]int{episodes, excluded, early} {
-			for _, ep := range values {
+			for ep := range in.EpisodeDates {
 				if !known[ep] {
-					return Subscription{}, bad("UNKNOWN_EPISODE", "订阅集号必须已被元数据确认")
+					return Subscription{}, bad("UNKNOWN_EPISODE", "自定义播出日期不能创造元数据之外的集")
+				}
+			}
+			for _, x := range schedule.Exceptions {
+				if x.Episode > 0 && !known[x.Episode] {
+					return Subscription{}, bad("UNKNOWN_EPISODE", "例外集号尚未被元数据确认")
 				}
 			}
 		}
-		for ep, date := range in.EpisodeDates {
-			if !known[ep] {
-				return Subscription{}, bad("UNKNOWN_EPISODE", "自定义播出日期不能创造元数据之外的集")
-			}
+		for _, date := range in.EpisodeDates {
 			if _, e := parseDay(date, shanghai()); e != nil {
 				return Subscription{}, e
-			}
-		}
-		for _, x := range schedule.Exceptions {
-			if x.Episode > 0 && !known[x.Episode] {
-				return Subscription{}, bad("UNKNOWN_EPISODE", "例外集号尚未被元数据确认")
 			}
 		}
 	}
@@ -563,6 +565,24 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 	a.log("INFO", "subscriptions", "saved", "订阅与更新周期已保存", "", "")
 	return s, nil
 }
+
+// freshCachedMedia answers from the metadata cache without starting a provider
+// request. Subscription edits use it so a refreshed title still appears while
+// the save itself remains a local write.
+func (a *App) freshCachedMedia(ctx context.Context, kind string, tmdb int64) (catalog.Media, bool) {
+	var cached struct {
+		At   time.Time     `json:"at"`
+		Data catalog.Media `json:"data"`
+	}
+	if a.Store.Get(ctx, "cache", "media:"+kind+":"+strconv.FormatInt(tmdb, 10), &cached) != nil {
+		return catalog.Media{}, false
+	}
+	if time.Since(cached.At) >= 24*time.Hour || cached.Data.MediaType != kind || cached.Data.ID != tmdb {
+		return catalog.Media{}, false
+	}
+	return cached.Data, true
+}
+
 func (a *App) cancelSubscription(ctx context.Context, key string) error {
 	return a.cancelSubscriptionWithEvent(ctx, key, true)
 }
