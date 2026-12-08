@@ -368,6 +368,10 @@ func (a *App) Start(parent context.Context) {
 	// same mapped heap without running any plugin.
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.runMemoryReclaim(ctx) }()
+	// Report a heap limit that pins every GC goal to the live set: the symptom
+	// is one busy core with no error, so it must not stay silent.
+	a.wg.Add(1)
+	go func() { defer a.wg.Done(); a.runGCPressureMonitor(ctx) }()
 	// Load pending work into the dispatch index before any worker starts, so
 	// rows written by a previous run are claimable and the queue never needs a
 	// table scan to find them.

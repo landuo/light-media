@@ -61,12 +61,19 @@ func debugAddress(dataDir string) string {
 // and separate plugin processes sit outside this limit. Leave a wide GOGC
 // growth window below the soft budget; avoid collecting on a short timer.
 // Go parses explicit environment overrides before main (including "off").
+//
+// The limit must stay well above the live heap. Built-in plugin tables (the
+// chardet model weights alone are 22.5 MB) hold the live set near 50 MB once
+// autosignin or a server-status probe runs; at the previous 56 MiB default the
+// GC goal collapsed onto the live heap and the collector ran continuously,
+// using a full core (NAS, 2026-12-09). 96 MiB keeps ~2x headroom while GOGC
+// still governs processes that retain less.
 func configureMemoryDefaults() {
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(200)
 	}
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(56 << 20)
+		debug.SetMemoryLimit(96 << 20)
 	}
 }
 

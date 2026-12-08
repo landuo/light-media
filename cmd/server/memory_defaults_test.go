@@ -17,7 +17,7 @@ func TestConfigureMemoryDefaults(t *testing.T) {
 		wantGC    int
 		wantLimit int64
 	}{
-		{"", "", 200, 56 << 20}, {"177", "", 177, 56 << 20},
+		{"", "", 200, 96 << 20}, {"177", "", 177, 96 << 20},
 		{"", "72MiB", 200, 72 << 20}, {"177", "72MiB", 177, 72 << 20},
 	} {
 		t.Setenv("GOGC", tc.gc)
