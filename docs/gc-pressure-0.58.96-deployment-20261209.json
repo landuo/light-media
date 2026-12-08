@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-09",
+  "authorization": "用户要求把 GC 上限遗留问题处理掉，部署到 NAS 并推送远程 main。",
+  "scope": "默认 GOMEMLIMIT 由 56 MiB 提高到 96 MiB；新增回收目标被内存上限钳制的运行期告警；父切片 MemoryHigh 170 MB → 256 MB。未修改插件、站点、下载器、订阅或媒体库数据。",
+  "source_commit": "bd4f16e9",
+  "build_commit": "bd4f16e9",
+  "remote_main_before": "6f99a222",
+  "previous": {
+    "version": "0.58.95",
+    "build": "nas-manual-6f99a222",
+    "image": "light-media-nas:0.58.95",
+    "image_id": "sha256:c6a9cacaa1ed9f4837ef34414c7bf9001096c1558d3a6da45154c678bfafe516",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.95",
+    "binary_sha256": "49e5489fbd034d7db3145bba356dabd607de22e97d395d4bf589c860bd010310"
+  },
+  "deployed": {
+    "version": "0.58.96",
+    "build": "nas-manual-bd4f16e9",
+    "image": "light-media-nas:0.58.96",
+    "image_id": "sha256:7e937599af4d8b2c33da0cc5d39d0ad5f3edf655ae2470526f3c5bdb0fb20706",
+    "image_created": "2026-12-09T03:07:23+08:00",
+    "image_build": "FROM light-media-nas:0.58.95 + COPY light-media-server-0.58.96 /usr/local/bin/light-media（NAS 本地增量构建）",
+    "baked_binary_sha256": "3b8d294e69c638159d448c802669103b5fc81bff4aa0cfac87ecbbb010e1eaae",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.96",
+    "binary_size": 78446754,
+    "binary_sha256": "3b8d294e69c638159d448c802669103b5fc81bff4aa0cfac87ecbbb010e1eaae",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.96 -X light-media/internal/app.buildID=nas-manual-bd4f16e9\" -o light-media-server-0.58.96 ./cmd/server"
+  },
+  "change": {
+    "default_limit": "cmd/server/main.go: 56 MiB → 96 MiB，并说明内置插件表使活堆约 50 MB",
+    "monitor": "internal/app/gc_pressure.go: 每 10 秒读取 /gc/heap/live、/gc/heap/goal、/gc/gomemlimit；目标落在活堆 5% 以内且活堆 ≥ 8 MiB 连续 3 个采样时记录 WARN memory_limit_gc_clamped，恢复后记录 INFO memory_limit_gc_recovered，重复告警间隔 5 分钟",
+    "wiring": "internal/app/runtime.go: App.Start 与内存回收循环并列启动监控",
+    "container_limit": "/vol1/1000/docker/light-media/compose.yaml 保留 GOMEMLIMIT=100663296，与代码默认一致",
+    "parent_slice": "/etc/systemd/system/lightmedia.slice: MemoryHigh 170000000 → 268435456"
+  },
+  "host": {
+    "address": "192.168.8.129",
+    "hostname": "FN-EVO4",
+    "container": "light-media",
+    "container_status": "running",
+    "container_started_at": "2026-12-08T19:08:01.054291771Z",
+    "restart_count": 0,
+    "network_mode": "host",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml"
+  },
+  "health": {
+    "status": "ok",
+    "version": "0.58.96",
+    "build": "nas-manual-bd4f16e9",
+    "plugins_loaded": 19,
+    "plugin_jobs": 12,
+    "go_memory_limit": 100663296,
+    "heap_live": "约 14.6 MB（签到任务尚未载入字符集模型表）",
+    "next_gc": "约 45.7 MB",
+    "vm_rss": "104 MB",
+    "cpu_idle_samples": [0.50, 0.56, 1.34, 1.36],
+    "startup_transient": "插件宿主初始化期间 15 条 ERROR（读取插件API/命令/定时服务失败），与历史部署同类瞬态；之后无新增 ERROR。"
+  },
+  "verification": {
+    "unit_tests": "TestGCGoalClamped、TestGCPressureMessageNamesTheLimit、TestGCPressureTrackerSustainsAndRecovers、TestGCPressureTrackerIgnoresSmallLiveSet、TestGCPressureMetricsAreReadable 全部通过",
+    "runtime_goal_probe": "本地实测：活堆 50 MiB 时空闲上限 goal=151 MiB；上限 56 MiB 时 goal=50 MiB（钳制）；上限 96 MiB 时 goal=87 MiB（不钳制）",
+    "end_to_end_warn": "以 GOMEMLIMIT=12 MiB 启动一次性容器 0.58.96（--network none，临时数据目录）：日志出现 memory_limit_gc_clamped，活堆 10 MiB、目标 10 MiB、上限 12 MiB、11.6 次/秒；容器与目录随后删除",
+    "production_no_warning": "生产容器日志中 memory_limit_gc_clamped 为 0，符合 96 MiB 上限高于活堆的预期"
+  },
+  "backups": {
+    "compose": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-gc-pressure-0.58.96",
+    "compose_before_gc_spin": "/vol1/1000/docker/light-media/compose.yaml.before-gc-spin-0.58.95",
+    "slice": "/etc/systemd/system/lightmedia.slice.before-gc-spin",
+    "previous_binary": "/var/cache/light-media/light-media-server-0.58.95",
+    "previous_image": "light-media-nas:0.58.95",
+    "staging_removed": "/var/cache/light-media/.staging-0.58.96"
+  },
+  "rollback": "恢复 deployment-backups/compose.yaml.before-gc-pressure-0.58.96（镜像与二进制路径指回 0.58.95）后在 /vol1/1000/docker/light-media 执行 docker compose up -d；0.58.95 二进制与镜像均保留。父切片按需恢复 /etc/systemd/system/lightmedia.slice.before-gc-spin 并 systemctl daemon-reload。",
+  "reference": "docs/nas-gc-spin-20261209.md"
+}
