@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-10",
+  "authorization": "用户同意修复刷流拉取种子材料偶发超时导致整轮失败的问题。",
+  "scope": "材料拉取失败先重试一次，仍失败则跳过该候选并记录原因，不再中止整轮；其余刷流逻辑、站点与下载器配置未改。",
+  "source_commit": "cee42332",
+  "build_commit": "cee42332",
+  "remote_main_before": "369a0c7d",
+  "previous": {
+    "version": "0.58.96",
+    "build": "nas-manual-bd4f16e9",
+    "image": "light-media-nas:0.58.96",
+    "image_id": "sha256:7e937599af4d8b2c33da0cc5d39d0ad5f3edf655ae2470526f3c5bdb0fb20706",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.96",
+    "binary_sha256": "3b8d294e69c638159d448c802669103b5fc81bff4aa0cfac87ecbbb010e1eaae"
+  },
+  "deployed": {
+    "version": "0.58.97",
+    "build": "nas-manual-cee42332",
+    "image": "light-media-nas:0.58.97",
+    "image_id": "sha256:fb718ef33ccbb337ff261bf71bc3d56bbe215dd50e58e64326fe0f7a99c2f094",
+    "image_build": "FROM light-media-nas:0.58.96 + COPY light-media-server-0.58.97 /usr/local/bin/light-media（NAS 本地增量构建）",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.97",
+    "binary_size": 78446754,
+    "binary_sha256": "19be2b366f6750a5725ea713e7ef7f5cfda3ca84266d1d4704cd2d2e91412fb0",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.97 -X light-media/internal/app.buildID=nas-manual-cee42332\" -o light-media-server-0.58.97 ./cmd/server"
+  },
+  "change": {
+    "retry": "internal/app/plugin_original_brush_add.go: 材料 GET 失败且错误为 site_transport_error/site_read_error 时重试一次（GET 幂等）",
+    "skip": "同一文件: 重试仍失败时返回 SkipReason=material_unavailable 并记录 WARN brush_download_material_unavailable，不再上报整轮错误",
+    "plugin": "builtinplugins/plugins/brushflowlanduo: standard_resources.go 把 material_unavailable 映射为 errBrushMaterialUnavailable，brush.go 在循环里按候选跳过并把「种子材料拉取失败」写入本轮 reason"
+  },
+  "root_cause": {
+    "symptom": "刷流任务显示运行异常；执行失败：site_transport_error",
+    "evidence": "2026-12-09 23:05:28 日志：download.php?id=384092 10002ms status=0，net/http: TLS handshake timeout；3 小时内 download.php 成功 719 次、超时 7 次（约 1%）；24 小时 15 次传输错误中 13 次在该路径",
+    "mechanism": "10 秒 TLS 握手超时返回 site_transport_error；此前 brush.go 对材料错误直接 return，整轮中止并写 last_error",
+    "parity": "MoviePilot v2 把 .torrent 拉取视为尽力而为，失败仍按链接添加、整轮继续"
+  },
+  "host": {
+    "address": "192.168.8.129",
+    "hostname": "FN-EVO4",
+    "container": "light-media",
+    "container_status": "running",
+    "container_started_at": "2026-12-09T16:57:12.867422548Z",
+    "restart_count": 0,
+    "compose": "/vol1/1000/docker/light-media/compose.yaml"
+  },
+  "health": {
+    "status": "ok",
+    "version": "0.58.97",
+    "build": "nas-manual-cee42332",
+    "plugins_loaded": 19,
+    "plugin_jobs": 12,
+    "go_memory_limit": 100663296,
+    "heap_live": "约 13.4 MB",
+    "vm_rss": "98 MB",
+    "startup_transient": "插件宿主初始化期间 15 条 ERROR（读取插件API/命令/定时服务失败），与历史部署同类瞬态。"
+  },
+  "verification": {
+    "unit_tests": "TestBrushMaterialTransient（app）、TestBrushSkipsUnavailableMaterial（插件，验证跳过候选后整轮不失败且 reason 计数为 1）、刷流插件全量测试通过",
+    "binary_check": "部署二进制内含「种子材料拉取失败」与 brush_download_material_unavailable 字符串",
+    "runtime": "部署后 00:59:50–01:00:01 完成一轮刷流（result=completed，无 error）；若再次遇到材料超时，日志应出现 brush_download_material_unavailable 且本轮继续。"
+  },
+  "backups": {
+    "compose": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-brush-material-retry-0.58.97",
+    "previous_binary": "/var/cache/light-media/light-media-server-0.58.96",
+    "previous_image": "light-media-nas:0.58.96",
+    "staging_removed": "/var/cache/light-media/.staging-0.58.97"
+  },
+  "rollback": "恢复 deployment-backups/compose.yaml.before-brush-material-retry-0.58.97（镜像与二进制指回 0.58.96）后在 /vol1/1000/docker/light-media 执行 docker compose up -d；0.58.96 二进制与镜像保留。"
+}
