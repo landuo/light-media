@@ -111,6 +111,14 @@ func (a *App) originalBrushSourceAdd(ctx context.Context, scope originalBaseCall
 	}
 	content, magnet, expectedHash, size, err := a.originalBrushMaterial(ctx, scope, candidate, task.SkipTips)
 	if err != nil {
+		if brushMaterialTransient(err) {
+			// One release failing to download must not fail the round: the other
+			// candidates are still worth adding, and the task would otherwise be
+			// reported as error over a single dropped connection (~1% of
+			// download.php requests on the NAS, 2026-12-09).
+			a.logOriginalPluginContext(ctx, "WARN", "brush_download_material_unavailable", "刷流拉取种子材料失败，本轮跳过该候选")
+			return originalBrushSkippedAdd(plugins.DownloaderMutationV1{SchemaVersion: 1, DownloaderID: request.DownloaderID, Outcome: "rejected"}, "material_unavailable")
+		}
 		a.logOriginalPluginContext(ctx, "ERROR", "brush_download_material_failed", "刷流无法从当前站点取得有效种子，请检查站点访问状态")
 		return nil, err
 	}
@@ -286,34 +294,44 @@ func (a *App) originalBrushMaterial(ctx context.Context, scope originalBaseCallS
 	}
 	var content []byte
 	var magnet string
-	err = a.withSite(ctx, site, false, func(client *sites.Client) error {
-		client.AddRequestGuard(scope.validate)
-		var err error
-		if candidate.resource != "" {
-			content, err = client.BrushTorrent(ctx, candidate.resource, skipTips && site.Name != "天空")
+	fetch := func() error {
+		content, magnet = nil, ""
+		return a.withSite(ctx, site, false, func(client *sites.Client) error {
+			client.AddRequestGuard(scope.validate)
+			var err error
+			if candidate.resource != "" {
+				content, err = client.BrushTorrent(ctx, candidate.resource, skipTips && site.Name != "天空")
+				return err
+			}
+			base, err := url.Parse(site.BaseURL)
+			if err != nil {
+				return err
+			}
+			if strings.HasPrefix(address, "[]") || strings.HasPrefix(address, "[") && site.Kind != "mteam" {
+				content, magnet, err = originalBrushDownloadRecipe(ctx, client, base, site, address, skipTips)
+				return err
+			}
+			material, err := url.Parse(address)
+			if err != nil || address == "" || material.User != nil {
+				return bad("INVALID_PLUGIN_VALUE", "刷流RSS材料地址无效")
+			}
+			material = base.ResolveReference(material)
+			if skipTips && site.Kind == "nexusphp" && site.Name != "天空" {
+				query := material.Query()
+				query.Set("letdown", "1")
+				material.RawQuery = query.Encode()
+			}
+			content, err = client.ConfiguredMaterial(ctx, material.String())
 			return err
-		}
-		base, err := url.Parse(site.BaseURL)
-		if err != nil {
-			return err
-		}
-		if strings.HasPrefix(address, "[]") || strings.HasPrefix(address, "[") && site.Kind != "mteam" {
-			content, magnet, err = originalBrushDownloadRecipe(ctx, client, base, site, address, skipTips)
-			return err
-		}
-		material, err := url.Parse(address)
-		if err != nil || address == "" || material.User != nil {
-			return bad("INVALID_PLUGIN_VALUE", "刷流RSS材料地址无效")
-		}
-		material = base.ResolveReference(material)
-		if skipTips && site.Kind == "nexusphp" && site.Name != "天空" {
-			query := material.Query()
-			query.Set("letdown", "1")
-			material.RawQuery = query.Encode()
-		}
-		content, err = client.ConfiguredMaterial(ctx, material.String())
-		return err
-	})
+		})
+	}
+	err = fetch()
+	// The material GET is idempotent and a dropped connection or TLS handshake
+	// timeout says nothing about the release, so one more attempt comes before
+	// the candidate is written off.
+	if err != nil && ctx.Err() == nil && brushMaterialTransient(err) {
+		err = fetch()
+	}
 	if err != nil {
 		return nil, "", "", 0, err
 	}
@@ -329,6 +347,18 @@ func (a *App) originalBrushMaterial(ctx context.Context, scope originalBaseCallS
 		return nil, "", "", 0, err
 	}
 	return content, "", material.Hash, material.TotalBytes, nil
+}
+
+// brushMaterialTransient reports the site client failures that say nothing
+// about the release itself: a dropped connection, a TLS handshake timeout or a
+// truncated body. The material GET has no side effect, so one retry is safe and
+// a persistent failure only costs that one candidate.
+func brushMaterialTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "site_transport_error") || strings.Contains(message, "site_read_error")
 }
 
 func originalBrushMagnetHash(address string) (string, error) {

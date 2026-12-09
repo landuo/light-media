@@ -378,6 +378,8 @@ func (*standardHost) Download(ctx context.Context, task Task, candidate, _ Row, 
 		return "", errBrushInsufficientSpace
 	case "unknown_size":
 		return "", errBrushUnknownSize
+	case "material_unavailable":
+		return "", errBrushMaterialUnavailable
 	}
 	if err := brushEffectBoundary(result.Outcome, result.FailureCode); err != nil || !result.Accepted {
 		return "", err

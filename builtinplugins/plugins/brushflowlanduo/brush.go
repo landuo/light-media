@@ -13,6 +13,7 @@ import (
 
 var errBrushInsufficientSpace = errors.New("保存目录剩余空间不足")
 var errBrushUnknownSize = errors.New("种子体积无法确认")
+var errBrushMaterialUnavailable = errors.New("种子材料拉取失败")
 
 func (p *Core) Brush(ctx context.Context, id string) error {
 	t, ok := p.task(id)
@@ -389,6 +390,10 @@ func (p *Core) brushCandidates(ctx context.Context, t Task, s Site, ts, all *Rec
 		}
 		if errors.Is(e, errBrushUnknownSize) {
 			reason(r, errBrushUnknownSize.Error(), 1)
+			continue
+		}
+		if errors.Is(e, errBrushMaterialUnavailable) {
+			reason(r, errBrushMaterialUnavailable.Error(), 1)
 			continue
 		}
 		if e != nil {
