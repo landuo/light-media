@@ -537,6 +537,9 @@ func (p *Core) verifyCandidate(ctx context.Context, t Task, r Row) (bool, error)
 	if truth(r["promotion_ended_at"]) || !truth(r["promotion_verified_at"]) {
 		return false, nil
 	}
+	if p.promotionConfirmedFree(r) {
+		return true, nil
+	}
 	expiry, _ := p.resolveExpiry(t, r)
 	return expiry != nil && p.h.Now().Add(promotionStopMargin).Before(*expiry), nil
 }
@@ -630,8 +633,32 @@ func (p *Core) promotionSafe(t Task, r Row) bool {
 	if last := number(parseNumber(fallback(r["promotion_probe_at"], 0))); last > verified {
 		return false
 	}
+	if p.promotionConfirmedFree(r) {
+		return true
+	}
 	expiry, _ := p.resolveExpiry(t, r)
 	return expiry != nil && p.h.Now().Add(promotionStopMargin).Before(*expiry)
+}
+
+// promotionConfirmedFree reports whether the last probe confirmed the torrent is
+// free right now even though the site published no end time. MoviePilot keeps
+// such downloads running: promotionExpired only fires when a parsed deadline
+// passes (engine.go promotionExpired, expiry.IsZero -> false). Pausing instead
+// stranded the download and, while the slot counter treated paused torrents as
+// downloading, stalled every later brush round (NAS 2026-12-10).
+func (p *Core) promotionConfirmedFree(r Row) bool {
+	if r == nil || truth(r["deleted"]) || truth(r["promotion_ended_at"]) || !truth(r["promotion_free_without_deadline"]) {
+		return false
+	}
+	verified := number(parseNumber(fallback(r["promotion_verified_at"], 0)))
+	now := float64(p.h.Now().UnixNano()) / 1e9
+	if verified <= 0 || now-verified > 2*promotionProbe {
+		return false
+	}
+	if last := number(parseNumber(fallback(r["promotion_probe_at"], 0))); last > verified {
+		return false
+	}
+	return true
 }
 
 // pauseUnverified is the fail-closed path used when the downloader state

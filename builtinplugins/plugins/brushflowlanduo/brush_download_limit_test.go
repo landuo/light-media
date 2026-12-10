@@ -79,10 +79,13 @@ func TestBrushDownloadLimit(t *testing.T) {
 					"qb": {
 						{Kind: "qbittorrent", Raw: Row{"state": "queuedDL", "progress": 0, "tags": tags}},
 						{Kind: "qbittorrent", Raw: Row{"state": "checkingDL", "progress": 0.5, "tags": tags}},
-						{Kind: "qbittorrent", Raw: Row{"state": "stoppedDL", "progress": 0.5, "tags": tags}},
+						{Kind: "qbittorrent", Raw: Row{"state": "stalledDL", "progress": 0.5, "tags": tags}},
 						{Kind: "qbittorrent", Raw: Row{"state": "stalledUP", "progress": 1, "tags": tags}},
-						{Kind: "qbittorrent", Raw: Row{"progress": 0, "tags": GlobalTag + ", 刷流-other"}},
-						{Kind: "qbittorrent", Raw: Row{"progress": 0, "tags": "subscription"}},
+						{Kind: "qbittorrent", Raw: Row{"state": "downloading", "progress": 0, "tags": GlobalTag + ", 刷流-other"}},
+						{Kind: "qbittorrent", Raw: Row{"state": "downloading", "progress": 0, "tags": "subscription"}},
+						{Kind: "qbittorrent", Raw: Row{"state": "downloading", "progress": 0, "tags": GlobalTag + ", 刷流-us"}},
+						// Paused torrents keep their data but must not hold a slot.
+						{Kind: "qbittorrent", Raw: Row{"state": "stoppedDL", "progress": 0.4, "tags": tags}},
 					},
 					"tr": {
 						{Kind: "transmission", Raw: Row{"status": 0, "percentDone": 0.99999, "progress": 100, "labels": []string{GlobalTag, "刷流-tr"}}},

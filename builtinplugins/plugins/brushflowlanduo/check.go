@@ -407,6 +407,12 @@ func (p *Core) protectPromotion(ctx context.Context, t Task, torrents []Download
 		// resume a paused torrent. Keep the safe record paused; an explicit
 		// operator action decides whether to resume it.
 		if p.promotionSafe(t, record) {
+			// A torrent paused earlier over an unverified promotion is safe again
+			// once the site confirms it free, with or without a deadline. A check
+			// may not start torrents, so hand it to the next brush round.
+			if truth(record["promotion_paused_at"]) && text(record["promotion_pause_reason"]) == promotionPauseVerify {
+				record["promotion_resume_pending"] = true
+			}
 			continue
 		}
 		pause = append(pause, hash)

@@ -139,6 +139,12 @@ func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet) (br
 			if number(progress) >= 1 {
 				continue
 			}
+			// Paused and stopped torrents keep their data but must not hold a
+			// slot: MoviePilot counts only the normalized "downloading" state, so
+			// a paused one never blocks later rounds.
+			if !brushSlotActive(torrent) {
+				continue
+			}
 			tags := torrentLabels(torrent)
 			if name == downloader && contains(tags, taskTag) {
 				budget.taskCount++
@@ -149,6 +155,64 @@ func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet) (br
 		}
 	}
 	return budget, nil
+}
+
+// brushSlotActive reports whether an unfinished torrent is actively downloading.
+// qB states follow MoviePilot's normalization (allocating/checkingDL/downloading/
+// forced*/metaDL/queuedDL/stalledDL count as downloading); stoppedDL, pausedDL
+// and transmission status 0 do not.
+func brushSlotActive(t DownloadState) bool {
+	if t.Kind == "transmission" {
+		switch int(number(t.Raw["status"])) {
+		case 3, 4:
+			return true
+		}
+		return false
+	}
+	switch strings.ToLower(text(t.Raw["state"])) {
+	case "allocating", "checkingdl", "downloading", "forceddownload", "forceddl", "metadl", "queueddl", "stalleddl":
+		return true
+	}
+	return false
+}
+
+// resumeVerifiedPaused starts the torrents an earlier promotion guard paused once
+// a later probe confirmed they are free. Checks cannot start torrents, so the
+// marker is consumed here, in the brush phase.
+func (p *Core) resumeVerifiedPaused(ctx context.Context, t Task, ts *RecordSet) error {
+	hashes := []string{}
+	for _, h := range ts.Order {
+		r := ts.Values[h]
+		if r == nil || truth(r["deleted"]) || !truth(r["promotion_resume_pending"]) {
+			continue
+		}
+		if !p.promotionSafe(t, r) {
+			delete(r, "promotion_resume_pending")
+			continue
+		}
+		hashes = append(hashes, h)
+	}
+	if len(hashes) == 0 {
+		return nil
+	}
+	ok, e := p.h.Start(ctx, t.S("downloader"), hashes)
+	if e != nil {
+		// A refused start (ownership changed, torrent gone) must not fail the
+		// round; the marker stays for the next brush pass.
+		p.h.Log(ctx, "warning", "刷流任务恢复促销已核实免费的种子失败："+e.Error())
+		return nil
+	}
+	if !ok {
+		return nil
+	}
+	for _, h := range hashes {
+		r := ts.Values[h]
+		delete(r, "promotion_resume_pending")
+		delete(r, "promotion_paused_at")
+		delete(r, "promotion_pause_reason")
+	}
+	p.h.Log(ctx, "info", fmt.Sprintf("刷流任务恢复促销已核实免费的种子：%d 个", len(hashes)))
+	return nil
 }
 
 func (p *Core) averageBandwidth(ctx context.Context) (*float64, *float64, error) {
@@ -247,6 +311,11 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 	}
 	ts, e := p.records(ctx, t.ID(), "torrents")
 	if e != nil {
+		return e
+	}
+	// Starting a torrent is a brush-phase capability; do it before the capacity
+	// gates so a promotion that was re-confirmed free keeps downloading.
+	if e = p.resumeVerifiedPaused(ctx, t, ts); e != nil {
 		return e
 	}
 	global := 0.0
