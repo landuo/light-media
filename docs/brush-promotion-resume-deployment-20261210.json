@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-10",
+  "authorization": "用户指出：站点核实免费后应继续下载而不是暂停，且暂停影响了后续刷流任务继续执行。",
+  "scope": "已核实免费（含站点未标明截止时间）的种子不再暂停、自动恢复被暂停的种子；下载名额只统计真正在下载的种子，恢复时遵守剩余名额。未改站点、下载器、订阅与媒体库配置。",
+  "source_commit": "eae56d29",
+  "source_commit_followup": "82011374",
+  "remote_main_before": "ebb40540",
+  "previous": {
+    "version": "0.58.97",
+    "build": "nas-manual-cee42332",
+    "image": "light-media-nas:0.58.97",
+    "image_id": "sha256:fb718ef33ccbb337ff261bf71bc3d56bbe215dd50e58e64326fe0f7a99c2f094",
+    "binary_path": "/var/cache/light-media/light-media-server-0.58.97",
+    "binary_sha256": "19be2b366f6750a5725ea713e7ef7f5cfda3ca84266d1d4704cd2d2e91412fb0"
+  },
+  "deployed": [
+    {
+      "version": "0.58.98",
+      "build": "nas-manual-eae56d29",
+      "image": "light-media-nas:0.58.98",
+      "image_id": "sha256:6a592dfc7858b9e92777e82cbd3f5bb1a65c5820dd04866a32517a0f66c4be2b",
+      "binary_path": "/var/cache/light-media/light-media-server-0.58.98",
+      "binary_size": 78446754,
+      "binary_sha256": "1a9ae2b62c92bc7d22e71959efdda77bc1e8167d819f78ac055a9715cde1ced6",
+      "container_started_at": "2026-12-10T11:40:03.846859291Z"
+    },
+    {
+      "version": "0.58.99",
+      "build": "nas-manual-82011374",
+      "image": "light-media-nas:0.58.99",
+      "image_id": "sha256:48add5fab7a8c7398794893770803acf1260281912c14fceda17e0fb1e59a16b",
+      "binary_path": "/var/cache/light-media/light-media-server-0.58.99",
+      "binary_size": 78446754,
+      "binary_sha256": "a81f82c909dcd335ddf6521eb0a48e42231065410659d251a0b3d9f868c9a8b4",
+      "container_started_at": "2026-12-10T11:55:56.122958862Z"
+    }
+  ],
+  "root_cause": {
+    "symptom": "5 个刷流种子从 10:59 起被暂停；此后每轮刷流 precondition_blocked（同时下载任务数达到上限 5），中午后没有新增下载",
+    "evidence": "qB 中 5 个未完成种子全部 stoppedDL（63.8%/89.5%/16.0%/62.3%/53.5%），带 Ubits 任务标签；运行记录显示 11:00 后所有 brush 轮 reason 均为「同时下载任务数达到上限 5」",
+    "trigger": "检查在 10:58–10:59 核实这 5 个种子「当前免费、站点未标明截止时间」，随后按 fail-closed 暂停并要求人工恢复",
+    "deadlock": "downloadBudget 把 progress<1 的所有种子都算作下载中（含暂停），5 个暂停种子占满 maxdlcount=5",
+    "parity": "MoviePilot v2 的 promotionExpired 在缺少 freedate 时返回未过期、继续下载；其 taskDownloadingCount 只统计归一化为 downloading 的状态（stoppedDL/pausedDL 归为 paused），暂停种子不占名额"
+  },
+  "change": {
+    "0.58.98": [
+      "promotionSafe/verifyCandidate 接受「已核实免费但无截止时间」的记录",
+      "检查阶段对被暂停、现已重新核实免费的种子写 promotion_resume_pending",
+      "刷流阶段恢复这些种子并清除暂停标记（检查阶段没有 start 权限）",
+      "downloadBudget 只统计真正在下载的种子（qB downloading/stalledDL/metaDL/queuedDL/forcedDL/checkingDL；Transmission 3/4）"
+    ],
+    "0.58.99": [
+      "恢复前先取名额快照，按剩余名额截断；放不下的保留 resume 标记等下一轮",
+      "恢复的 hash 计入本轮名额（与守护进程列表去重），避免同一轮越限加种",
+      "新种子核实为「免费无截止时间」时直接启动，不再先暂停等复核"
+    ]
+  },
+  "verification": {
+    "unit_tests": "刷流插件全量测试通过；新增 TestBrushSlotActive、TestPromotionSafeAcceptsVerifiedFreeWithoutDeadline、TestCheckMarksReconfirmedFreeForResume、TestResumeVerifiedPausedStartsTorrents、TestResumeVerifiedPausedRespectsRemainingSlots、TestDownloadBudgetCountsResumedTorrents",
+    "check": "19:45:03–19:45:21 检查把 5 条记录重新核实为免费（verified/probe 时间戳更新到 19:45），写 promotion_resume_pending，未再暂停",
+    "resume": "19:51:04 刷流日志「刷流任务恢复促销已核实免费的种子：5 个」；19:51:23 qB 中 5 个种子由 stoppedDL 变为 downloading，速度 158 KB/s–3.8 MB/s",
+    "overshoot_fixed": "0.58.98 当轮因守护进程状态尚未刷新，恢复 5 个后又新增 5 个（越限）；0.58.99 起恢复数量按剩余名额截断，多出的保留 pending 等名额释放",
+    "post_058_99": "0.58.99 启动后 10 个未完成种子 = 5 downloading（已恢复）+ 5 stoppedDL（越限新增，等待名额），未再扩大"
+  },
+  "backups": {
+    "compose_058_98": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-promotion-resume-0.58.98",
+    "compose_058_99": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-resume-capacity-0.58.99",
+    "previous_binary": "/var/cache/light-media/light-media-server-0.58.97",
+    "previous_image": "light-media-nas:0.58.97"
+  },
+  "rollback": "恢复 deployment-backups/compose.yaml.before-promotion-resume-0.58.98（镜像与二进制指回 0.58.97）后在 /vol1/1000/docker/light-media 执行 docker compose up -d；0.58.97 二进制与镜像保留。",
+  "note": "0.58.98 越限新增的 5 个种子是 paused 状态、占用数据但不占下载名额，可等名额释放后按 pending 标记恢复，或由用户手动删除。"
+}
