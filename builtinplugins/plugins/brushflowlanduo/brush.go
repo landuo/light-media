@@ -99,7 +99,7 @@ func (b brushDownloadBudget) blockReason() string {
 	return ""
 }
 
-func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet) (brushDownloadBudget, error) {
+func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet, resumed []string) (brushDownloadBudget, error) {
 	c := p.Config()
 	budget := brushDownloadBudget{
 		taskLimit:   int(task.N("maxdlcount")),
@@ -124,8 +124,8 @@ func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet) (br
 			}
 		}
 	}
+	seen := map[string]bool{}
 	for _, name := range unique(names) {
-		// Queued, checking and paused torrents still occupy a slot until complete.
 		torrents, err := p.h.Torrents(ctx, name)
 		if err != nil {
 			return budget, fmt.Errorf("获取下载器 [%s] 刷流下载数量失败：%w", name, err)
@@ -145,6 +145,7 @@ func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet) (br
 			if !brushSlotActive(torrent) {
 				continue
 			}
+			seen[torrentHash(torrent)] = true
 			tags := torrentLabels(torrent)
 			if name == downloader && contains(tags, taskTag) {
 				budget.taskCount++
@@ -153,6 +154,16 @@ func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet) (br
 				budget.globalCount++
 			}
 		}
+	}
+	// A torrent resumed this round may still be reported as stopped by the
+	// daemon; it already occupies its slot, so count it before the add loop or
+	// the same round would add past the configured limit.
+	for _, hash := range resumed {
+		if hash == "" || seen[hash] {
+			continue
+		}
+		budget.taskCount++
+		budget.globalCount++
 	}
 	return budget, nil
 }
@@ -179,7 +190,7 @@ func brushSlotActive(t DownloadState) bool {
 // resumeVerifiedPaused starts the torrents an earlier promotion guard paused once
 // a later probe confirmed they are free. Checks cannot start torrents, so the
 // marker is consumed here, in the brush phase.
-func (p *Core) resumeVerifiedPaused(ctx context.Context, t Task, ts *RecordSet) error {
+func (p *Core) resumeVerifiedPaused(ctx context.Context, t Task, ts *RecordSet, available brushDownloadBudget) ([]string, error) {
 	hashes := []string{}
 	for _, h := range ts.Order {
 		r := ts.Values[h]
@@ -193,17 +204,29 @@ func (p *Core) resumeVerifiedPaused(ctx context.Context, t Task, ts *RecordSet) 
 		hashes = append(hashes, h)
 	}
 	if len(hashes) == 0 {
-		return nil
+		return nil, nil
 	}
+	// Respect the remaining download slots: a resumed torrent occupies one too.
+	capacity := len(hashes)
+	if available.taskLimit != 0 && available.taskLimit-available.taskCount < capacity {
+		capacity = available.taskLimit - available.taskCount
+	}
+	if available.globalLimit != 0 && available.globalLimit-available.globalCount < capacity {
+		capacity = available.globalLimit - available.globalCount
+	}
+	if capacity <= 0 {
+		return nil, nil
+	}
+	hashes = hashes[:capacity]
 	ok, e := p.h.Start(ctx, t.S("downloader"), hashes)
 	if e != nil {
 		// A refused start (ownership changed, torrent gone) must not fail the
 		// round; the marker stays for the next brush pass.
 		p.h.Log(ctx, "warning", "刷流任务恢复促销已核实免费的种子失败："+e.Error())
-		return nil
+		return nil, nil
 	}
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	for _, h := range hashes {
 		r := ts.Values[h]
@@ -212,7 +235,7 @@ func (p *Core) resumeVerifiedPaused(ctx context.Context, t Task, ts *RecordSet) 
 		delete(r, "promotion_pause_reason")
 	}
 	p.h.Log(ctx, "info", fmt.Sprintf("刷流任务恢复促销已核实免费的种子：%d 个", len(hashes)))
-	return nil
+	return hashes, nil
 }
 
 func (p *Core) averageBandwidth(ctx context.Context) (*float64, *float64, error) {
@@ -315,7 +338,12 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 	}
 	// Starting a torrent is a brush-phase capability; do it before the capacity
 	// gates so a promotion that was re-confirmed free keeps downloading.
-	if e = p.resumeVerifiedPaused(ctx, t, ts); e != nil {
+	occupied, e := p.downloadBudget(ctx, t, ts, nil)
+	if e != nil {
+		return e
+	}
+	resumed, e := p.resumeVerifiedPaused(ctx, t, ts, occupied)
+	if e != nil {
 		return e
 	}
 	global := 0.0
@@ -334,9 +362,13 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 		reason(r, why, 1)
 		return nil
 	}
-	budget, e := p.downloadBudget(ctx, t, ts)
-	if e != nil {
-		return e
+	// Without a resume the pre-resume snapshot is still current; refreshing it
+	// again would only cost a second daemon listing in the common case.
+	budget := occupied
+	if len(resumed) > 0 {
+		if budget, e = p.downloadBudget(ctx, t, ts, resumed); e != nil {
+			return e
+		}
 	}
 	if why = budget.blockReason(); why != "" {
 		r["result"] = "precondition_blocked"
@@ -524,7 +556,10 @@ func (p *Core) startProtectedDownload(ctx context.Context, task Task, records *R
 	expiry, _ := p.resolveExpiry(task, record)
 	now := p.h.Now()
 	stamp := float64(now.UnixNano()) / 1e9
-	if expiry != nil && stamp-number(record["promotion_verified_at"]) < promotionProbe && now.Add(promotionStopMargin).Before(*expiry) {
+	ready := expiry != nil && stamp-number(record["promotion_verified_at"]) < promotionProbe && now.Add(promotionStopMargin).Before(*expiry)
+	// A freshly verified free promotion without a deadline is just as safe as
+	// one with a far deadline: MoviePilot keeps downloading in that case.
+	if ready || p.promotionConfirmedFree(record) {
 		started, err := p.h.Start(ctx, task.S("downloader"), []string{hash})
 		if err != nil || started {
 			return err

@@ -345,7 +345,7 @@ func TestDownloadBudgetRefreshesStoredProgress(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	budget, e := core.downloadBudget(context.Background(), task, ts)
+	budget, e := core.downloadBudget(context.Background(), task, ts, nil)
 	if e != nil || budget.taskCount != 1 || number(ts.Values[hash]["progress"]) != .75 {
 		t.Fatalf("budget read did not refresh progress: %v %v %v", budget, ts.Values[hash], e)
 	}
