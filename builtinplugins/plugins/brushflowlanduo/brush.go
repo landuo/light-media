@@ -99,7 +99,7 @@ func (b brushDownloadBudget) blockReason() string {
 	return ""
 }
 
-func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet, resumed []string) (brushDownloadBudget, error) {
+func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet) (brushDownloadBudget, error) {
 	c := p.Config()
 	budget := brushDownloadBudget{
 		taskLimit:   int(task.N("maxdlcount")),
@@ -124,7 +124,6 @@ func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet, res
 			}
 		}
 	}
-	seen := map[string]bool{}
 	for _, name := range unique(names) {
 		torrents, err := p.h.Torrents(ctx, name)
 		if err != nil {
@@ -132,47 +131,27 @@ func (p *Core) downloadBudget(ctx context.Context, task Task, ts *RecordSet, res
 		}
 		updateRecords(p, torrents, ts)
 		for _, torrent := range torrents {
-			progress := torrent.Raw["progress"]
-			if torrent.Kind == "transmission" {
-				progress = torrent.Raw["percentDone"]
-			}
-			if number(progress) >= 1 {
+			// MoviePilot counts a torrent by tag and by its normalized state:
+			// only "downloading" occupies a slot, so paused, stopped and
+			// completed torrents never block a later round.
+			if !downloadingSlot(torrent) {
 				continue
 			}
-			// Paused and stopped torrents keep their data but must not hold a
-			// slot: MoviePilot counts only the normalized "downloading" state, so
-			// a paused one never blocks later rounds.
-			if !brushSlotActive(torrent) {
-				continue
-			}
-			seen[torrentHash(torrent)] = true
-			tags := torrentLabels(torrent)
-			if name == downloader && contains(tags, taskTag) {
+			labels := torrentLabels(torrent)
+			if name == downloader && contains(labels, taskTag) {
 				budget.taskCount++
 			}
-			if contains(tags, GlobalTag) {
+			if contains(labels, GlobalTag) {
 				budget.globalCount++
 			}
 		}
 	}
-	// A torrent resumed this round may still be reported as stopped by the
-	// daemon; it already occupies its slot, so count it before the add loop or
-	// the same round would add past the configured limit.
-	for _, hash := range resumed {
-		if hash == "" || seen[hash] {
-			continue
-		}
-		budget.taskCount++
-		budget.globalCount++
-	}
 	return budget, nil
 }
 
-// brushSlotActive reports whether an unfinished torrent is actively downloading.
-// qB states follow MoviePilot's normalization (allocating/checkingDL/downloading/
-// forced*/metaDL/queuedDL/stalledDL count as downloading); stoppedDL, pausedDL
-// and transmission status 0 do not.
-func brushSlotActive(t DownloadState) bool {
+// downloadingSlot mirrors MoviePilot's normalized state (pkg/torrent qbittorrent
+// mapState / transmission mapState): only "downloading" occupies a slot.
+func downloadingSlot(t DownloadState) bool {
 	if t.Kind == "transmission" {
 		switch int(number(t.Raw["status"])) {
 		case 3, 4:
@@ -338,14 +317,7 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 	}
 	// Starting a torrent is a brush-phase capability; do it before the capacity
 	// gates so a promotion that was re-confirmed free keeps downloading.
-	occupied, e := p.downloadBudget(ctx, t, ts, nil)
-	if e != nil {
-		return e
-	}
-	resumed, e := p.resumeVerifiedPaused(ctx, t, ts, occupied)
-	if e != nil {
-		return e
-	}
+
 	global := 0.0
 	if truth(p.Config().Settings["global_disksize"]) {
 		global, e = TotalDownloaderSize(ctx, p.sizeTasks(), p)
@@ -362,18 +334,30 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 		reason(r, why, 1)
 		return nil
 	}
-	// Without a resume the pre-resume snapshot is still current; refreshing it
-	// again would only cost a second daemon listing in the common case.
-	budget := occupied
-	if len(resumed) > 0 {
-		if budget, e = p.downloadBudget(ctx, t, ts, resumed); e != nil {
-			return e
-		}
+	budget, e := p.downloadBudget(ctx, t, ts)
+	if e != nil {
+		return e
 	}
 	if why = budget.blockReason(); why != "" {
 		r["result"] = "precondition_blocked"
 		reason(r, why, 1)
 		return nil
+	}
+	resumed, e := p.resumeVerifiedPaused(ctx, t, ts, budget)
+	if e != nil {
+		return e
+	}
+	if len(resumed) > 0 {
+		// The daemon may still report the resumed torrents as stopped; adding
+		// candidates in the same round would overshoot the slot limit.
+		r["result"] = "resumed_paused"
+		r["resumed_count"] = len(resumed)
+		reason(r, "已恢复促销暂停的种子，本轮不再新增", len(resumed))
+		if e = p.put(ctx, t.ID(), "torrents", ts); e != nil {
+			return e
+		}
+		_, e = p.recalculate(ctx, t.ID())
+		return e
 	}
 	passed, why, e = p.bandwidthCondition(ctx, t)
 	if e != nil {

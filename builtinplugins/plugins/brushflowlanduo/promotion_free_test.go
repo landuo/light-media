@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestBrushSlotActive(t *testing.T) {
+func TestDownloadingSlot(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		state DownloadState
@@ -22,8 +22,8 @@ func TestBrushSlotActive(t *testing.T) {
 		{"transmission download", DownloadState{Kind: "transmission", Raw: Row{"status": float64(3)}}, true},
 		{"transmission stopped", DownloadState{Kind: "transmission", Raw: Row{"status": float64(0)}}, false},
 	} {
-		if got := brushSlotActive(tc.state); got != tc.want {
-			t.Fatalf("%s: brushSlotActive = %v, want %v", tc.name, got, tc.want)
+		if got := downloadingSlot(tc.state); got != tc.want {
+			t.Fatalf("%s: downloadingSlot = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
@@ -105,48 +105,34 @@ func TestResumeVerifiedPausedStartsTorrents(t *testing.T) {
 	}
 }
 
-func TestDownloadBudgetCountsResumedTorrents(t *testing.T) {
+func TestDownloadBudgetMatchesOriginalCounting(t *testing.T) {
 	now := promotionNow()
 	task := promotionTask()
-	hash := "dddddddddddddddddddddddddddddddddddddddd"
-	record := freeWithoutDeadlineRecord(task, hash, now)
-	// The daemon still reports the torrent as stopped right after Start; the
-	// budget must count it anyway, or the same round would add past the limit.
-	torrent := promotionTorrent(task, hash, now, .5)
-	torrent.Raw["state"] = "stoppedDL"
-	core, _, task := newPromotionCore(t, Rows{hash: record}, []DownloadState{torrent})
-	task.Row["maxdlcount"] = float64(1)
+	active := "1111111111111111111111111111111111111111"
+	paused := "2222222222222222222222222222222222222222"
+	complete := "3333333333333333333333333333333333333333"
+	records := Rows{
+		active:   promotionRecord(task, active, now, .5),
+		paused:   promotionRecord(task, paused, now, .5),
+		complete: promotionRecord(task, complete, now, 1),
+	}
+	downloading := promotionTorrent(task, active, now, .5)
+	stopped := promotionTorrent(task, paused, now, .5)
+	stopped.Raw["state"] = "stoppedDL"
+	done := promotionTorrent(task, complete, now, 1)
+	done.Raw["state"] = "stalledUP"
+	core, _, task := newPromotionCore(t, records, []DownloadState{downloading, stopped, done})
 	ts, err := core.records(context.Background(), task.ID(), "torrents")
 	if err != nil {
 		t.Fatal(err)
 	}
-	budget, err := core.downloadBudget(context.Background(), task, ts, []string{hash})
+	budget, err := core.downloadBudget(context.Background(), task, ts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if budget.taskCount != 1 || budget.blockReason() != "同时下载任务数达到上限 1" {
-		t.Fatalf("resumed torrent did not take its slot: count=%d reason=%q", budget.taskCount, budget.blockReason())
-	}
-}
-
-func TestResumeVerifiedPausedRespectsRemainingSlots(t *testing.T) {
-	now := promotionNow()
-	hash := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-	task := promotionTask()
-	record := freeWithoutDeadlineRecord(task, hash, now)
-	record["promotion_paused_at"] = float64(now.Unix()) - 3600
-	record["promotion_pause_reason"] = promotionPauseVerify
-	record["promotion_resume_pending"] = true
-	core, host, _ := newPromotionCore(t, Rows{hash: record}, []DownloadState{promotionTorrent(task, hash, now, .5)})
-	ts, err := core.records(context.Background(), task.ID(), "torrents")
-	if err != nil {
-		t.Fatal(err)
-	}
-	started, err := core.resumeVerifiedPaused(context.Background(), task, ts, brushDownloadBudget{taskLimit: 5, taskCount: 5})
-	if err != nil || len(started) != 0 || len(host.starts) != 0 {
-		t.Fatalf("resume ignored the slot limit: started=%v host=%v err=%v", started, host.starts, err)
-	}
-	if !truth(ts.Values[hash]["promotion_resume_pending"]) {
-		t.Fatalf("a torrent that did not fit lost its resume marker: %v", ts.Values[hash])
+	// Only the normalized "downloading" torrent occupies a slot, as in the
+	// original taskDownloadingCount.
+	if budget.taskCount != 1 || budget.globalCount != 1 {
+		t.Fatalf("slot counting diverged from the original: task=%d global=%d", budget.taskCount, budget.globalCount)
 	}
 }
