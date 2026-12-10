@@ -84,5 +84,44 @@
     "compose_058_100": "deployment-backups/compose.yaml.before-slot-parity-0.58.100"
   },
   "rollback": "恢复 deployment-backups/compose.yaml.before-promotion-resume-0.58.98（镜像与二进制指回 0.58.97）后在 /vol1/1000/docker/light-media 执行 docker compose up -d；0.58.97 二进制与镜像保留。",
-  "note": "0.58.98 越限新增的 5 个种子是 paused 状态、占用数据但不占下载名额，可等名额释放后按 pending 标记恢复，或由用户手动删除。"
+  "note": "0.58.98 越限新增的 5 个种子是 paused 状态、占用数据但不占下载名额，可等名额释放后按 pending 标记恢复，或由用户手动删除。",
+  "cleanup": {
+    "date": "2026-12-10",
+    "authorization": "用户要求删除 0.58.98 越限新增的 5 个暂停种子。",
+    "removed": [
+      {
+        "hash": "31966b88cea32f6e6a8817eb7128b4c791d9e1c1",
+        "title": "指环王3 2160p",
+        "state_before": "stoppedDL",
+        "progress": 0
+      },
+      {
+        "hash": "8325f939f6f886b9d706eed2c0b935df86c391f1",
+        "title": "指环王3 1080p",
+        "state_before": "stoppedDL",
+        "progress": 0
+      },
+      {
+        "hash": "7f3c05194bd7771e39a165b4bc051f162bba3988",
+        "title": "金秘书为何那样",
+        "state_before": "stoppedDL",
+        "progress": 0
+      },
+      {
+        "hash": "be1613d997d419b7c9507bce55294c245550f64d",
+        "title": "此刻的生活 1080p",
+        "state_before": "downloading",
+        "progress": 0.432
+      },
+      {
+        "hash": "0a6b6f44f74cf13e4f30de881420577a20e6b6a1",
+        "title": "此刻的生活 2160p",
+        "state_before": "downloading",
+        "progress": 0.103
+      }
+    ],
+    "method": "qB API POST /api/v2/torrents/delete，deleteFiles=true",
+    "verification": "删除后 5 个 hash 均不在 qB 列表中；未完成种子剩 3 个（邻家花美男 39.0%、诡术 73.4%、明天和你 61.8%，均为 19:51 恢复的原种子）",
+    "note": "插件会在下一次检查中把缺失的 5 条记录标记为 deleted；名额释放后按正常策略新增。"
+  }
 }
