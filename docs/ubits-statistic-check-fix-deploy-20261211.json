@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-11",
+  "authorization": "用户要求修复 UBits 站点统计数据缺失与订阅“立即检查”一直提示已有任务执行的问题，随后批准部署并推送 main。",
+  "scope": "站点刷新在原版解析器误判登录时回退内置账户解析；订阅立即检查允许排在运行中的检查之后；订阅检查预览复用候选资源减少重复整页搜索。未改站点、下载器、订阅与媒体库配置。",
+  "source_commit": "a1522340",
+  "remote_main_before": "b4f6a041",
+  "deployed": {
+    "version": "0.58.101",
+    "build": "nas-manual-a1522340",
+    "image": "light-media-nas:0.58.100",
+    "image_note": "本次不改运行时镜像；新版二进制通过 compose 绑定挂载覆盖 /usr/local/bin/light-media。",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.101",
+    "binary_size": 78446754,
+    "binary_sha256": "fa67ef8a71c54a25c98268a1f6b2986c12373019dc0863a0227633d03d4e84f4",
+    "container_id": "e06d0607aaf5d9f91ed86866305f98dde6832155863fcfe5a9114fd0b5f7f839",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-ubits-stat-check-0.58.101"
+  },
+  "root_cause": {
+    "ubits": "UBits 首页对已登录用户不下发 NexusPHP logout/mybonus 标记；宿主内原版 refresh_userdata 解析器把有效 cookie 判成“未检测到已登陆”。站点刷新自 2026-10-29 起累计 172 次失败，12-08/09/10 日快照均为错误行；12-11 20:27 的内置解析曾成功读到 7.89 TB 上传，但缺少相邻前一日快照，站点统计的今日增量无法计算。",
+    "check": "订阅检查每个候选都在预览阶段重新搜索整页站点确认资源；237 个整季包候选耗时约 15 分钟（20:14–20:29）。正在运行的同订阅自动检查让立即检查返回 JOB_EXISTS；20:30 的下一轮自动检查又接着运行，用户过段时间再点仍然被拒。"
+  },
+  "change": [
+    "internal/app/site_manage.go：原版解析返回认证失败时调用内置账户解析；成功则使用原生统计并正常写 site_stats_latest/history 与刷新事件，失败才落错误快照。",
+    "internal/app/plugin_original_site_userdata.go：认证误判判定、原生回退采集、插件刷新 API 的成功 DTO。",
+    "internal/app/jobs.go、job_index.go、http.go、subscription_runtime.go：立即检查复用已排队任务，运行中则允许排一个后续任务。",
+    "internal/app/search_download.go、subscription_runtime.go：订阅检查把搜索批次中的候选作为已知资源传给预览，直接拉种子；ID 失效仍回退整页搜索确认。"
+  ],
+  "deployment_notes": [
+    "fnOS 的 compose 相对路径（./container-hosts、./data）在容器内执行 compose 时无法解析，已改为宿主绝对路径 /vol1/1000/docker/light-media/...；挂载语义不变。",
+    "旧容器删除后由 compose 以相同容器名重建；数据目录与全部绑定挂载保持不变。",
+    "部署期间服务停机约 2 分钟（compose 相对路径修正一次），重启后健康检查通过。"
+  ],
+  "health": {
+    "status": "ok",
+    "version": "0.58.101",
+    "build": "nas-manual-a1522340",
+    "plugins_loaded": 19,
+    "automation": "running",
+    "checked_at": "2026-12-11T21:39:30+08:00"
+  },
+  "verification": {
+    "unit_tests": "TestSourceUserDataAuthenticationFailureDetection、TestNativeStatsAfterSourceAuthFailure、TestCollectManagedSiteFallsBackToNativeOnSourceAuthError、TestEnqueueSubscriptionCheckBehindRunningJob 通过；站点账户、订阅、预览相关既有测试通过。",
+    "build": "go build ./...、go vet ./internal/app 通过；Linux arm64 交叉构建。",
+    "pending": "UBits 站点数据需等下一轮站点刷新（约 22:35）或用户在站点管理手动刷新后核对；立即检查需用户在订阅页点击验证不再出现“已有任务正在执行”。"
+  },
+  "rollback": "恢复 deployment-backups/compose.yaml.before-ubits-stat-check-0.58.101 的挂载 source 为 /var/cache/light-media/light-media-server-0.58.100，在 /vol1/1000/docker/light-media 执行 compose up -d；旧二进制与镜像保留。"
+}
