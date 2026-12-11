@@ -17,6 +17,12 @@ func (a *App) enqueueTx(ctx context.Context, tx *sql.Tx, kind string, payload an
 }
 
 func (a *App) enqueueAcceptedTx(ctx context.Context, tx *sql.Tx, kind string, payload any, wf string, accepted *Job) (Job, error) {
+	return a.enqueueAcceptedTxMode(ctx, tx, kind, payload, wf, accepted, false)
+}
+
+// enqueueAcceptedTxMode keeps the one-object-at-a-time guard unless the caller
+// explicitly admits a follow-up behind a running job.
+func (a *App) enqueueAcceptedTxMode(ctx context.Context, tx *sql.Tx, kind string, payload any, wf string, accepted *Job, allowRunningFollowUp bool) (Job, error) {
 	phase := a.performanceStages(ctx, "job_enqueue", "identity")
 	defer phase("")
 	if kind == "import" {
@@ -50,7 +56,7 @@ func (a *App) enqueueAcceptedTx(ctx context.Context, tx *sql.Tx, kind string, pa
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(b, &identity)
-	if accepted == nil && identity.ID != "" && kind != "import" && kind != "organize_prepare" && a.subjectBusy(kind, identity.ID) {
+	if !allowRunningFollowUp && accepted == nil && identity.ID != "" && kind != "import" && kind != "organize_prepare" && a.subjectBusy(kind, identity.ID) {
 		// The pending set lives in memory, so this refusal no longer costs a
 		// query inside the caller's transaction.
 		return Job{}, bad("JOB_EXISTS", "已有该对象的任务正在等待或执行")
@@ -107,6 +113,27 @@ func (a *App) enqueueAcceptedTx(ctx context.Context, tx *sql.Tx, kind string, pa
 	}
 	return j, e
 }
+
+// enqueueBehindSubject admits one follow-up for an object that is already
+// running. A manual action uses it after checking that no follow-up is queued,
+// so an explicit click is not lost to a long automatic pass.
+func (a *App) enqueueBehindSubject(ctx context.Context, kind string, payload any, wf string) (Job, error) {
+	tx, e := a.Store.DB.BeginTx(ctx, nil)
+	if e != nil {
+		return Job{}, e
+	}
+	defer tx.Rollback()
+	j, e := a.enqueueAcceptedTxMode(ctx, tx, kind, payload, wf, nil, true)
+	if e != nil {
+		return Job{}, e
+	}
+	if e = tx.Commit(); e != nil {
+		return Job{}, e
+	}
+	a.wakeQueuedJob(j.Kind)
+	return j, nil
+}
+
 func (a *App) enqueue(ctx context.Context, kind string, payload any, wf string) (Job, error) {
 	tx, e := a.Store.DB.BeginTx(ctx, nil)
 	if e != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"light-media/internal/sites"
@@ -109,4 +110,84 @@ func originalSiteUserDataStats(d *sites.SourceUserData) sites.UserStats {
 		s.JoinedAt = *d.JoinAt
 	}
 	return s
+}
+
+// The installed source parser reports this exact diagnostic when its index
+// page has no session marker. Keep the detection narrow: other source errors
+// must not silently switch the collection path.
+func sourceUserDataAuthenticationFailure(dto *sites.SourceUserData, err error) bool {
+	if err != nil && strings.Contains(err.Error(), "site_authentication_failed") {
+		return true
+	}
+	return dto != nil && dto.Error != nil && strings.Contains(*dto.Error, "未检测到已登陆")
+}
+
+func nativeStatsHasAccount(stats sites.UserStats) bool {
+	return stats.Uploaded != nil || stats.Downloaded != nil || stats.Bonus != nil || stats.Seeding != nil
+}
+
+// nativeStatsAfterSourceAuthFailure is the site-card collection path, used
+// once when the source parser cannot recognize a session that the native
+// account parser can still read. It runs without the ordinary cooldown because
+// the failed source attempt is exactly what may have set it.
+func (a *App) nativeStatsAfterSourceAuthFailure(ctx context.Context, site SiteConfig, readMessages, auto bool) (sites.UserStats, int64, error) {
+	var stats sites.UserStats
+	var elapsed int64
+	err := a.withSiteCooldown(ctx, site, auto, false, func(client *sites.Client) error {
+		started := time.Now()
+		value, e := client.UserStatsWithOptions(ctx, sites.UserStatsOptions{ReadMessages: readMessages})
+		elapsed = time.Since(started).Milliseconds()
+		stats = value
+		return e
+	})
+	return stats, elapsed, err
+}
+
+// sourceUserDataFromStats keeps the plugin refresh API's success DTO shape
+// after a native fallback. The fallback path itself never stores source rows.
+func sourceUserDataFromStats(site SiteConfig, stats sites.UserStats) *sites.SourceUserData {
+	dto := &sites.SourceUserData{Domain: siteStatisticDomain(site), SeedingInfo: [][2]int64{}, Messages: [][]any{}}
+	if stats.Uploaded != nil {
+		dto.Upload = *stats.Uploaded
+	}
+	if stats.Downloaded != nil {
+		dto.Download = *stats.Downloaded
+	}
+	if stats.Ratio != nil {
+		dto.Ratio = *stats.Ratio
+	}
+	if stats.Bonus != nil {
+		dto.Bonus = *stats.Bonus
+	}
+	if stats.Seeding != nil {
+		dto.Seeding = *stats.Seeding
+	}
+	if stats.Leeching != nil {
+		dto.Leeching = *stats.Leeching
+	}
+	if stats.SeedingBytes != nil {
+		dto.SeedingSize = *stats.SeedingBytes
+	}
+	if stats.LeechingBytes != nil {
+		dto.LeechingSize = *stats.LeechingBytes
+	}
+	if stats.MessageUnread != nil {
+		dto.MessageUnread = *stats.MessageUnread
+	}
+	if stats.Username != "" {
+		name := stats.Username
+		dto.Username = &name
+	}
+	if stats.Level != "" {
+		level := stats.Level
+		dto.UserLevel = &level
+	}
+	if stats.UserID != "" {
+		dto.UserID = stats.UserID
+	}
+	if stats.JoinedAt != "" {
+		joined := stats.JoinedAt
+		dto.JoinAt = &joined
+	}
+	return dto
 }

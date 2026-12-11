@@ -1270,7 +1270,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 					continue
 				}
 				phase = "preview"
-				preview, e := a.previewDownload(ctx, PreviewRequest{SearchRequest: previewRequest, sourceContext: candidate.originalSelectionContext, sourceMeta: candidate.originalSelectionMeta, subscriptionFailureFingerprint: fingerprint, automaticSeasonPack: pack, SiteID: site.ID, ResourceID: candidate.Resource.ID, DownloaderID: s.DownloaderID, RootID: subscriptionLegacyRoot(s), DirectoryID: s.DirectoryID, DownloadPath: s.DownloadPath, SubscriptionID: s.ID, Revision: s.Revision}, true)
+				knownResource := candidate.Resource
+				preview, e := a.previewDownload(ctx, PreviewRequest{SearchRequest: previewRequest, sourceContext: candidate.originalSelectionContext, sourceMeta: candidate.originalSelectionMeta, subscriptionFailureFingerprint: fingerprint, automaticSeasonPack: pack, SiteID: site.ID, ResourceID: candidate.Resource.ID, DownloaderID: s.DownloaderID, RootID: subscriptionLegacyRoot(s), DirectoryID: s.DirectoryID, DownloadPath: s.DownloadPath, SubscriptionID: s.ID, Revision: s.Revision, knownResource: &knownResource}, true)
 				if e != nil {
 					if sites.IsSubscriptionMaterialFailure(e) {
 						if err := a.recordSubscriptionMaterialFailure(ctx, j, s, site, fingerprint); err != nil {
@@ -1353,4 +1354,19 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 		return a.requestOrdinarySubscriptionCompletion(ctx, j, s)
 	}
 	return nil
+}
+
+// enqueueSubscriptionCheck keeps an explicit check click from being rejected by
+// an automatic pass that is already running. A queued follow-up is reused; a
+// running one admits exactly one follow-up behind it.
+func (a *App) enqueueSubscriptionCheck(ctx context.Context, s Subscription) (any, error) {
+	payload := map[string]any{"id": s.ID, "revision": s.Revision}
+	running, queued := a.activeSubjectJob("subscription", s.ID)
+	if queued != nil {
+		return *queued, nil
+	}
+	if running != nil {
+		return a.enqueueBehindSubject(ctx, "subscription", payload, id("wf_"))
+	}
+	return a.enqueue(ctx, "subscription", payload, id("wf_"))
 }

@@ -718,7 +718,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 				// the cached season snapshot so a stale or partial one (for
 				// example taken while the proxy was down) cannot answer again.
 				a.dropSubscriptionSeasonCache(ctx, s)
-				out, e = a.enqueue(ctx, "subscription", map[string]any{"id": key, "revision": s.Revision}, id("wf_"))
+				out, e = a.enqueueSubscriptionCheck(ctx, s)
 			}
 		} else if strings.HasSuffix(key, "/reset") && method == "POST" {
 			key = strings.TrimSuffix(key, "/reset")
