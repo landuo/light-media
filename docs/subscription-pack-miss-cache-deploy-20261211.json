@@ -1,0 +1,55 @@
+{
+  "date": "2026-12-11",
+  "authorization": "用户指出订阅检查以前不需要这么久，要求解决检查耗时；随后批准部署并推送。",
+  "scope": "订阅检查记住已确认不覆盖目标集的整季包，按订阅、剧集范围、站点/资源缓存 12 小时，避免每次检查重复下载同一合集验证；缺集或订阅 revision 变化时自动失效。未改站点、下载器与订阅配置。",
+  "source_commit": "6c55d7e4",
+  "remote_main_before": "a7ccb1d6",
+  "previous": {
+    "version": "0.58.101",
+    "build": "nas-manual-a1522340",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.101",
+    "binary_sha256": "fa67ef8a71c54a25c98268a1f6b2986c12373019dc0863a0227633d03d4e84f4"
+  },
+  "deployed": {
+    "version": "0.58.102",
+    "build": "nas-manual-6c55d7e4",
+    "image": "light-media-nas:0.58.100",
+    "image_note": "运行时镜像未变；新版二进制通过 compose 绑定挂载覆盖 /usr/local/bin/light-media。",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.102",
+    "binary_size": 78512290,
+    "binary_sha256": "32e594c60a64d96527c5691d21dec3207ee333af6f6d793c1f456823a09e5cef",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-pack-miss-0.58.102"
+  },
+  "root_cause": {
+    "symptom": "同一条订阅的检查从以前的几十秒变成 1-15 分钟。",
+    "mechanism": "站点返回大量早期整季合集；标题没有集号，无法从列表判断是否覆盖目标缺集，自动整季包路径会为每个候选下载种子、解析文件清单验证覆盖。0.58.100 时每个候选还会重复整页搜索，237 个候选耗时 15 分 28 秒；0.58.101 去掉重复搜索后 20 个候选仍需 1 分 25 秒。历史合集内容不变，却每 30 分钟被重新验证。",
+    "parity": "原版 MoviePilot 对整季候选也取种看点集数，但只对标题/季集过滤后的少量候选；本项目严格自动整季包验证保留了安全边界，因此选择缓存已确认不覆盖的候选而不是放宽验证。"
+  },
+  "change": [
+    "新增 subscription_pack_misses 表（订阅、范围、站点、资源、检查时间）。",
+    "范围由媒体、季、订阅 revision 与缺失集集合组成；缺集变化或订阅修改后自动失效。",
+    "整季包预览返回 REVIEW_SEASON_PACK 时记录；后续检查命中缓存直接跳过，不再下载同一合集。",
+    "缓存 12 小时过期并在每次检查前清理；跳过数量写入 DEBUG 事件。"
+  ],
+  "health": {
+    "status": "ok",
+    "version": "0.58.102",
+    "build": "nas-manual-6c55d7e4",
+    "plugins_loaded": 19,
+    "checked_at": "2026-12-11T22:10:40+08:00"
+  },
+  "verification": {
+    "unit_tests": "TestSubscriptionPackMissCacheScopeAndExpiry 通过（缺集顺序稳定、缺集/revision 变化失效、12 小时过期、清理）；订阅/预览相关既有测试通过（TestSubscriptionCheckRunsWhileOrganizeWorkersAreBlocked 在基线即因环境 fixture 失败）。",
+    "build": "go build ./...、go vet ./internal/app 通过；Linux arm64 交叉构建。",
+    "runtime": "部署后 0.58.102 healthz ok。22:20:57–22:22:18 绝世唐门首次检查 81 秒并写入 20 条缓存；22:51:27–22:52:06 同一订阅第二次检查 39 秒，日志记录「跳过 20 个已确认不覆盖目标集的整季包」。另一个订阅 22:49:43–22:50:17 同样跳过 34 个缓存候选（34 秒）。",
+    "cache": {
+      "subscription": "sub_Dno_mUSKIbMkaQmBbe50o4ex",
+      "first_check": "2026-12-11T14:20:57Z–14:22:18Z（81 秒，20 个候选写入缓存）",
+      "second_check": "2026-12-11T14:51:27Z–14:52:06Z（39 秒，跳过 20 个缓存候选）",
+      "other_subscription": "sub_l28SKV9DDuNT3b0F6Q7KkWwD：22:18 检查写入 34 条，22:49 检查 34 秒并跳过 34 个",
+      "rows_after_checks": 316
+    }
+  },
+  "rollback": "恢复 deployment-backups/compose.yaml.before-pack-miss-0.58.102 的挂载 source 为 light-media-server-0.58.101，在 /vol1/1000/docker/light-media 执行 compose up -d；0.58.101 二进制保留。"
+}
