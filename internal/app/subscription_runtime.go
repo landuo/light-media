@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1184,6 +1186,11 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	for fingerprint := range recoveredRejections {
 		failures.active[fingerprint] = true
 	}
+	packMissScope := subscriptionPackMissScope(s, missing)
+	if err := a.pruneSubscriptionPackMisses(ctx); err != nil {
+		return err
+	}
+	cachedPackMisses := 0
 	for _, ep := range missing {
 		if scheduled[ep] {
 			continue
@@ -1269,10 +1276,26 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 				if active {
 					continue
 				}
+				if pack {
+					cached, err := a.subscriptionPackMissCached(ctx, s.ID, packMissScope, site.ID, candidate.Resource.ID)
+					if err != nil {
+						return err
+					}
+					if cached {
+						cachedPackMisses++
+						continue
+					}
+				}
 				phase = "preview"
 				knownResource := candidate.Resource
 				preview, e := a.previewDownload(ctx, PreviewRequest{SearchRequest: previewRequest, sourceContext: candidate.originalSelectionContext, sourceMeta: candidate.originalSelectionMeta, subscriptionFailureFingerprint: fingerprint, automaticSeasonPack: pack, SiteID: site.ID, ResourceID: candidate.Resource.ID, DownloaderID: s.DownloaderID, RootID: subscriptionLegacyRoot(s), DirectoryID: s.DirectoryID, DownloadPath: s.DownloadPath, SubscriptionID: s.ID, Revision: s.Revision, knownResource: &knownResource}, true)
 				if e != nil {
+					var rejected *APIError
+					if pack && errors.As(e, &rejected) && rejected.Code == "REVIEW_SEASON_PACK" {
+						if err := a.recordSubscriptionPackMiss(ctx, s.ID, packMissScope, site.ID, candidate.Resource.ID); err != nil {
+							return err
+						}
+					}
 					if sites.IsSubscriptionMaterialFailure(e) {
 						if err := a.recordSubscriptionMaterialFailure(ctx, j, s, site, fingerprint); err != nil {
 							return err
@@ -1341,6 +1364,9 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 			}
 		}
 	}
+	if cachedPackMisses > 0 {
+		a.event(ctx, j, "DEBUG", "subscriptions", "pack_misses_cached", fmt.Sprintf("跳过 %d 个已确认不覆盖目标集的整季包", cachedPackMisses))
+	}
 	// Refresh the wanted count from what the library actually lacks, the way
 	// compute_lack_episode does; in-flight episodes are still wanted, so the
 	// coverage list is the right measure here.
@@ -1369,4 +1395,47 @@ func (a *App) enqueueSubscriptionCheck(ctx context.Context, s Subscription) (any
 		return a.enqueueBehindSubject(ctx, "subscription", payload, id("wf_"))
 	}
 	return a.enqueue(ctx, "subscription", payload, id("wf_"))
+}
+
+// A rejected season pack stays rejected for the same subscription range: its
+// file list is what preview downloads to inspect, and re-downloading the same
+// unchanged pack every scheduled check is what made one check take minutes.
+// Scope binds the cache to the media, season, revision and exact missing set.
+const subscriptionPackMissTTL = 12 * time.Hour
+
+func subscriptionPackMissScope(s Subscription, missing []int) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s|%s|%d|%d", s.Media.MediaType, mediaKey(s.Media), s.Season, s.Revision)
+	episodes := append([]int(nil), missing...)
+	sort.Ints(episodes)
+	for _, ep := range episodes {
+		fmt.Fprintf(h, "|%d", ep)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (a *App) pruneSubscriptionPackMisses(ctx context.Context) error {
+	_, err := a.Store.DB.ExecContext(ctx, `DELETE FROM subscription_pack_misses WHERE checked_at < ?`, time.Now().Add(-subscriptionPackMissTTL).UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (a *App) subscriptionPackMissCached(ctx context.Context, subscriptionID, scope, siteID, resourceID string) (bool, error) {
+	var checked string
+	err := a.Store.DB.QueryRowContext(ctx, `SELECT checked_at FROM subscription_pack_misses WHERE subscription_id=? AND scope=? AND site_id=? AND resource_id=?`, subscriptionID, scope, siteID, resourceID).Scan(&checked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	at, err := time.Parse(time.RFC3339Nano, checked)
+	if err != nil || time.Since(at) > subscriptionPackMissTTL {
+		return false, nil
+	}
+	return true, nil
+}
+
+func (a *App) recordSubscriptionPackMiss(ctx context.Context, subscriptionID, scope, siteID, resourceID string) error {
+	_, err := a.Store.DB.ExecContext(ctx, `INSERT INTO subscription_pack_misses(subscription_id,scope,site_id,resource_id,checked_at) VALUES(?,?,?,?,?) ON CONFLICT(subscription_id,scope,site_id,resource_id) DO UPDATE SET checked_at=excluded.checked_at`, subscriptionID, scope, siteID, resourceID, now())
+	return err
 }
