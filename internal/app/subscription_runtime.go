@@ -935,6 +935,8 @@ func (a *App) recordSubscriptionCheckLack(ctx context.Context, s Subscription, r
 
 func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision int) (err error) {
 	phase := "start"
+	stageAt := time.Now()
+	var seasonMS, scopeMS, coverageMS, searchMS, loopMS int64
 	defer func() {
 		if err != nil && strings.Contains(err.Error(), "no rows") {
 			err = fmt.Errorf("chk[%s]: %w", phase, err)
@@ -1002,6 +1004,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 			return err
 		}
 	}
+	seasonMS = time.Since(stageAt).Milliseconds()
+	stageAt = time.Now()
 	episodeScope := s
 	phase = "completion-scope"
 	s, resolved, e := a.refreshOrdinaryCompletionScopeResolved(ctx, s)
@@ -1012,6 +1016,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 		}
 		return e
 	}
+	scopeMS = time.Since(stageAt).Milliseconds()
+	stageAt = time.Now()
 	if provider && resolved == nil {
 		resolved, e = a.resolveStandardSubscriptionRecognition(ctx, s, nil)
 		if e != nil {
@@ -1062,6 +1068,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	if e != nil {
 		return e
 	}
+	coverageMS = time.Since(stageAt).Milliseconds()
+	stageAt = time.Now()
 	missing := coverage.Missing
 	if len(missing) == 0 {
 		if len(coverage.Library) > 0 || len(coverage.Reserved) > 0 {
@@ -1139,6 +1147,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 		reason = "站点检查失败，详见任务日志"
 		a.event(ctx, j, "WARN", "subscriptions", "search_failed", searchErr.Error())
 	}
+	searchMS = time.Since(stageAt).Milliseconds()
+	stageAt = time.Now()
 	for _, status := range result.Sites {
 		if status.Status == "failed" {
 			reason = "站点访问失败，详见任务日志，下次继续补漏"
@@ -1373,6 +1383,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	// Refresh the wanted count from what the library actually lacks, the way
 	// compute_lack_episode does; in-flight episodes are still wanted, so the
 	// coverage list is the right measure here.
+	loopMS = time.Since(stageAt).Milliseconds()
+	a.event(ctx, j, "DEBUG", "subscriptions", "check_timing", fmt.Sprintf("识别 %dms，范围 %dms，对账 %dms，搜索 %dms（%d 个候选，%d 个站点），候选处理 %dms，共 %dms", seasonMS, scopeMS, coverageMS, searchMS, len(result.Candidates), len(result.Sites), loopMS, seasonMS+scopeMS+coverageMS+searchMS+loopMS))
 	if err := a.recordSubscriptionCheckLack(ctx, s, reason, metadataDates, len(coverage.Missing)); err != nil {
 		return err
 	}
