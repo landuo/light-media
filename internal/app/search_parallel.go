@@ -16,6 +16,10 @@ import (
 const concurrentBackgroundSearchSites = 5
 const siteSearchTimeout = 45 * time.Second
 
+// MoviePilot gives each site search 30 seconds. Subscribe checks use that
+// bound so one slow tracker cannot hold the whole check for 45+ seconds.
+const subscribeSiteSearchTimeout = 30 * time.Second
+
 // Subscribe checks search every selected site in parallel, matching
 // MoviePilot's fan-out (one goroutine per site). Interactive and other
 // background searches keep the bounded background pool.
@@ -152,7 +156,11 @@ func (a *App) searchSites(ctx context.Context, in SearchRequest, out SearchOutpu
 				return
 			}
 			start := time.Now()
-			siteCtx, cancel := context.WithTimeout(ctx, siteSearchTimeout)
+			timeout := siteSearchTimeout
+			if subscribeSearchParallel(ctx) {
+				timeout = subscribeSiteSearchTimeout
+			}
+			siteCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			result := run(siteCtx, config)
 			result.status.ID = config.ID

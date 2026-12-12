@@ -95,7 +95,11 @@ func (op *originalResourceBatchSearch) parallel(configs []SiteConfig, run func(c
 			if op.ctx.Err() != nil {
 				return
 			}
-			ctx, cancel := context.WithTimeout(op.ctx, siteSearchTimeout)
+			timeout := siteSearchTimeout
+			if subscribeSearchParallel(op.ctx) {
+				timeout = subscribeSiteSearchTimeout
+			}
+			ctx, cancel := context.WithTimeout(op.ctx, timeout)
 			defer cancel()
 			result, err := run(ctx, config)
 			mu.Lock()
