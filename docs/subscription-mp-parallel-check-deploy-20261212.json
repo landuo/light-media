@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-12",
+  "authorization": "用户要求按 MoviePilot 的实现修改光影，解决订阅检查过慢。",
+  "scope": "订阅检查全站点并行搜索；整理完成后只做订阅完成判定，不再立即全量搜索；增加订阅检查阶段耗时日志。未改站点、下载器、订阅与媒体库配置。",
+  "source_commits": ["618d2a04", "1d79e25c"],
+  "deployed": [
+    {
+      "version": "0.58.103",
+      "build": "nas-manual-618d2a04",
+      "binary": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.103",
+      "sha256": "d1e0ffa82872fba889295325b6af4f5ff8d4ecfa2c99aa5b6e3f14d2dcc02801"
+    },
+    {
+      "version": "0.58.104",
+      "build": "nas-manual-1d79e25c",
+      "binary": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.104",
+      "sha256": "283dc1fa0f4d47615075cc031627a6eb465bdba0dce2ea413549f2697035aa5e"
+    }
+  ],
+  "change": {
+    "parallel": "internal/app/search_parallel.go：订阅检查搜索不再受 concurrentBackgroundSearchSites=5 限制，每个站点一个 goroutine（MoviePilot fanOutSearchPages 行为）；其他后台/交互搜索保留原有限流。原版模块批量搜索 op.auto 同样放开。",
+    "completion": "internal/app/import_run.go：整理完成后入队 subscription_completion_prepare（MoviePilot TransferChain 完成后只跑完成判定），不再入队完整 subscription 搜索。此前刚导入的集常因 asset_slots 索引尚未刷新被判缺失，白跑一次 40 秒级搜索。",
+    "timing": "internal/app/subscription_runtime.go：每次检查写 DEBUG check_timing（识别/范围/对账/搜索/候选处理/总耗时与候选数）。"
+  },
+  "verification": {
+    "unit": "新增 TestSubscribeSearchStartsAllSitesConcurrently（8 站必须在任一完成前全部开始）与 TestBackgroundSearchKeepsBoundedPool（后台搜索仍不超过 5）；TestImportCompletionQueuesOnlyCurrentActiveSubscription 更新为完成判定入队，不再入队完整搜索；订阅/导入/搜索相关测试通过。",
+    "runtime": [
+      "05:22:41Z 检查：识别 67ms，搜索 10.8s（143 候选/16 站点），候选处理 110ms，合计 11.0s",
+      "05:23:08Z 检查：识别 31ms，范围 1.4s，搜索 18.7s（735 候选），候选处理 1.8s，合计 21.9s",
+      "05:23:37Z 检查：识别 71ms，范围 773ms，搜索 12.9s（1215 候选），候选处理 15.2s，合计 29.0s"
+    ],
+    "before": "0.58.102：同一订阅检查 34-70 秒（12-12 04:41-04:52）；更早 0.58.100 曾 15 分 28 秒。",
+    "after": "0.58.104：检查 11-29 秒；剩余主要耗时为 16 个站点的网络搜索（10-19 秒），候选处理 0.1-15 秒。"
+  },
+  "health": {
+    "status": "ok",
+    "version": "0.58.104",
+    "build": "nas-manual-1d79e25c",
+    "plugins_loaded": 19,
+    "checked_at": "2026-12-12T13:22:41+08:00"
+  },
+  "backups": {
+    "compose": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-mp-subscribe-search-0.58.103",
+    "compose_timing": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-check-timing-0.58.104"
+  },
+  "rollback": "把 compose 挂载 source 恢复为 light-media-server-0.58.102 后执行 docker compose up -d；旧二进制保留。"
+}
