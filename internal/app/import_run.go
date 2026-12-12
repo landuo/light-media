@@ -1144,8 +1144,11 @@ func (a *App) importCompleteIntent(ctx context.Context, tx *sql.Tx, plan ImportP
 				return bad("REVIEW_SUBSCRIPTION", "关联订阅记录无效")
 			}
 			if subscription.State == "active" && subscription.Revision == intent.SubscriptionRevision {
-				_, err = a.enqueueTx(ctx, tx, "subscription", map[string]any{"id": subscription.ID, "revision": subscription.Revision}, plan.WorkflowID)
-				if err != nil {
+				// MoviePilot runs the completion gate after a transfer, not a
+				// full new search: an unmet subscription waits for its next
+				// scheduled check instead of re-searching every site for a
+				// resource that was just imported.
+				if err = a.enqueueSubscriptionCompletionPreparationForTx(ctx, tx, subscription, plan.WorkflowID); err != nil {
 					var api *APIError
 					if !errors.As(err, &api) || api.Code != "JOB_EXISTS" {
 						return err

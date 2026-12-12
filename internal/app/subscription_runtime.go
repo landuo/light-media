@@ -1128,6 +1128,9 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	// recognition, batch search, filter mutations or MediaInfo.clear.
 	sharedRequest := SearchRequest{originalSubscription: &s, originalSearchInfo: originalSearchInfo, Query: query, MediaType: s.Media.MediaType, TMDBID: s.Media.ID, Season: s.Season, Episodes: searchEpisodes, Policy: s.Policy, SiteIDs: selectedSiteIDs, Mappings: s.Mappings, AllowEarly: allowEarly, EpisodeDates: dates}
 	phase = "search"
+	// MoviePilot fans a subscription keyword search out to every site in
+	// parallel; the bounded background pool made 16 sites wait in batches.
+	ctx = withSubscribeSearchParallel(ctx)
 	result, searchErr := a.originalSubscriptionCandidates(ctx, sharedRequest)
 	if searchErr != nil {
 		// A failed aggregate/filter result is diagnostic, not an admitted

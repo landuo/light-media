@@ -77,7 +77,7 @@ func (op *originalResourceBatchSearch) parallel(configs []SiteConfig, run func(c
 	var mu sync.Mutex
 	var workers sync.WaitGroup
 	var slots chan struct{}
-	if op.auto {
+	if op.auto && !subscribeSearchParallel(op.ctx) {
 		slots = make(chan struct{}, concurrentBackgroundSearchSites)
 	}
 	for _, config := range configs {

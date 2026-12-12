@@ -16,6 +16,20 @@ import (
 const concurrentBackgroundSearchSites = 5
 const siteSearchTimeout = 45 * time.Second
 
+// Subscribe checks search every selected site in parallel, matching
+// MoviePilot's fan-out (one goroutine per site). Interactive and other
+// background searches keep the bounded background pool.
+type subscribeSearchParallelKey struct{}
+
+func withSubscribeSearchParallel(ctx context.Context) context.Context {
+	return context.WithValue(ctx, subscribeSearchParallelKey{}, true)
+}
+
+func subscribeSearchParallel(ctx context.Context) bool {
+	value, _ := ctx.Value(subscribeSearchParallelKey{}).(bool)
+	return value
+}
+
 // interactiveSearchBudget bounds a keyword search the user is waiting on.
 // Background subscription checks keep the longer per-site timeout because they
 // are not blocking a request.
@@ -65,7 +79,11 @@ func (a *App) searchSites(ctx context.Context, in SearchRequest, out SearchOutpu
 	var slots chan struct{}
 	if auto {
 		status = "queued"
-		slots = make(chan struct{}, concurrentBackgroundSearchSites)
+		if subscribeSearchParallel(ctx) {
+			status = "searching"
+		} else {
+			slots = make(chan struct{}, concurrentBackgroundSearchSites)
+		}
 	}
 	for _, config := range configs {
 		out.Sites = append(out.Sites, SiteStatus{ID: config.ID, Status: status})
