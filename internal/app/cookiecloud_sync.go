@@ -309,6 +309,8 @@ func cookieCloudProbeText(err error) string {
 		return "站点响应过大"
 	case "site_public_https_origin_required":
 		return "站点必须使用公网 HTTPS 地址"
+	case "site_redirect_blocked":
+		return "站点跳转到了其他地址"
 	}
 	return err.Error()
 }

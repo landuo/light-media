@@ -67,32 +67,55 @@ func (c *Client) Probe(ctx context.Context, public bool) error {
 func (c *Client) probePage(ctx context.Context) ([]byte, int, error) {
 	ctx = logging.SiteContext(ctx, c.config.ID)
 	ctx, _ = logging.Target(ctx, "site")
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.String(), nil)
-	if err != nil {
-		return nil, 0, errors.New("site_invalid_request")
-	}
 	userAgent := c.config.UserAgent
 	if userAgent == "" {
 		userAgent = "light-media/0.1"
 	}
-	request.Header.Set("User-Agent", userAgent)
-	if c.config.Cookie != "" {
-		request.Header.Set("Cookie", c.config.Cookie)
+	target := c.base.String()
+	var response *http.Response
+	for redirects := 0; redirects < 5; redirects++ {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return nil, 0, errors.New("site_invalid_request")
+		}
+		request.Header.Set("User-Agent", userAgent)
+		if c.config.Cookie != "" {
+			request.Header.Set("Cookie", c.config.Cookie)
+		}
+		if c.requestGuard != nil {
+			if err := c.requestGuard(ctx); err != nil {
+				return nil, 0, err
+			}
+		}
+		response, err = c.http.Do(request)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return nil, 0, context.DeadlineExceeded
+			}
+			if errors.Is(err, context.Canceled) {
+				return nil, 0, context.Canceled
+			}
+			return nil, 0, errors.New("site_transport_error")
+		}
+		if !probeRedirect(response.StatusCode) {
+			break
+		}
+		location := response.Header.Get("Location")
+		response.Body.Close()
+		if location == "" {
+			return nil, response.StatusCode, errors.New("site_redirect_blocked")
+		}
+		next, err := request.URL.Parse(location)
+		// The probe carries the site Cookie header. Never forward it to a
+		// different scheme, host or port; the account client has the same rule.
+		if err != nil || !sameOrigin(c.base, next) {
+			return nil, response.StatusCode, errors.New("site_redirect_blocked")
+		}
+		target = next.String()
+		response = nil
 	}
-	if c.requestGuard != nil {
-		if err := c.requestGuard(ctx); err != nil {
-			return nil, 0, err
-		}
-	}
-	response, err := c.http.Do(request)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, 0, context.DeadlineExceeded
-		}
-		if errors.Is(err, context.Canceled) {
-			return nil, 0, context.Canceled
-		}
-		return nil, 0, errors.New("site_transport_error")
+	if response == nil {
+		return nil, 0, errors.New("site_redirect_blocked")
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, htmlLimit+1))
@@ -103,6 +126,14 @@ func (c *Client) probePage(ctx context.Context) ([]byte, int, error) {
 		return nil, 0, errors.New("site_body_limit")
 	}
 	return body, response.StatusCode, nil
+}
+
+func probeRedirect(status int) bool {
+	switch status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	}
+	return false
 }
 
 // siteLoginMarkers ports SiteUtils.is_logged_in's positive markers.

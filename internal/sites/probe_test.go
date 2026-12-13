@@ -59,3 +59,25 @@ func TestProbePublicRequiresOK(t *testing.T) {
 		t.Fatal("public probe accepted 403")
 	}
 }
+
+func TestProbeFollowsSameOriginRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/index.php", http.StatusFound)
+			return
+		}
+		if r.URL.Path == "/index.php" {
+			_, _ = w.Write([]byte(`<html><body><a href="logout.php">退出</a></body></html>`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	client, err := New(Config{ID: "probe", Kind: "hhanclub", Name: "probe", BaseURL: server.URL, Cookie: "uid=1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Probe(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+}
