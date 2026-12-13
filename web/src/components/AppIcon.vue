@@ -31,6 +31,7 @@ const paths: Record<string, string> = {
   key: 'M14 8a5 5 0 1 1-2 4l-8 8H1v-3l8-8 M16 6h.01',
   external: 'M14 3h7v7 M21 3 11 13 M10 3H4v17h16v-6',
   globe: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z M3 12h18 M12 3c5 5 5 13 0 18 M12 3c-5 5-5 13 0 18',
+  cloud: 'M7 18h10a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.2 8.4 4.5 4.5 0 0 0 7 18Z',
   play: 'm8 5 11 7-11 7V5Z',
   pause: 'M8 5v14 M16 5v14',
   folder: 'M3 6h7l2 3h9v11H3V6Z M3 9h18',

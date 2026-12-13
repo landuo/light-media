@@ -406,6 +406,7 @@ var recordKinds = map[string]string{
 	"site_message_history_execution": "site_message_sync",
 	"site_system_error":              "site_system_error",
 	"site_refresh_clock":             "scheduler_state",
+	"cookiecloud_clock":              "scheduler_state",
 
 	// Subscription domain.
 	"subscription":       "subscribe",

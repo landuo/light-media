@@ -71,6 +71,7 @@ var requestLogActions = map[string]string{
 	"sites/priorities":               "保存站点排序",
 	"sites/import":                   "导入站点",
 	"sites/export":                   "导出站点",
+	"sites/cookiecloud/sync":         "同步 CookieCloud 站点",
 	"catalog/recommend":              "读取推荐片单",
 	"catalog/explore":                "读取探索片单",
 	"catalog/search":                 "搜索影视资料",

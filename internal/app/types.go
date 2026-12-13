@@ -108,6 +108,13 @@ type Settings struct {
 	APIToken                    string                       `json:"api_token"`
 	SiteDataRefreshHours        *int                         `json:"site_data_refresh_hours"`
 	ReadSiteMessages            *bool                        `json:"read_site_messages"`
+	CookieCloudHost             string                       `json:"cookiecloud_host,omitempty"`
+	CookieCloudKey              string                       `json:"cookiecloud_key,omitempty"`
+	CookieCloudPassword         string                       `json:"cookiecloud_password,omitempty"`
+	CookieCloudEnableLocal      bool                         `json:"cookiecloud_enable_local,omitempty"`
+	CookieCloudInterval         *int                         `json:"cookiecloud_interval,omitempty"`
+	CookieCloudBlacklist        string                       `json:"cookiecloud_blacklist,omitempty"`
+	CookieCloudAuthHeader       string                       `json:"cookiecloud_auth_header,omitempty"`
 	IndexerSites                []string                     `json:"indexer_sites"`
 	RSSSites                    []string                     `json:"rss_sites"`
 	Directories                 []DirectoryRule              `json:"directories"`

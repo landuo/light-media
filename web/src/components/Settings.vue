@@ -4,6 +4,7 @@ import { VSelect } from 'vuetify/components/VSelect';
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue';
 import { VSwitch } from 'vuetify/components/VSwitch';
 import { api, action, ui, refreshSettings, toast, errorText, date, bytes } from '../api';
+import { appBasePath } from '../base-path';
 import DownloaderManager from './DownloaderManager.vue';
 import DirectoryManager from './DirectoryManager.vue';
 import ApiTokenSettings from './ApiTokenSettings.vue';
@@ -37,6 +38,19 @@ const recognitionSourceItems = computed(() => {
     items.push({ title: effective === 'bangumi' ? 'Bangumi' : 'AniList', value: effective });
   return items;
 });
+const cookieCloudIntervalItems = [
+  { title: '每小时', value: 60 },
+  { title: '每 6 小时', value: 360 },
+  { title: '每 12 小时', value: 720 },
+  { title: '每天', value: 1440 },
+  { title: '每周', value: 10080 },
+  { title: '每月', value: 43200 },
+  { title: '从不', value: 0 },
+];
+const localCookieCloudURL = computed(() => {
+  const origin = typeof location === 'undefined' ? '' : location.origin;
+  return origin + appBasePath() + '/cookiecloud';
+});
 function syncTab() {
   tab.value = routeTab();
   visitedTabs.value.add(tab.value);
@@ -52,6 +66,12 @@ async function load() {
   form.value.fnos ||= { host: '', username: '', password: '', enabled: false };
   form.value.app_domain ??= '';
   form.value.site_data_refresh_hours ??= 6;
+  form.value.cookiecloud_host ??= '';
+  form.value.cookiecloud_key ??= '';
+  form.value.cookiecloud_password ??= '';
+  form.value.cookiecloud_enable_local ??= false;
+  form.value.cookiecloud_interval ??= 1440;
+  form.value.cookiecloud_blacklist ??= '';
   form.value.read_site_messages = displayedReadMessages(form.value);
   logging.value = await api('/settings/logging');
 }
@@ -59,7 +79,7 @@ function displayedReadMessages(settings: any) {
   if (settings.read_site_messages_error) return settings.read_site_messages;
   return settings.effective_read_site_messages ?? settings.read_site_messages ?? true;
 }
-async function save(section: 'app' | 'tmdb' | 'fnos' | 'site') {
+async function save(section: 'app' | 'tmdb' | 'fnos' | 'site' | 'cookiecloud') {
   if (saving.value) return false;
   if (section === 'site' && form.value.read_site_messages_error) {
     toast(form.value.read_site_messages_error, true);
@@ -81,6 +101,14 @@ async function save(section: 'app' | 'tmdb' | 'fnos' | 'site') {
     if (section === 'site') {
       c.site_data_refresh_hours = form.value.site_data_refresh_hours;
       c.read_site_messages = form.value.read_site_messages;
+    }
+    if (section === 'cookiecloud') {
+      c.cookiecloud_host = form.value.cookiecloud_host;
+      c.cookiecloud_key = form.value.cookiecloud_key;
+      c.cookiecloud_password = form.value.cookiecloud_password;
+      c.cookiecloud_enable_local = form.value.cookiecloud_enable_local === true;
+      c.cookiecloud_interval = form.value.cookiecloud_interval;
+      c.cookiecloud_blacklist = form.value.cookiecloud_blacklist;
     }
     if (section === 'fnos')
       c.fnos = {
@@ -105,6 +133,14 @@ async function save(section: 'app' | 'tmdb' | 'fnos' | 'site') {
         form.value.site_data_refresh_hours = result.site_data_refresh_hours ?? 6;
         form.value.read_site_messages_error = result.read_site_messages_error;
         form.value.read_site_messages = displayedReadMessages(result);
+      }
+      if (section === 'cookiecloud') {
+        form.value.cookiecloud_host = result.cookiecloud_host ?? '';
+        form.value.cookiecloud_key = result.cookiecloud_key ?? '';
+        form.value.cookiecloud_password = result.cookiecloud_password ?? '';
+        form.value.cookiecloud_enable_local = result.cookiecloud_enable_local === true;
+        form.value.cookiecloud_interval = result.cookiecloud_interval ?? 1440;
+        form.value.cookiecloud_blacklist = result.cookiecloud_blacklist ?? '';
       }
       return true;
     }
@@ -252,6 +288,78 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', syncTab));
       <section class="panel"><DownloaderManager /></section>
       <section class="panel"><ProxySettings /></section>
       <PluginSystemSettings />
+      <section class="panel">
+        <header class="section-heading">
+          <h2>站点同步</h2>
+          <span class="badge">{{ form.secret_state?.cookiecloud ? '已配置' : '尚未配置' }}</span>
+        </header>
+        <p class="hint">
+          从 CookieCloud 同步站点 Cookie。连接正常的站点保留原
+          Cookie，连接失效时更新；目录内已支持的新站点验证登录后加入站点管理。
+        </p>
+        <div class="form-grid">
+          <VSwitch
+            v-model="form.cookiecloud_enable_local"
+            class="span-two"
+            label="启用本地 CookieCloud 服务器"
+            hint="浏览器插件把加密 Cookie 上传到本程序，再从本地文件同步"
+            persistent-hint
+            :disabled="saving"
+          />
+          <VTextField
+            v-model="form.cookiecloud_host"
+            class="span-two"
+            label="服务地址"
+            type="url"
+            autocomplete="off"
+            placeholder="https://movie-pilot.org/cookiecloud"
+            hint="远端 CookieCloud 服务根地址；启用本地服务时忽略"
+            persistent-hint
+            :disabled="saving || form.cookiecloud_enable_local"
+          />
+          <VTextField
+            v-model="form.cookiecloud_key"
+            label="用户 KEY"
+            autocomplete="off"
+            hint="CookieCloud 浏览器插件生成的用户 KEY"
+            persistent-hint
+            :disabled="saving"
+          />
+          <VTextField
+            v-model="form.cookiecloud_password"
+            label="端对端加密密码"
+            type="text"
+            autocomplete="new-password"
+            hint="CookieCloud 浏览器插件生成的加密密码"
+            persistent-hint
+            :disabled="saving"
+          />
+          <VSelect
+            v-model="form.cookiecloud_interval"
+            label="自动同步间隔"
+            :items="cookieCloudIntervalItems"
+            hint="仅在用户 KEY 与加密密码均已填写时运行"
+            persistent-hint
+            :disabled="saving"
+          />
+          <VTextField
+            v-model="form.cookiecloud_blacklist"
+            label="同步黑名单"
+            autocomplete="off"
+            placeholder="例如：example.com, other.example"
+            hint="多个域名用英文逗号分隔；黑名单只阻止新增站点"
+            persistent-hint
+            :disabled="saving"
+          />
+        </div>
+        <p v-if="form.cookiecloud_enable_local" class="hint">
+          本地服务地址：<code>{{ localCookieCloudURL }}</code
+          >（浏览器插件填写此地址）
+        </p>
+        <div class="button-row">
+          <button class="primary" :disabled="saving" @click="save('cookiecloud')">保存</button>
+        </div>
+      </section>
       <section class="panel">
         <header class="section-heading"><h2>站点选项</h2></header>
         <div class="form-grid">

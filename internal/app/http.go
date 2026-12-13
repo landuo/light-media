@@ -303,6 +303,8 @@ func (a *App) handler() http.Handler {
 		writeJSON(w, r, payload)
 	})
 	mux.HandleFunc("/api/", a.api)
+	mux.HandleFunc("/cookiecloud", a.cookieCloudHTTP)
+	mux.HandleFunc("/cookiecloud/", a.cookieCloudHTTP)
 	if a.web != nil {
 		mux.Handle("/", a.web)
 	}
@@ -472,6 +474,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if e = decodeBody(w, r, &in); e == nil {
 			out, e = a.importManagedSites(ctx, in)
 		}
+	case p == "sites/cookiecloud/sync" && method == http.MethodPost:
+		out, e = a.startCookieCloudSync(ctx)
 	case p == "sites/priorities" && method == "POST":
 		var in []sitePriority
 		if e = decodeBody(w, r, &in); e == nil {
@@ -939,6 +943,7 @@ func (a *App) publicSettingsContext(ctx context.Context) (map[string]any, error)
 	secretState := map[string]any{"tmdb": c.TMDB.APIKey != "" || c.TMDB.AccessToken != "", "fnos": c.FNOS.Password != "", "api_token": c.APIToken != ""}
 	secretState["proxy_host"] = c.ProxyHost != ""
 	secretState["github_token"], secretState["repo_github_token"] = c.GitHubToken != "", c.RepoGitHubToken != ""
+	secretState["cookiecloud"] = cookieCloudConfigured(c)
 	// Every stored value (API keys, access tokens, cookies, proxy address and
 	// passwords) is returned verbatim so the user can read and edit what is
 	// actually saved. Nothing is masked in the settings form.
@@ -1159,6 +1164,9 @@ func validateSettings(c Settings) error {
 		}
 	}
 	if e := validateDirectoryRules(c); e != nil {
+		return e
+	}
+	if e := validateCookieCloudSettings(c); e != nil {
 		return e
 	}
 	if c.MaterialMaxMiB != 0 && (c.MaterialMaxMiB < 32 || c.MaterialMaxMiB > 2048) {

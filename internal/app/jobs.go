@@ -432,6 +432,8 @@ func (a *App) safeRun(ctx context.Context, j Job) (err error) {
 		return bad("PLUGIN_ADAPTER_UNAVAILABLE", "历史插件消息任务尚未适配新的标准模块")
 	case "site_refresh":
 		return a.runSiteRefresh(ctx, j)
+	case "site_cookiecloud_sync":
+		return a.runCookieCloudSync(ctx, j)
 	case "download_file_deleted":
 		return a.runDownloadFileDeleted(ctx, j, p.ID)
 	case "native_download":
@@ -651,6 +653,9 @@ func (a *App) scheduler(ctx context.Context) {
 		}
 		if err := a.scheduleSiteDataRefresh(ctx, time.Now()); err != nil {
 			a.log("ERROR", "site", "refresh_schedule_failed", "站点数据刷新调度失败，已保留原调度状态", "", "")
+		}
+		if err := a.scheduleCookieCloudSync(ctx, time.Now()); err != nil {
+			a.log("ERROR", "site", "cookiecloud_schedule_failed", "CookieCloud 站点同步调度失败，已保留原调度状态", "", "")
 		}
 	}
 }

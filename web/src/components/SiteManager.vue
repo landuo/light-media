@@ -6,6 +6,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } fr
 import { api, bytes, clone, date, errorText, friendly, refreshSettings, toast, ui } from '../api';
 import { downloadSiteExport, type SiteImportResult } from '../features/site-transfer';
 import SiteImportDialog from './SiteImportDialog.vue';
+import CookieCloudSyncDialog from './CookieCloudSyncDialog.vue';
 import SiteResourceDialog from './SiteResourceDialog.vue';
 import AppIcon from './AppIcon.vue';
 import SiteIcon from './SiteIcon.vue';
@@ -22,6 +23,7 @@ const loading = ref(false),
 const importing = ref(false),
   exporting = ref(false),
   importVisible = ref(false),
+  cookieCloudVisible = ref(false),
   error = ref('');
 const menu = ref(''),
   deleting = ref<any>(null),
@@ -49,6 +51,7 @@ const testBlocked = computed(
     saving.value ||
     mutations.value > 0 ||
     importVisible.value ||
+    cookieCloudVisible.value ||
     !!editing.value ||
     !!deleting.value ||
     sortMode.value,
@@ -60,10 +63,17 @@ const working = computed(
     saving.value ||
     mutations.value > 0 ||
     refreshing.value.length > 0 ||
-    batch.value.running,
+    batch.value.running ||
+    importVisible.value ||
+    cookieCloudVisible.value,
 );
 const transferBlocked = computed(
-  () => working.value || !!editing.value || !!deleting.value || importVisible.value,
+  () =>
+    working.value ||
+    !!editing.value ||
+    !!deleting.value ||
+    importVisible.value ||
+    cookieCloudVisible.value,
 );
 const savedState = (row: any) => {
   return row.connection.status === 'failed'
@@ -129,7 +139,14 @@ function value(stats: any, key: string) {
     : n;
 }
 async function load() {
-  if (transferBusy.value || loading.value || importVisible.value || refreshing.value.length) return;
+  if (
+    transferBusy.value ||
+    loading.value ||
+    importVisible.value ||
+    cookieCloudVisible.value ||
+    refreshing.value.length
+  )
+    return;
   loading.value = true;
   error.value = '';
   try {
@@ -142,7 +159,7 @@ async function load() {
   }
 }
 function create() {
-  if (working.value || importVisible.value) return;
+  if (working.value || importVisible.value || cookieCloudVisible.value) return;
   original.value = null;
   error.value = '';
   credentialTab.value = 'cookie';
@@ -168,7 +185,7 @@ function create() {
   };
 }
 function edit(row: any) {
-  if (working.value || importVisible.value) return;
+  if (working.value || importVisible.value || cookieCloudVisible.value) return;
   original.value = row;
   error.value = '';
   editing.value = { timeout: 0, downloader: '', ...clone(row.config) };
@@ -275,7 +292,7 @@ async function save() {
 }
 
 async function toggle(row: any) {
-  if (working.value || importVisible.value) return;
+  if (working.value || importVisible.value || cookieCloudVisible.value) return;
   mutations.value++;
   menu.value = '';
   error.value = '';
@@ -292,7 +309,7 @@ async function toggle(row: any) {
   }
 }
 function requestDelete(row: any) {
-  if (!working.value && !importVisible.value) {
+  if (!working.value && !importVisible.value && !cookieCloudVisible.value) {
     deleting.value = row;
     menu.value = '';
   }
@@ -412,6 +429,21 @@ function openHistory(row: any) {
 function openImport() {
   if (!transferBlocked.value) importVisible.value = true;
 }
+function openCookieCloud() {
+  if (!transferBlocked.value) cookieCloudVisible.value = true;
+}
+async function cookieCloudFinished() {
+  loading.value = true;
+  try {
+    data.value = await api('/sites/manage');
+    await refreshSettings();
+    toast('CookieCloud 站点同步完成');
+  } catch (e) {
+    error.value = '站点已同步，但刷新配置失败：' + errorText(e);
+  } finally {
+    loading.value = false;
+  }
+}
 async function imported(result: SiteImportResult) {
   if (!result.imported) return;
   loading.value = true;
@@ -446,12 +478,19 @@ function homepage(row: any) {
     : row.config.base_url;
 }
 function startSort() {
-  if (working.value || importVisible.value) return;
+  if (working.value || importVisible.value || cookieCloudVisible.value) return;
   menu.value = '';
   sortMode.value = !sortMode.value;
 }
 async function reorder(from: string, to: string) {
-  if (!sortMode.value || working.value || importVisible.value || from === to) return;
+  if (
+    !sortMode.value ||
+    working.value ||
+    importVisible.value ||
+    cookieCloudVisible.value ||
+    from === to
+  )
+    return;
   const rows = [...data.value.sites],
     source = rows.findIndex((row) => row.config.id === from),
     target = rows.findIndex((row) => row.config.id === to);
@@ -473,7 +512,8 @@ async function reorder(from: string, to: string) {
   }
 }
 function browse(row: any) {
-  if (!sortMode.value && !working.value && !importVisible.value) resources.value = row.config;
+  if (!sortMode.value && !working.value && !importVisible.value && !cookieCloudVisible.value)
+    resources.value = row.config;
 }
 onMounted(load);
 onUnmounted(() => {
@@ -713,6 +753,13 @@ onUnmounted(() => {
       >
         <AppIcon name="download" /></button
       ><button
+        aria-label="从 CookieCloud 同步"
+        title="从 CookieCloud 同步站点 Cookie"
+        :disabled="transferBlocked"
+        @click="openCookieCloud"
+      >
+        <AppIcon name="cloud" /></button
+      ><button
         class="primary"
         aria-label="添加站点"
         title="添加站点"
@@ -727,6 +774,11 @@ onUnmounted(() => {
       @close="importVisible = false"
       @busy="importing = $event"
       @imported="imported"
+    />
+    <CookieCloudSyncDialog
+      v-if="cookieCloudVisible"
+      @close="cookieCloudVisible = false"
+      @finished="cookieCloudFinished"
     />
     <SiteResourceDialog v-if="resources" :site="resources" @close="resources = null" />
     <div v-if="editing" class="manager-backdrop" @click.self="!saving && (editing = null)">

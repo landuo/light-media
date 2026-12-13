@@ -77,6 +77,40 @@ func normalizeHost(host string) string {
 // or a subdomain of one) to its reviewed schema and registered domain. The
 // registered domain is the identity the original SitesHelper used as its
 // catalog key; it is also what site statistics stores as domain.
+// PreferredHost returns the reviewed template host for a registered domain.
+// It prefers a host under the same registrable domain over an alternate TLD
+// (for example pt.xingyungept.org over pt.xingyungept.cn when the cookie
+// domain is xingyungept.org), preserving www hosts such as www.pttime.org.
+func PreferredHost(registered string) string {
+	registered = normalizeHost(registered)
+	if registered == "" {
+		return ""
+	}
+	entry, found := builtin.registered[registered]
+	if !found {
+		if exact, ok := builtin.exact[registered]; ok {
+			entry, found = exact, true
+		}
+	}
+	if !found {
+		return ""
+	}
+	fallback := ""
+	for _, host := range entry.Hosts {
+		host = normalizeHost(host)
+		if host == "" {
+			continue
+		}
+		if fallback == "" {
+			fallback = host
+		}
+		if host == registered || strings.HasSuffix(host, "."+registered) {
+			return host
+		}
+	}
+	return fallback
+}
+
 func ResolveHost(host string) (schema, registered string, ok bool) {
 	host = normalizeHost(host)
 	if host == "" {

@@ -164,8 +164,11 @@ type App struct {
 	materialMu                      sync.Mutex
 	materials                       map[string][]byte
 	siteLocks                       sync.Map
-	cancel                          context.CancelFunc
-	pluginMu                        sync.Mutex
+	// cookieCloudProbe is an owned test seam for the CookieCloud synchronizer;
+	// nil uses the real site client. It never affects production behavior.
+	cookieCloudProbe func(context.Context, SiteConfig, bool) error
+	cancel           context.CancelFunc
+	pluginMu         sync.Mutex
 	// Serialize original endpoint operations separately from live SDK calls.
 	// Shutdown may join workers and must not hold a callback snapshot lock.
 	pluginOriginalOperationMu sync.Mutex
@@ -539,6 +542,7 @@ func (a *App) settingsSnapshot() *Settings {
 		value := originalPluginDefaultServerURL(os.LookupEnv)
 		c.PluginServerURL = &value
 	}
+	applyCookieCloudDefaults(&c)
 	if a.pluginMarketOverride != nil {
 		c.PluginMarkets = append([]string{}, (*a.pluginMarketOverride)...)
 	}
@@ -578,6 +582,7 @@ func (a *App) persistSettingsWithEffect(ctx context.Context, c Settings, effect 
 	if err := normalizeProxySettings(&c); err != nil {
 		return err
 	}
+	normalizeCookieCloudSettings(&c)
 	c.DebugUntil = ""
 	c.AutoImportMode = "hardlink"
 	for i := range c.Downloaders {
