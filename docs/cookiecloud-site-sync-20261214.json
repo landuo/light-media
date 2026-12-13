@@ -1,0 +1,100 @@
+{
+  "date": "2026-12-14",
+  "feature": "MoviePilot CookieCloud 站点同步",
+  "source_commit": "59f8bf2f252578004673492b41b99e049bbbea75",
+  "build_commit": "59f8bf2f",
+  "deployed": {
+    "version": "0.58.106",
+    "build": "nas-manual-59f8bf2f",
+    "image": "light-media-nas:0.58.106",
+    "image_id": "sha256:152a06011a50a1f740da1dfcabb028d7dce3e7d495311e3137998081c4741321",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.106",
+    "binary_sha256": "601bf503f5374150fcaa9e01011525882cb2f85bc37c0ef21911701041ed56f1",
+    "binary_size": 78446754,
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.106 -X light-media/internal/app.buildID=nas-manual-59f8bf2f\" -o light-media-server-0.58.106 ./cmd/server"
+  },
+  "previous": {
+    "version": "0.58.105",
+    "build": "nas-manual-6198e501",
+    "image": "light-media-nas:0.58.100",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.105"
+  },
+  "host": {
+    "address": "192.168.8.129",
+    "hostname": "FN-EVO4",
+    "container": "light-media",
+    "network_mode": "host",
+    "port": 3120,
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-cookiecloud-0.58.106",
+    "compose_backup_sha256": "ef49bf1dd92e2ad3fc996ec39ba1edd000925b26e1a7d11ffea6446897f0ec52"
+  },
+  "health": {
+    "status": "ok",
+    "version": "0.58.106",
+    "build": "nas-manual-59f8bf2f",
+    "container_status": "running",
+    "restart_count": 0,
+    "sites": 16,
+    "subscriptions": 16
+  },
+  "routes": {
+    "cookiecloud_root_disabled": {
+      "status": 400,
+      "body": "{\"detail\":\"本地CookieCloud服务器未启用\"}"
+    },
+    "manual_sync_unauthenticated": {
+      "status": 401,
+      "body": "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"请先登录\"}}"
+    }
+  },
+  "served_assets": {
+    "entry": "assets/index-DZGOpL3w.js",
+    "settings": {
+      "file": "assets/Settings-DVl0EJLq.js",
+      "bytes": 45696
+    },
+    "site_manager": {
+      "file": "assets/SiteManager-DbNggaMm.js",
+      "bytes": 51919
+    },
+    "markers": [
+      "从 CookieCloud 同步",
+      "站点同步"
+    ]
+  },
+  "verification": {
+    "unit": [
+      "go test ./internal/cookiecloud ./internal/sites ./internal/sourceindexer -count=1",
+      "TMPDIR=work/cookiecloud-fixtures/tmp OWNED_TRANSFER_EVENTS_BINARY=work/cookiecloud-fixtures/transfer-events go test ./internal/app -run CookieCloud -count=1",
+      "go vet ./internal/app ./internal/cookiecloud ./internal/sites ./internal/sourceindexer",
+      "npm --prefix web run check",
+      "npm --prefix web run build"
+    ],
+    "browser": {
+      "target": "127.0.0.1:3121 独立测试实例",
+      "checks": [
+        "设置页显示站点同步面板并保存为已配置",
+        "站点管理显示从 CookieCloud 同步按钮",
+        "弹窗从排队执行到同步完成，显示更新了1个站点，新增了0个站点"
+      ],
+      "screenshot": "docs/validation/cookiecloud-sync-dialog-20261214.png"
+    },
+    "nas_temp_instance": {
+      "target": "127.0.0.1:3122 临时数据目录",
+      "result": "任务 succeeded；更新了1个站点，新增了0个站点；hdhome.org Cookie old=1 -> uid=synthetic",
+      "cleanup": "临时实例、数据目录、上传文件和测试管理员已删除"
+    }
+  },
+  "baseline_failures_not_in_scope": [
+    "TestReviewedSiteMessageSettingsOfflineDryApplyReplayAndColdPolicy 的 source_site_message_parent_settings_required",
+    "TestSourceSiteMetadataActualSDKCurrentBuiltinOptions 缺少单独编译的 target SDK worker",
+    "以上均已在基线 b4f6a041 复现"
+  ],
+  "not_verified": [
+    "生产环境没有用户的 CookieCloud KEY/加密密码，尚未对真实站点执行同步。",
+    "未验证 RSS 自动生成（光影当前没有 RSS 调度能力）。",
+    "外网反代入口未复核。"
+  ],
+  "rollback": "恢复 compose.yaml.before-cookiecloud-0.58.106 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧镜像 light-media-nas:0.58.100 与旧二进制 bin/light-media-server-0.58.105 保留。"
+}
