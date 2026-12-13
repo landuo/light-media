@@ -1,23 +1,23 @@
 {
   "date": "2026-12-14",
   "feature": "MoviePilot CookieCloud 站点同步",
-  "source_commit": "59f8bf2f252578004673492b41b99e049bbbea75",
-  "build_commit": "59f8bf2f",
+  "source_commit": "aff00ec0",
+  "build_commit": "aff00ec0",
   "deployed": {
-    "version": "0.58.106",
-    "build": "nas-manual-59f8bf2f",
-    "image": "light-media-nas:0.58.106",
-    "image_id": "sha256:152a06011a50a1f740da1dfcabb028d7dce3e7d495311e3137998081c4741321",
-    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.106",
-    "binary_sha256": "601bf503f5374150fcaa9e01011525882cb2f85bc37c0ef21911701041ed56f1",
-    "binary_size": 78446754,
-    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.106 -X light-media/internal/app.buildID=nas-manual-59f8bf2f\" -o light-media-server-0.58.106 ./cmd/server"
+    "version": "0.58.108",
+    "build": "nas-manual-aff00ec0",
+    "image": "light-media-nas:0.58.108",
+    "image_id": "sha256:338541ebe43c100b2ee25f94c76696ed6d6132c4b192416c7cc420795d57ed96",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.108",
+    "binary_sha256": "ba7b3d67356fdf84e420c51e394cffe61751403b1ab5591dff41298dd0b94c5e",
+    "binary_size": 78577826,
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.108 -X light-media/internal/app.buildID=nas-manual-aff00ec0\" -o light-media-server-0.58.108 ./cmd/server"
   },
   "previous": {
-    "version": "0.58.105",
-    "build": "nas-manual-6198e501",
-    "image": "light-media-nas:0.58.100",
-    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.105"
+    "version": "0.58.107",
+    "build": "nas-manual-4a922728",
+    "image": "light-media-nas:0.58.107",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.107"
   },
   "host": {
     "address": "192.168.8.129",
@@ -26,13 +26,20 @@
     "network_mode": "host",
     "port": 3120,
     "compose": "/vol1/1000/docker/light-media/compose.yaml",
-    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-cookiecloud-0.58.106",
-    "compose_backup_sha256": "ef49bf1dd92e2ad3fc996ec39ba1edd000925b26e1a7d11ffea6446897f0ec52"
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-cookiecloud-redirect-0.58.108",
+    "compose_backup_sha256": "6d12c1350f0b7fd059ddf4950247a4b7acc0cd9c0b7031dd5d42ed2cb7238e94",
+    "cookiecloud_server": {
+      "container": "cookiecloud",
+      "image": "easychen/cookiecloud:latest",
+      "port": "3000:8088",
+      "api_root": "/cookiecloud",
+      "data": "/vol1/1000/docker/cookiecloud"
+    }
   },
   "health": {
     "status": "ok",
-    "version": "0.58.106",
-    "build": "nas-manual-59f8bf2f",
+    "version": "0.58.108",
+    "build": "nas-manual-aff00ec0",
     "container_status": "running",
     "restart_count": 0,
     "sites": 16,
@@ -92,9 +99,37 @@
     "以上均已在基线 b4f6a041 复现"
   ],
   "not_verified": [
-    "生产环境没有用户的 CookieCloud KEY/加密密码，尚未对真实站点执行同步。",
-    "未验证 RSS 自动生成（光影当前没有 RSS 调度能力）。",
+    "RSS 自动生成（光影当前没有 RSS 调度能力）。",
     "外网反代入口未复核。"
   ],
-  "rollback": "恢复 compose.yaml.before-cookiecloud-0.58.106 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧镜像 light-media-nas:0.58.100 与旧二进制 bin/light-media-server-0.58.105 保留。"
+  "rollback": "恢复 compose.yaml.before-cookiecloud-redirect-0.58.108 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧镜像与旧二进制保留。",
+  "real_cookiecloud_test": {
+    "endpoint": "http://192.168.8.129:3000/cookiecloud",
+    "extension_settings": "浏览器插件真实 UUID/加密密码；仅写入运行时配置，不写入本文件",
+    "domains": 36,
+    "matched_sites": 15,
+    "skipped_unknown_domains": 21,
+    "runs": [
+      {
+        "result": "更新了1个站点，新增了0个站点",
+        "note": "首次真实同步；UBits Cookie 被更新"
+      },
+      {
+        "result": "更新了1个站点，新增了0个站点",
+        "note": "部署跳转修复前，UBits 探测因 302 失败而再次覆盖"
+      },
+      {
+        "result": "更新了0个站点，新增了0个站点",
+        "note": "部署 0.58.108 后，探测跟随同源跳转，健康 Cookie 保持"
+      }
+    ],
+    "ubits_manual_refresh": {
+      "status": "ok",
+      "duration_ms": 1886
+    },
+    "job_detail_latency": {
+      "before": "15s 超时（无工作流任务仍扫描 decision_log）",
+      "after": "0.32s"
+    }
+  }
 }

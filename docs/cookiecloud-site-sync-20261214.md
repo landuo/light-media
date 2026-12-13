@@ -69,7 +69,7 @@ npm --prefix web run build
 
 截图：[cookiecloud-sync-dialog-20261214.png](validation/cookiecloud-sync-dialog-20261214.png)
 
-### NAS 真实二进制
+### NAS 真实二进制与真实 CookieCloud
 
 在 NAS 用新二进制启动一次性实例（`127.0.0.1:3122`、临时数据目录）：
 
@@ -80,22 +80,42 @@ npm --prefix web run build
 
 测试实例、临时数据、上传文件和测试管理员随后删除，未写入生产配置。
 
+随后用用户浏览器中 CookieCloud 插件的真实配置联调。插件原本指向
+`http://192.168.8.129:3000/cookiecloud`，但该服务当时未运行（端口 3000 拒绝连接）。
+本次在 NAS 启动官方 `easychen/cookiecloud:latest` 容器，`API_ROOT=/cookiecloud`，
+端口 `3000:8088`，数据持久化到 `/vol1/1000/docker/cookiecloud`，并从插件“手动同步”
+上传真实加密快照。
+
+真实同步结果：
+
+- 快照包含 36 个域名；15 个匹配光影已维护站点，21 个非 PT 域名按原版语义跳过；
+- 首次同步：`更新了1个站点，新增了0个站点`（UBits）；
+- 修复探测跳转后再次同步：`更新了0个站点，新增了0个站点`，说明健康 Cookie 不再被反复覆盖；
+- 手动刷新 UBits 连接为 `ok`（耗时 1.9s），确认 CookieCloud Cookie 可用；
+- 同步任务详情接口原先在 1.6GB 数据库上因决策记录全表扫描超时；已改为无工作流时跳过，
+  实测 `/api/jobs/{id}` 从 15s 超时降到 0.32s。
+
 ## 部署
 
-- 版本 `0.58.106`，构建 `nas-manual-59f8bf2f`，源码提交 `59f8bf2f`；
-- 镜像 `light-media-nas:0.58.106`，镜像 ID
-  `sha256:152a06011a50a1f740da1dfcabb028d7dce3e7d495311e3137998081c4741321`；
-- 二进制 `/vol1/1000/docker/light-media/bin/light-media-server-0.58.106`，
-  SHA-256 `601bf503f5374150fcaa9e01011525882cb2f85bc37c0ef21911701041ed56f1`；
-- compose 中镜像与二进制 bind mount 均指向 0.58.106；
-- 部署后 `/healthz`：`status ok`、`version 0.58.106`、`build nas-manual-59f8bf2f`，
+- 版本 `0.58.108`，构建 `nas-manual-aff00ec0`，源码提交 `aff00ec0`；
+- 镜像 `light-media-nas:0.58.108`，镜像 ID
+  `sha256:338541ebe43c100b2ee25f94c76696ed6d6132c4b192416c7cc420795d57ed96`；
+- 二进制 `/vol1/1000/docker/light-media/bin/light-media-server-0.58.108`，
+  SHA-256 `ba7b3d67356fdf84e420c51e394cffe61751403b1ab5591dff41298dd0b94c5e`；
+- compose 中镜像与二进制 bind mount 均指向 0.58.108；
+- 同一主机运行 `cookiecloud` 容器（`easychen/cookiecloud:latest`，`API_ROOT=/cookiecloud`，
+  `3000:8088`，数据 `/vol1/1000/docker/cookiecloud`），供浏览器插件上传和光影远端读取；
+- 部署后 `/healthz`：`status ok`、`version 0.58.108`、`build nas-manual-aff00ec0`，
   容器运行中、`RestartCount=0`；
 - 数据：站点 16、订阅 16（与部署前站点数量一致）；
 - 前端入口 `assets/index-DZGOpL3w.js`；`assets/Settings-DVl0EJLq.js` 45696 字节，
   `assets/SiteManager-DbNggaMm.js` 51919 字节，均包含 CookieCloud 入口；
-- `/cookiecloud/` 在本地服务未启用时返回 400
+- 光影自身 `/cookiecloud/` 在本地服务未启用时返回 400
   `{"detail":"本地CookieCloud服务器未启用"}`；
-- `/api/sites/cookiecloud/sync` 未登录返回 401，符合现有认证边界。
+- `/api/sites/cookiecloud/sync` 未登录返回 401，符合现有认证边界；
+- 生产 CookieCloud 设置已按浏览器插件配置写入：服务地址
+  `http://192.168.8.129:3000/cookiecloud`、远端模式、同步间隔 1440 分钟；KEY/密码不写入
+  本文件。
 
 ### 回滚
 
@@ -106,17 +126,18 @@ docker compose up -d light-media
 ```
 
 部署前 compose 备份 SHA-256：
-`ef49bf1dd92e2ad3fc996ec39ba1edd000925b26e1a7d11ffea6446897f0ec52`。
-旧镜像 `light-media-nas:0.58.100` 和旧二进制
-`bin/light-media-server-0.58.105` 均保留。
+`6d12c1350f0b7fd059ddf4950247a4b7acc0cd9c0b7031dd5d42ed2cb7238e94`
+（`compose.yaml.before-cookiecloud-redirect-0.58.108`）。
+旧镜像 `light-media-nas:0.58.107`、`0.58.106`、`0.58.100` 和旧二进制
+`bin/light-media-server-0.58.107`、`0.58.106`、`0.58.105` 均保留。
 
 ## 现场状态与限制
 
-- 生产的 CookieCloud 用户 KEY、加密密码尚未填写（本地没有可用凭据），因此生产环境目前
-  只部署了功能，尚未对真实站点的 Cookie 发起同步。需要用户在
-  「设置 → 系统 → 站点同步」填写后，从「站点管理」云朵按钮手动同步一次，或等待自动同步。
-- 新站点只能来自既有 17 条已审核索引器模板；未知域名不会自动按通用 NexusPHP 新增，
-  避免把浏览器里的非 PT Cookie 误建为站点。
+- 生产 CookieCloud 已配置并使用浏览器插件的真实快照完成三次同步（首次更新 1 个、
+  修复探测跳转后为 0 个更新、0 个新增）。自动同步间隔为 1440 分钟。
+- 36 个域名中 21 个是浏览器中的普通网站（Google、GitHub、知乎等），按原版语义跳过；
+  不会把它们误建为 NexusPHP 站点。
+- 新站点只能来自既有 17 条已审核索引器模板；未知域名不会自动按通用 NexusPHP 新增。
 - API Key 类型站点（馒头、Rousi）不会从 CookieCloud 新建可用凭据；已有站点仍会更新
   Cookie，但真正的账户连接仍使用原 API Key。
 - 启动时仍有一批插件宿主初始化 `register_*_failed` 瞬时错误，属既有已知现象；本次未新增
