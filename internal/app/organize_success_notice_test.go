@@ -74,21 +74,19 @@ func TestOrganizeSuccessNoticePostsToHistoryAndNoticeChannel(t *testing.T) {
 }
 
 func TestOrganizeSuccessNoticeScope(t *testing.T) {
-	if !organizeSuccessNoticeApplies(PlanFile{}, importReceipt{}, false) {
+	if !organizeSuccessNoticeApplies(PlanFile{}, importReceipt{}) {
 		t.Fatal("ordinary fresh publication must notify")
 	}
 	cases := []struct {
 		name    string
 		file    PlanFile
 		receipt importReceipt
-		sourced bool
 	}{
-		{"material", PlanFile{MaterialKind: "subtitle"}, importReceipt{}, false},
-		{"reused hardlink", PlanFile{}, importReceipt{ReusedHardlink: true}, false},
-		{"plugin owned", PlanFile{}, importReceipt{}, true},
+		{"material", PlanFile{MaterialKind: "subtitle"}, importReceipt{}},
+		{"reused hardlink", PlanFile{}, importReceipt{ReusedHardlink: true}},
 	}
 	for _, c := range cases {
-		if organizeSuccessNoticeApplies(c.file, c.receipt, c.sourced) {
+		if organizeSuccessNoticeApplies(c.file, c.receipt) {
 			t.Fatalf("%s must not post an organize notification", c.name)
 		}
 	}
@@ -158,6 +156,46 @@ func TestOrganizeSuccessNoticeFiresOnceForCommittedImport(t *testing.T) {
 	}
 	if replay := organizeNotices(t, a); len(replay) != 1 {
 		t.Fatalf("already imported files replayed the notice: %+v", replay)
+	}
+}
+
+// Automatic recognition freezes a transfer context before the import starts.
+// That frozen context is not a plugin-owned transfer and must not suppress the
+// source organize notification.
+func TestOrganizeSuccessNoticeFiresForPreparedTransferContext(t *testing.T) {
+	a, source, _ := organizeNoticeApp(t)
+	importFixture(t, a, "movie")
+	ctx := context.Background()
+	path := filepath.Join(source, "Automatic Notice (2024).mkv")
+	importWrite(t, path, []byte("synthetic automatic organize source"))
+	meta, err := a.originalTransferPathMeta(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := sourceTMDBMediaInfo(json.RawMessage(`{"id":123,"title":"测试影片","original_title":"Test Film","release_date":"2024-01-01","genres":[],"credits":{"cast":[],"crew":[]},"external_ids":{}}`), "movie", "image.tmdb.org", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ImportRequest{MediaType: "movie", TMDBID: 123, RootID: "root", Mode: "hardlink", Renaming: importFlag(false), Scraping: importFlag(false), Files: []ImportFileRequest{{Path: path, originalResolvedMeta: meta}}, originalResolvedMedia: resolved}
+	plan, err := a.previewImport(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prepared importMetadata
+	if err = a.Store.Get(ctx, "import_meta", plan.ID, &prepared); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := prepared.OriginalTransfer[plan.Files[0].ID]; !ok {
+		t.Fatal("fixture did not freeze a pre-publication transfer context")
+	}
+	job, err := a.executeImport(ctx, plan.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEpisodeGroupJob(t, a, job)
+	notices := organizeNotices(t, a)
+	if len(notices) != 1 || notices[0].MType != "整理入库" || !strings.Contains(notices[0].Message, plan.Files[0].Target) {
+		t.Fatalf("automatic import with a prepared transfer context did not post one organize notice: %+v", notices)
 	}
 }
 

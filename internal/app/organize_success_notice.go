@@ -23,10 +23,13 @@ func (a *App) postOriginalOrganizeSuccessNotice(ctx context.Context, plan Import
 }
 
 // organizeSuccessNoticeApplies selects the source's organize scope: one
-// committed video publication that this host produced itself. Reused
-// hardlinks and plugin-owned transfer contexts were already organized.
-func organizeSuccessNoticeApplies(file PlanFile, receipt importReceipt, sourced bool) bool {
-	return file.MaterialKind == "" && !receipt.ReusedHardlink && !sourced
+// committed video publication that this host produced itself. A reused
+// hardlink was already organized, so a retry cannot duplicate the message.
+// A prepared transfer context is not an exclusion: the host's own recognition
+// (resolved meta, directory plans, episode groups) freezes one for ordinary
+// automatic imports too, and the source still notifies after those transfers.
+func organizeSuccessNoticeApplies(file PlanFile, receipt importReceipt) bool {
+	return file.MaterialKind == "" && !receipt.ReusedHardlink
 }
 
 func (a *App) organizeSuccessNoticeFields(plan ImportPlan, files []PlanFile) map[string]any {

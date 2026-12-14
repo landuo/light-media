@@ -533,9 +533,6 @@ func (a *App) runImportFileSelection(ctx context.Context, job Job, planID string
 			return err
 		}
 		publicationCommitted := false
-		// A transfer context supplied before publication belongs to a plugin's
-		// own transfer flow; native flows get theirs filled in below.
-		_, sourcedTransfer := meta.OriginalTransfer[file.ID]
 		var taskFailures []error
 		cleanupKeys := []string{}
 		failures := originalTransferTaskFailures{OverwriteCleanupKeys: &cleanupKeys}
@@ -959,7 +956,7 @@ func (a *App) runImportFileSelection(ctx context.Context, job Job, planID string
 				return err
 			}
 			publicationCommitted = true
-			if mainSucceeded && organizeSuccessNoticeApplies(*file, receipt, sourcedTransfer) {
+			if mainSucceeded && organizeSuccessNoticeApplies(*file, receipt) {
 				noticeFiles = append(noticeFiles, *file)
 			}
 			if len(owned) != 0 {
