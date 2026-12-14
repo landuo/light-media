@@ -143,6 +143,8 @@ func OpenStore(dir string) (*Store, error) {
  CREATE INDEX IF NOT EXISTS site_usage_window ON site_usage(site_id,ts);
  CREATE INDEX IF NOT EXISTS site_usage_expiry ON site_usage(ts);
  CREATE TABLE IF NOT EXISTS quota(site_id TEXT NOT NULL,day TEXT NOT NULL,used INTEGER NOT NULL,PRIMARY KEY(site_id,day));
+ CREATE TABLE IF NOT EXISTS subscription_pack_misses(subscription_id TEXT NOT NULL,scope TEXT NOT NULL,site_id TEXT NOT NULL,resource_id TEXT NOT NULL,checked_at TEXT NOT NULL,PRIMARY KEY(subscription_id,scope,site_id,resource_id));
+ CREATE INDEX IF NOT EXISTS subscription_pack_misses_checked ON subscription_pack_misses(checked_at);
  INSERT OR IGNORE INTO migrations VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
  `
 	if _, err = db.Exec(schema + recordDDL() + nativeSiteIdentitySchema + sourceAccountSchema + originalSubscriptionAliasSchema + originalTransferAliasSchema + transferHistoryMPSchema()); err != nil {

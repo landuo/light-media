@@ -412,10 +412,30 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	// SiteChain.test. Site lock waits, cooldown checks, parsing, message marking
 	// and persistence are deliberately excluded so "slow" means the tracker
 	// answered slowly.
+	// A site whose index page carries no NexusPHP session marker (UBits serves
+	// its signed-in users a modern page without a logout/menu anchor) makes the
+	// installed source parser report "未检测到已登陆" even though the cookie is
+	// valid. The native collector reads the account panel directly; when it can
+	// still identify the account, keep its observation instead of storing a
+	// failed one. A genuinely expired cookie fails both paths, so no false
+	// success is introduced.
+	var fallbackResult json.RawMessage
 	if hooks != nil {
 		observed, snapshot.SourceData, e = a.originalSiteUserData(ctx, s, collectNative)
 		if snapshot.SourceData != nil {
 			snapshot.SourceOutcome = "data"
+		}
+		if sourceUserDataAuthenticationFailure(snapshot.SourceData, e) {
+			if stats, elapsed, fallbackErr := a.nativeStatsAfterSourceAuthFailure(ctx, s, readMessages, hooks.Auto); fallbackErr == nil && nativeStatsHasAccount(stats) {
+				observed, snapshot.SourceData = stats, nil
+				// This is a successful native observation, not the source
+				// module's swallowed-exception marker.
+				snapshot.SourceOutcome = ""
+				e = nil
+				probeElapsed = elapsed
+				fallbackResult, _ = json.Marshal(sourceUserDataFromStats(s, stats))
+				a.log("INFO", "site", "userdata_native_fallback", "站点 "+s.Name+" 的原版登录判定失败，已使用内置解析读取账户数据", "", "")
+			}
 		}
 	} else {
 		observed, snapshot.SourceData, e = collectNative()
@@ -453,6 +473,9 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 		current, err := json.Marshal(snapshot.SourceData)
 		if snapshot.SourceData != nil && snapshot.SourceData == nativeSourceData {
 			current, err = sites.MarshalNativeSourceUserData(snapshot.SourceData)
+		}
+		if fallbackResult != nil {
+			current, err = fallbackResult, nil
 		}
 		if err != nil {
 			return siteSnapshot{}, err
@@ -499,7 +522,7 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	newStandardRefresh := false
 	// This is a collected-data fact. MoviePilot emits it even when the DTO
 	// carries err_msg; connection health is reported separately above.
-	if snapshot.SourceData != nil || (hooks == nil && e == nil) {
+	if snapshot.SourceData != nil || (e == nil && (hooks == nil || nativeStatsHasAccount(observed))) {
 		if eventKey == "" {
 			eventKey = id("site_refresh_")
 		}

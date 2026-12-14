@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -933,6 +935,8 @@ func (a *App) recordSubscriptionCheckLack(ctx context.Context, s Subscription, r
 
 func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision int) (err error) {
 	phase := "start"
+	stageAt := time.Now()
+	var seasonMS, scopeMS, coverageMS, searchMS, loopMS int64
 	defer func() {
 		if err != nil && strings.Contains(err.Error(), "no rows") {
 			err = fmt.Errorf("chk[%s]: %w", phase, err)
@@ -1000,6 +1004,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 			return err
 		}
 	}
+	seasonMS = time.Since(stageAt).Milliseconds()
+	stageAt = time.Now()
 	episodeScope := s
 	phase = "completion-scope"
 	s, resolved, e := a.refreshOrdinaryCompletionScopeResolved(ctx, s)
@@ -1010,6 +1016,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 		}
 		return e
 	}
+	scopeMS = time.Since(stageAt).Milliseconds()
+	stageAt = time.Now()
 	if provider && resolved == nil {
 		resolved, e = a.resolveStandardSubscriptionRecognition(ctx, s, nil)
 		if e != nil {
@@ -1060,6 +1068,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	if e != nil {
 		return e
 	}
+	coverageMS = time.Since(stageAt).Milliseconds()
+	stageAt = time.Now()
 	missing := coverage.Missing
 	if len(missing) == 0 {
 		if len(coverage.Library) > 0 || len(coverage.Reserved) > 0 {
@@ -1126,6 +1136,9 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	// recognition, batch search, filter mutations or MediaInfo.clear.
 	sharedRequest := SearchRequest{originalSubscription: &s, originalSearchInfo: originalSearchInfo, Query: query, MediaType: s.Media.MediaType, TMDBID: s.Media.ID, Season: s.Season, Episodes: searchEpisodes, Policy: s.Policy, SiteIDs: selectedSiteIDs, Mappings: s.Mappings, AllowEarly: allowEarly, EpisodeDates: dates}
 	phase = "search"
+	// MoviePilot fans a subscription keyword search out to every site in
+	// parallel; the bounded background pool made 16 sites wait in batches.
+	ctx = withSubscribeSearchParallel(ctx)
 	result, searchErr := a.originalSubscriptionCandidates(ctx, sharedRequest)
 	if searchErr != nil {
 		// A failed aggregate/filter result is diagnostic, not an admitted
@@ -1134,6 +1147,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 		reason = "站点检查失败，详见任务日志"
 		a.event(ctx, j, "WARN", "subscriptions", "search_failed", searchErr.Error())
 	}
+	searchMS = time.Since(stageAt).Milliseconds()
+	stageAt = time.Now()
 	for _, status := range result.Sites {
 		if status.Status == "failed" {
 			reason = "站点访问失败，详见任务日志，下次继续补漏"
@@ -1184,6 +1199,11 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	for fingerprint := range recoveredRejections {
 		failures.active[fingerprint] = true
 	}
+	packMissScope := subscriptionPackMissScope(s, missing)
+	if err := a.pruneSubscriptionPackMisses(ctx); err != nil {
+		return err
+	}
+	cachedPackMisses := 0
 	for _, ep := range missing {
 		if scheduled[ep] {
 			continue
@@ -1269,9 +1289,26 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 				if active {
 					continue
 				}
+				if pack {
+					cached, err := a.subscriptionPackMissCached(ctx, s.ID, packMissScope, site.ID, candidate.Resource.ID)
+					if err != nil {
+						return err
+					}
+					if cached {
+						cachedPackMisses++
+						continue
+					}
+				}
 				phase = "preview"
-				preview, e := a.previewDownload(ctx, PreviewRequest{SearchRequest: previewRequest, sourceContext: candidate.originalSelectionContext, sourceMeta: candidate.originalSelectionMeta, subscriptionFailureFingerprint: fingerprint, automaticSeasonPack: pack, SiteID: site.ID, ResourceID: candidate.Resource.ID, DownloaderID: s.DownloaderID, RootID: subscriptionLegacyRoot(s), DirectoryID: s.DirectoryID, DownloadPath: s.DownloadPath, SubscriptionID: s.ID, Revision: s.Revision}, true)
+				knownResource := candidate.Resource
+				preview, e := a.previewDownload(ctx, PreviewRequest{SearchRequest: previewRequest, sourceContext: candidate.originalSelectionContext, sourceMeta: candidate.originalSelectionMeta, subscriptionFailureFingerprint: fingerprint, automaticSeasonPack: pack, SiteID: site.ID, ResourceID: candidate.Resource.ID, DownloaderID: s.DownloaderID, RootID: subscriptionLegacyRoot(s), DirectoryID: s.DirectoryID, DownloadPath: s.DownloadPath, SubscriptionID: s.ID, Revision: s.Revision, knownResource: &knownResource}, true)
 				if e != nil {
+					var rejected *APIError
+					if pack && errors.As(e, &rejected) && rejected.Code == "REVIEW_SEASON_PACK" {
+						if err := a.recordSubscriptionPackMiss(ctx, s.ID, packMissScope, site.ID, candidate.Resource.ID); err != nil {
+							return err
+						}
+					}
 					if sites.IsSubscriptionMaterialFailure(e) {
 						if err := a.recordSubscriptionMaterialFailure(ctx, j, s, site, fingerprint); err != nil {
 							return err
@@ -1340,9 +1377,14 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 			}
 		}
 	}
+	if cachedPackMisses > 0 {
+		a.event(ctx, j, "DEBUG", "subscriptions", "pack_misses_cached", fmt.Sprintf("跳过 %d 个已确认不覆盖目标集的整季包", cachedPackMisses))
+	}
 	// Refresh the wanted count from what the library actually lacks, the way
 	// compute_lack_episode does; in-flight episodes are still wanted, so the
 	// coverage list is the right measure here.
+	loopMS = time.Since(stageAt).Milliseconds()
+	a.event(ctx, j, "DEBUG", "subscriptions", "check_timing", fmt.Sprintf("识别 %dms，范围 %dms，对账 %dms，搜索 %dms（%d 个候选，%d 个站点），候选处理 %dms，共 %dms", seasonMS, scopeMS, coverageMS, searchMS, len(result.Candidates), len(result.Sites), loopMS, seasonMS+scopeMS+coverageMS+searchMS+loopMS))
 	if err := a.recordSubscriptionCheckLack(ctx, s, reason, metadataDates, len(coverage.Missing)); err != nil {
 		return err
 	}
@@ -1353,4 +1395,62 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 		return a.requestOrdinarySubscriptionCompletion(ctx, j, s)
 	}
 	return nil
+}
+
+// enqueueSubscriptionCheck keeps an explicit check click from being rejected by
+// an automatic pass that is already running. A queued follow-up is reused; a
+// running one admits exactly one follow-up behind it.
+func (a *App) enqueueSubscriptionCheck(ctx context.Context, s Subscription) (any, error) {
+	payload := map[string]any{"id": s.ID, "revision": s.Revision}
+	running, queued := a.activeSubjectJob("subscription", s.ID)
+	if queued != nil {
+		return *queued, nil
+	}
+	if running != nil {
+		return a.enqueueBehindSubject(ctx, "subscription", payload, id("wf_"))
+	}
+	return a.enqueue(ctx, "subscription", payload, id("wf_"))
+}
+
+// A rejected season pack stays rejected for the same subscription range: its
+// file list is what preview downloads to inspect, and re-downloading the same
+// unchanged pack every scheduled check is what made one check take minutes.
+// Scope binds the cache to the media, season, revision and exact missing set.
+const subscriptionPackMissTTL = 12 * time.Hour
+
+func subscriptionPackMissScope(s Subscription, missing []int) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s|%s|%d|%d", s.Media.MediaType, mediaKey(s.Media), s.Season, s.Revision)
+	episodes := append([]int(nil), missing...)
+	sort.Ints(episodes)
+	for _, ep := range episodes {
+		fmt.Fprintf(h, "|%d", ep)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (a *App) pruneSubscriptionPackMisses(ctx context.Context) error {
+	_, err := a.Store.DB.ExecContext(ctx, `DELETE FROM subscription_pack_misses WHERE checked_at < ?`, time.Now().Add(-subscriptionPackMissTTL).UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (a *App) subscriptionPackMissCached(ctx context.Context, subscriptionID, scope, siteID, resourceID string) (bool, error) {
+	var checked string
+	err := a.Store.DB.QueryRowContext(ctx, `SELECT checked_at FROM subscription_pack_misses WHERE subscription_id=? AND scope=? AND site_id=? AND resource_id=?`, subscriptionID, scope, siteID, resourceID).Scan(&checked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	at, err := time.Parse(time.RFC3339Nano, checked)
+	if err != nil || time.Since(at) > subscriptionPackMissTTL {
+		return false, nil
+	}
+	return true, nil
+}
+
+func (a *App) recordSubscriptionPackMiss(ctx context.Context, subscriptionID, scope, siteID, resourceID string) error {
+	_, err := a.Store.DB.ExecContext(ctx, `INSERT INTO subscription_pack_misses(subscription_id,scope,site_id,resource_id,checked_at) VALUES(?,?,?,?,?) ON CONFLICT(subscription_id,scope,site_id,resource_id) DO UPDATE SET checked_at=excluded.checked_at`, subscriptionID, scope, siteID, resourceID, now())
+	return err
 }

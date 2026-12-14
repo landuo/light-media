@@ -69,6 +69,9 @@ type PreviewRequest struct {
 	Revision            int    `json:"revision"`
 
 	subscriptionFailureFingerprint string
+	// knownResource is the candidate returned by the check's own search batch.
+	// Reusing it avoids re-running the whole site page for every candidate.
+	knownResource *sites.Resource
 }
 
 func (a *App) site(key string) (SiteConfig, error) {
@@ -562,6 +565,21 @@ func (a *App) previewDownload(ctx context.Context, in PreviewRequest, auto bool)
 				torrent, magnet = content.Torrent, content.Magnet
 			}
 			return err
+		}
+		if in.knownResource != nil && in.knownResource.ID == in.ResourceID && in.knownResource.SiteID == site.ID {
+			known := *in.knownResource
+			var materialErr error
+			if ordinarySubscription {
+				torrent, materialErr = client.SubscriptionTorrent(ctx, in.ResourceID)
+			} else {
+				torrent, materialErr = client.Torrent(ctx, in.ResourceID)
+			}
+			if materialErr == nil {
+				fresh = known
+				return nil
+			}
+			// A stale candidate ID falls back to the existing page
+			// re-confirmation instead of failing the check.
 		}
 		resources, err := client.Search(ctx, in.Query, in.Page)
 		for _, r := range resources.Resources {

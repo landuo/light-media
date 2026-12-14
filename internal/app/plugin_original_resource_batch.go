@@ -77,7 +77,7 @@ func (op *originalResourceBatchSearch) parallel(configs []SiteConfig, run func(c
 	var mu sync.Mutex
 	var workers sync.WaitGroup
 	var slots chan struct{}
-	if op.auto {
+	if op.auto && !subscribeSearchParallel(op.ctx) {
 		slots = make(chan struct{}, concurrentBackgroundSearchSites)
 	}
 	for _, config := range configs {
@@ -95,7 +95,11 @@ func (op *originalResourceBatchSearch) parallel(configs []SiteConfig, run func(c
 			if op.ctx.Err() != nil {
 				return
 			}
-			ctx, cancel := context.WithTimeout(op.ctx, siteSearchTimeout)
+			timeout := siteSearchTimeout
+			if subscribeSearchParallel(op.ctx) {
+				timeout = subscribeSiteSearchTimeout
+			}
+			ctx, cancel := context.WithTimeout(op.ctx, timeout)
 			defer cancel()
 			result, err := run(ctx, config)
 			mu.Lock()

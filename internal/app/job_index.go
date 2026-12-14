@@ -276,3 +276,33 @@ func (a *App) preferSubscriptionDownload(ctx context.Context) (Job, bool) {
 	}
 	return Job{}, false
 }
+
+// activeSubjectJob reports the non-terminal jobs for one object so a manual
+// action can reuse a queued follow-up instead of stacking another.
+func (a *App) activeSubjectJob(kind, subjectID string) (running, queued *Job) {
+	if subjectID == "" {
+		return nil, nil
+	}
+	ix := a.index()
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	for _, j := range ix.entries {
+		if j.Kind != kind || jobTerminal(j.State) {
+			continue
+		}
+		var payload struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(j.Payload, &payload) != nil || payload.ID != subjectID {
+			continue
+		}
+		copy := j
+		switch j.State {
+		case "queued":
+			queued = &copy
+		case "running":
+			running = &copy
+		}
+	}
+	return running, queued
+}

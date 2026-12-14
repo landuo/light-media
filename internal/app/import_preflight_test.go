@@ -146,9 +146,14 @@ func TestImportCompletionQueuesOnlyCurrentActiveSubscription(t *testing.T) {
 				t.Fatal(err)
 			}
 			var count int
-			a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE kind='subscription'`).Scan(&count)
+			a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE kind='subscription_completion_prepare'`).Scan(&count)
 			if (state == "active") != (count == 1) {
-				t.Fatalf("state=%s jobs=%d", state, count)
+				t.Fatalf("state=%s completion jobs=%d", state, count)
+			}
+			var fullChecks int
+			a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE kind='subscription'`).Scan(&fullChecks)
+			if fullChecks != 0 {
+				t.Fatalf("state=%s enqueued a full search after import", state)
 			}
 			var after Subscription
 			a.Store.Get(context.Background(), "subscription", subscription.ID, &after)

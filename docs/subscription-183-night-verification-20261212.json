@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-12",
+  "authorization": "用户要求解决订阅检查过久与最新一集未下载的问题，希望明早看到光影通过订阅下载最新一集。",
+  "result": {
+    "series": "斗罗大陆Ⅱ绝世唐门",
+    "subscription_id": "sub_Dno_mUSKIbMkaQmBbe50o4ex",
+    "episode": 183,
+    "air_date": "2026-12-11",
+    "status": "已由订阅自动下载并整理入库",
+    "timeline": [
+      "2026-12-12 02:02:26 订阅检查入队（命中整季包缓存）",
+      "02:03:09 检查完成并提交第 183 集下载（资源 hhan 229396，hash daf06782576ed6e061469e79e9944ed92eea9e1f）",
+      "02:09:01 qBittorrent 下载完成",
+      "02:09:45-02:09:50 整理完成，文件发布到媒体库",
+      "02:10:44 后续检查完成（41 秒）"
+    ],
+    "download_history": {
+      "id": "dl_hbRIxbqGIezWzKvAbnJZY3XO",
+      "state": "imported",
+      "progress": 1.0,
+      "import_plan": "plan_wkqxde67OJ468881jiMd6ETG"
+    },
+    "transfer_history_id": 2839,
+    "library_file": "/media/国漫/斗罗大陆Ⅱ绝世唐门 (2023)/Season 1/斗罗大陆Ⅱ绝世唐门 - S01E183 - 第 183 集.mp4",
+    "file_size": 1490281410,
+    "asset_slot": "tv:228429/1/183 asset_NakaKT3izhaU1fIv3K4XYJg2",
+    "qbittorrent": "state=stalledUP progress=1 tags=light-media, 已整理"
+  },
+  "next_episode": {
+    "episode": 184,
+    "air_date": "2026-12-18",
+    "note": "184-202 均为未来集，未播出前订阅不会下载；播出后按订阅检查自动获取。"
+  },
+  "check_duration": {
+    "before_058_101": "2026-12-11 12:14-12:29 同一订阅 15 分 28 秒（237 个整季包候选，每个候选重复整页搜索）",
+    "after_058_102": "02:02:26-02:03:09 43 秒（缓存命中后提交 183）；02:10:03-02:10:44 41 秒（复检）",
+    "cache": "02:20 前的检查已写入 20 条整季包不覆盖缓存；02:51 的复检曾跳过 20 个候选（39 秒）"
+  },
+  "moviepilot_comparison": {
+    "search": "MP 一次 SearchByTitleForSubscribe 用订阅名+媒体别名并发搜索站点，按下载链接去重；本项目 searchSites 同样并发并有标题/规则/优先级过滤。",
+    "match": "MP 在 downloadCandidates 前用 torrentMatchesNames 一次性过滤无关资源，再按 SxxEyy/Sxx 分组；单集候选直接添加下载，不取种验文件。",
+    "pack": "MP 只对真正要添加的整季候选调用 inspectSubscribePack 取一次种子看集数，且种子内容随添加交给下载器；本项目为自动获取安全会对整季包候选做文件级身份/季集/覆盖校验，这是检查较慢的主要差异。",
+    "dedupe": "MP 用 downloadhistory 的集/季与 note 过滤已下载；本项目用 asset_slots/库存对账与 reservation。",
+    "cooldown": "MP 对失败候选记录 fingerprint 冷却；本项目用订阅材料失败指纹与新增的整季包不覆盖缓存（12 小时）。",
+    "current": "单集候选路径已与 MP 一致（搜索后直接预览/下载）；剩余耗时来自站点搜索与少量整季包取种验证，0.58.102 的缓存使重复检查稳定在 40-50 秒。"
+  },
+  "state_after": {
+    "lack_episode": 19,
+    "lack_note": "19 = 184-202 未播出集；已播的 183 已入库。下一次检查应识别 183 已入库并跳过搜索。",
+    "next_check": "2026-12-12T06:59:44+08:00"
+  }
+}
