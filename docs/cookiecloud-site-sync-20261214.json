@@ -1,23 +1,23 @@
 {
   "date": "2026-12-14",
   "feature": "MoviePilot CookieCloud 站点同步",
-  "source_commit": "c5612143",
-  "build_commit": "c5612143",
+  "source_commit": "0299942e",
+  "build_commit": "0299942e",
   "deployed": {
+    "version": "0.58.110",
+    "build": "nas-manual-0299942e",
+    "image": "light-media-nas:0.58.110",
+    "image_id": "sha256:2441b20d254dcdf3332ca539c9348faf2883f6ad5bebae2fbfeac475d64fe467",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.110",
+    "binary_sha256": "0294d38969fa3b5abf2d268bb92662ce601e0f9afee9a504cf582c5d7afa9aab",
+    "binary_size": 78577826,
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.110 -X light-media/internal/app.buildID=nas-manual-0299942e\" -o light-media-server-0.58.110 ./cmd/server"
+  },
+  "previous": {
     "version": "0.58.109",
     "build": "nas-manual-c5612143",
     "image": "light-media-nas:0.58.109",
-    "image_id": "sha256:8940113ff4b8b9846964032630fffaa0fa2ec7296831b508757f2d5850c65dc4",
-    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.109",
-    "binary_sha256": "9b4af5ad9ec15fa22f7608c89a2170122fd1d8a81950820a13e0f6becd18627e",
-    "binary_size": 78577826,
-    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.109 -X light-media/internal/app.buildID=nas-manual-c5612143\" -o light-media-server-0.58.109 ./cmd/server"
-  },
-  "previous": {
-    "version": "0.58.108",
-    "build": "nas-manual-aff00ec0",
-    "image": "light-media-nas:0.58.108",
-    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.108"
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.109"
   },
   "host": {
     "address": "192.168.8.129",
@@ -26,14 +26,14 @@
     "network_mode": "host",
     "port": 3120,
     "compose": "/vol1/1000/docker/light-media/compose.yaml",
-    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-cookiecloud-local-0.58.109",
-    "compose_backup_sha256": "0e2992d63bc788016dde074be03b0eb3d3b26b4cb0bc9e079ee6e5c194d76ca0",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-main-merge-0.58.110",
+    "compose_backup_sha256": "27fb189ac0b4ebe8597463585f4c768af8127e19cb45f987b5d8b42aa313a96a",
     "cookiecloud_mode": "built-in local server"
   },
   "health": {
     "status": "ok",
-    "version": "0.58.109",
-    "build": "nas-manual-c5612143",
+    "version": "0.58.110",
+    "build": "nas-manual-0299942e",
     "container_status": "running",
     "restart_count": 0,
     "sites": 16,
@@ -103,7 +103,7 @@
     "RSS 自动生成（光影当前没有 RSS 调度能力）。",
     "外网反代入口未复核。"
   ],
-  "rollback": "恢复 compose.yaml.before-cookiecloud-local-0.58.109 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧镜像与旧二进制保留。",
+  "rollback": "恢复 compose.yaml.before-main-merge-0.58.110 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧镜像与旧二进制保留。",
   "real_cookiecloud_test": {
     "mode": "built-in local",
     "endpoint": "http://192.168.8.129:3120/cookiecloud",
@@ -134,5 +134,10 @@
       "before": "15s 超时（无工作流任务仍扫描 decision_log）",
       "after": "0.32s"
     }
+  },
+  "merge": {
+    "remote_main_before": "192d34b0",
+    "merged_commits": 10,
+    "note": "合入 0.58.101–0.58.105 的订阅搜索、整季包缓存和站点数据回退修复，避免推送 main 时回退"
   }
 }

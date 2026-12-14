@@ -101,15 +101,17 @@ npm --prefix web run build
 
 ## 部署
 
-- 版本 `0.58.109`，构建 `nas-manual-c5612143`，源码提交 `c5612143`；
-- 镜像 `light-media-nas:0.58.109`，镜像 ID
-  `sha256:8940113ff4b8b9846964032630fffaa0fa2ec7296831b508757f2d5850c65dc4`；
-- 二进制 `/vol1/1000/docker/light-media/bin/light-media-server-0.58.109`，
-  SHA-256 `9b4af5ad9ec15fa22f7608c89a2170122fd1d8a81950820a13e0f6becd18627e`；
-- compose 中镜像与二进制 bind mount 均指向 0.58.109；
+- 版本 `0.58.110`，构建 `nas-manual-0299942e`，源码提交 `0299942e`；
+- 镜像 `light-media-nas:0.58.110`，镜像 ID
+  `sha256:2441b20d254dcdf3332ca539c9348faf2883f6ad5bebae2fbfeac475d64fe467`；
+- 二进制 `/vol1/1000/docker/light-media/bin/light-media-server-0.58.110`，
+  SHA-256 `0294d38969fa3b5abf2d268bb92662ce601e0f9afee9a504cf582c5d7afa9aab`；
+- compose 中镜像与二进制 bind mount 均指向 0.58.110；
+- 合并 `origin/main` 的 10 个提交（远端 `192d34b0`，含 0.58.101–0.58.105 的订阅搜索、
+  整季包缓存和站点数据回退修复），避免推送 main 时回退这些改动；
 - **没有独立的 CookieCloud 容器**；浏览器插件直接上传到光影内置的
   `http://192.168.8.129:3120/cookiecloud`，同步读取光影数据目录 `cookies/`；
-- 部署后 `/healthz`：`status ok`、`version 0.58.109`、`build nas-manual-c5612143`，
+- 部署后 `/healthz`：`status ok`、`version 0.58.110`、`build nas-manual-0299942e`，
   容器运行中、`RestartCount=0`；
 - 数据：站点 16、订阅 16（与部署前站点数量一致）；
 - 前端入口 `assets/index-DZGOpL3w.js`；`assets/Settings-DVl0EJLq.js` 45696 字节，
@@ -126,15 +128,14 @@ npm --prefix web run build
 
 ```bash
 cd /vol1/1000/docker/light-media
-cp deployment-backups/compose.yaml.before-cookiecloud-local-0.58.109 compose.yaml
+cp deployment-backups/compose.yaml.before-main-merge-0.58.110 compose.yaml
 docker compose up -d light-media
 ```
 
 部署前 compose 备份 SHA-256：
-`0e2992d63bc788016dde074be03b0eb3d3b26b4cb0bc9e079ee6e5c194d76ca0`
-（`compose.yaml.before-cookiecloud-local-0.58.109`）。
-旧镜像 `light-media-nas:0.58.108`、`0.58.107`、`0.58.106`、`0.58.100` 和旧二进制
-`bin/light-media-server-0.58.108`、`0.58.107`、`0.58.106`、`0.58.105` 均保留。
+`27fb189ac0b4ebe8597463585f4c768af8127e19cb45f987b5d8b42aa313a96a`
+（`compose.yaml.before-main-merge-0.58.110`）。
+更早的 CookieCloud 部署备份与旧镜像/旧二进制均保留。
 
 ## 现场状态与限制
 
