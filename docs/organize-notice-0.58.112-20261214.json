@@ -1,0 +1,87 @@
+{
+  "date": "2026-12-14",
+  "feature": "恢复自动整理后的“整理入库”通知发送",
+  "authorization": "用户 2026-12-14 19:40 明确批准“将 93efcdc3 合入并推送 main，再把 0.58.112 部署到 192.168.8.129 的 light-media 容器”。",
+  "source_commit": "93efcdc3",
+  "branch": "fix/organize-success-notice",
+  "main": {
+    "before": "8088d810",
+    "after": "93efcdc3",
+    "merge": "fast-forward",
+    "origin_pushed": "8088d810..93efcdc3 main -> main"
+  },
+  "deployed": {
+    "version": "0.58.112",
+    "build": "nas-manual-93efcdc3",
+    "image": "light-media-nas:0.58.110",
+    "image_note": "本次只改 Go 通知判断，未改前端与运行时镜像；新二进制通过 compose 绑定挂载覆盖。",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.112",
+    "binary_sha256": "00005ef8e3d6b6409d928aefc095812516c20f80ee6d6547f674fab43bef7a70",
+    "binary_size": 78577826,
+    "binary_owner": "admin:Users (1000:1001), mode 705",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.112 -X light-media/internal/app.buildID=nas-manual-93efcdc3\" -o light-media-server-0.58.112 ./cmd/server",
+    "local_artifact": "work/organize-notice-20261214/light-media-server-0.58.112"
+  },
+  "previous": {
+    "version": "0.58.111",
+    "build": "nas-manual-18797378",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.111"
+  },
+  "host": {
+    "address": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "7625e6cf2905e0e7982a87fdab2e3b9d5ff2e0b65ff9f22fa61169eeae2bd4a8",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_sha256": "b1b765b16add2036ea7335071d21224ed3d7ec759491a03ba87d950c206423ee",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-organize-notice-0.58.112",
+    "compose_backup_sha256": "e829066b2c14c9fd56e023c73ba90a19335951d2b293a5aed0c6d2818b7c0375",
+    "restart_count": 0,
+    "recreate": "docker compose up -d light-media（绑定路径变化触发重建，非 restart）"
+  },
+  "symptom": {
+    "report": "用户报告光影中有媒体整理入库，但“爱语飞飞”没有收到通知。",
+    "observed_import": "2026-12-14 18:45:07 发布吞噬星空 S01E254、斗罗大陆Ⅱ绝世唐门 S01E183、塔尔萨之王 S04E09；import 作业 job_ipoW83YBNaZ-ZJgEAi-ii84x 于 18:45:05–18:45:22 成功。",
+    "no_notice": "该时段没有 notice.message、没有“整理完成”日志，通知历史中也没有 mtype=整理入库 的记录。",
+    "plugin_events": "18:55–18:56 的 3 条通知均为 mtype=站点（CARPT 2 条新消息、音乐乌托邦 1 条、站点数据统计）；爱语飞飞 enable_notify_types=[Organize,Subscribe]，按类型返回 success=False 属正常过滤。"
+  },
+  "root_cause": {
+    "summary": "import_run 用“发布前已存在 original_transfer 上下文”判定插件自有整理并跳过 Organize 通知；但自动识别（目录监控、下载完成、整理队列、手动重整）在预览阶段就为普通整理冻结了该上下文，导致所有正常整理都被误判为 sourced，通知从未生成。",
+    "code": "internal/app/import_run.go: _, sourcedTransfer := meta.OriginalTransfer[file.ID]; organizeSuccessNoticeApplies 只在 !sourcedTransfer 时收下通知文件。",
+    "evidence": "本次计划的 import_meta 同时保存 original_transfer 与 original_naming_bases；后者只在 import_plan.go 的 transferContext 分支写入，证明发布前上下文已由预览冻结。",
+    "introduced": "通知功能由 ff082b0a（2026-11-17）引入；识别链路自 2026-11-15 起在普通整理中写入 original_transfer，两者叠加后自动整理一直静默跳过通知。"
+  },
+  "change": [
+    "internal/app/organize_success_notice.go：通知范围改为“成功发布的视频且未复用硬链接”，删除预冻结 transfer 上下文的排除；复用硬链接仍不重复通知。",
+    "internal/app/import_run.go：删除 sourcedTransfer 判断，成功提交发布后按新范围收集通知文件。",
+    "internal/app/organize_success_notice_test.go：更新范围用例；新增 TestOrganizeSuccessNoticeFiresForPreparedTransferContext，模拟带预冻结 original_transfer 的自动整理。",
+    "未改通知模板、渠道配置、插件代码或生产数据库内容。"
+  ],
+  "verification": {
+    "unit_and_package_tests": {
+      "fixture_env": "OWNED_TRANSFER_EVENTS_BINARY=work/history-mp-alignment-20261115/workers/transfer-events（本机 arm64 夹具）",
+      "commands": [
+        "OWNED_TRANSFER_EVENTS_BINARY=... go test ./internal/app -run 'TestOrganizeSuccessNotice' -count=1",
+        "go build ./...",
+        "go vet ./internal/app"
+      ],
+      "result": "7 个 TestOrganizeSuccessNotice* 用例全部通过；build/vet 通过。",
+      "regression_proof": "同一新用例临时恢复旧 sourced 条件时失败（0 条通知），恢复修复后通过（1 条通知）。"
+    },
+    "baseline_note": "internal/app 的 TestImport/TestManualOrganize 子集在缺少 OWNED_TRANSFER_EVENT_OVERRIDE_BINARY 等夹具时失败，与本次改动无关；失败原因均为缺少独立 worker 制品。"
+  },
+  "post_deploy": {
+    "healthz": {
+      "status": "ok",
+      "version": "0.58.112",
+      "build": "nas-manual-93efcdc3",
+      "automation": "running",
+      "plugins_loaded": 19,
+      "plugins_enabled": 14
+    },
+    "container": "running，restart_count=0，StartedAt=2026-12-14T11:41:51Z",
+    "startup_noise": "启动早期读取插件命令/API/服务失败的 ERROR 在旧版本日志文件中同样存在，属既有启动顺序噪声，未导致插件缺失；MergeMessageNotify 未出现初始化错误。",
+    "data_integrity": "未改写数据库；部署为二进制替换并重建容器。"
+  },
+  "pending_verification": "下一次真实整理后核对日志：MergeMessageNotify 收到 mtype=整理入库、爱语飞飞 success=True，并在通知历史中出现“整理完成”记录。本次未触发真实整理，也未发送测试推送。",
+  "cleanup": "保留 0.58.112 二进制、compose 备份与本地构建产物路径；未删除既有旧版本二进制。"
+}
