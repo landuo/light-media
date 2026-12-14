@@ -81,31 +81,35 @@ npm --prefix web run build
 测试实例、临时数据、上传文件和测试管理员随后删除，未写入生产配置。
 
 随后用用户浏览器中 CookieCloud 插件的真实配置联调。插件原本指向
-`http://192.168.8.129:3000/cookiecloud`，但该服务当时未运行（端口 3000 拒绝连接）。
-本次在 NAS 启动官方 `easychen/cookiecloud:latest` 容器，`API_ROOT=/cookiecloud`，
-端口 `3000:8088`，数据持久化到 `/vol1/1000/docker/cookiecloud`，并从插件“手动同步”
-上传真实加密快照。
+`http://192.168.8.129:3000/cookiecloud`，该端口当时没有服务；诊断阶段曾临时启动一个
+独立 CookieCloud 容器，用于确认插件上传格式和真实快照内容。确认后已改为使用光影内置的
+本地 CookieCloud 服务，独立容器和 `/vol1/1000/docker/cookiecloud` 数据均已删除：
 
-真实同步结果：
+- 光影设置：`cookiecloud_enable_local=true`，不再需要 3000 端口；
+- 插件服务器地址改为 `http://192.168.8.129:3120/cookiecloud`；
+- 插件“手动同步”向光影上传 1 个加密快照（110824 字节，存放在光影数据目录 `cookies/`）；
+- 上传完成后确认 3000 端口关闭、无 `cookiecloud` 容器；
+- 再从光影手动同步：`更新了0个站点，新增了0个站点`，21 个非 PT 域名跳过；
+- 本地服务已补 CORS/OPTIONS 预检，浏览器扩展可直接上传。
 
-- 快照包含 36 个域名；15 个匹配光影已维护站点，21 个非 PT 域名按原版语义跳过；
-- 首次同步：`更新了1个站点，新增了0个站点`（UBits）；
-- 修复探测跳转后再次同步：`更新了0个站点，新增了0个站点`，说明健康 Cookie 不再被反复覆盖；
-- 手动刷新 UBits 连接为 `ok`（耗时 1.9s），确认 CookieCloud Cookie 可用；
-- 同步任务详情接口原先在 1.6GB 数据库上因决策记录全表扫描超时；已改为无工作流时跳过，
-  实测 `/api/jobs/{id}` 从 15s 超时降到 0.32s。
+真实快照包含 36 个域名；15 个匹配光影已维护站点，21 个非 PT 域名按原版语义跳过。
+早期使用独立容器时，快照成功将 UBits 更新为可用 Cookie；切换到内置本地服务后，
+健康站点不再被重复覆盖，手动刷新 UBits 连接为 `ok`（耗时 1.9s）。
+
+同步任务详情接口原先在 1.6GB 数据库上因决策记录全表扫描超时；已改为无工作流时跳过，
+实测 `/api/jobs/{id}` 从 15s 超时降到 0.32s。
 
 ## 部署
 
-- 版本 `0.58.108`，构建 `nas-manual-aff00ec0`，源码提交 `aff00ec0`；
-- 镜像 `light-media-nas:0.58.108`，镜像 ID
-  `sha256:338541ebe43c100b2ee25f94c76696ed6d6132c4b192416c7cc420795d57ed96`；
-- 二进制 `/vol1/1000/docker/light-media/bin/light-media-server-0.58.108`，
-  SHA-256 `ba7b3d67356fdf84e420c51e394cffe61751403b1ab5591dff41298dd0b94c5e`；
-- compose 中镜像与二进制 bind mount 均指向 0.58.108；
-- 同一主机运行 `cookiecloud` 容器（`easychen/cookiecloud:latest`，`API_ROOT=/cookiecloud`，
-  `3000:8088`，数据 `/vol1/1000/docker/cookiecloud`），供浏览器插件上传和光影远端读取；
-- 部署后 `/healthz`：`status ok`、`version 0.58.108`、`build nas-manual-aff00ec0`，
+- 版本 `0.58.109`，构建 `nas-manual-c5612143`，源码提交 `c5612143`；
+- 镜像 `light-media-nas:0.58.109`，镜像 ID
+  `sha256:8940113ff4b8b9846964032630fffaa0fa2ec7296831b508757f2d5850c65dc4`；
+- 二进制 `/vol1/1000/docker/light-media/bin/light-media-server-0.58.109`，
+  SHA-256 `9b4af5ad9ec15fa22f7608c89a2170122fd1d8a81950820a13e0f6becd18627e`；
+- compose 中镜像与二进制 bind mount 均指向 0.58.109；
+- **没有独立的 CookieCloud 容器**；浏览器插件直接上传到光影内置的
+  `http://192.168.8.129:3120/cookiecloud`，同步读取光影数据目录 `cookies/`；
+- 部署后 `/healthz`：`status ok`、`version 0.58.109`、`build nas-manual-c5612143`，
   容器运行中、`RestartCount=0`；
 - 数据：站点 16、订阅 16（与部署前站点数量一致）；
 - 前端入口 `assets/index-DZGOpL3w.js`；`assets/Settings-DVl0EJLq.js` 45696 字节，
@@ -113,28 +117,29 @@ npm --prefix web run build
 - 光影自身 `/cookiecloud/` 在本地服务未启用时返回 400
   `{"detail":"本地CookieCloud服务器未启用"}`；
 - `/api/sites/cookiecloud/sync` 未登录返回 401，符合现有认证边界；
-- 生产 CookieCloud 设置已按浏览器插件配置写入：服务地址
-  `http://192.168.8.129:3000/cookiecloud`、远端模式、同步间隔 1440 分钟；KEY/密码不写入
-  本文件。
+- 生产 CookieCloud 使用内置本地模式，插件地址
+  `http://192.168.8.129:3120/cookiecloud`，同步间隔 1440 分钟；KEY/密码不写入本文件。
+- 本地服务的上传接口默认沿用原版行为不校验额外头；如需要，可通过设置中的
+  `cookiecloud_auth_header` 增加 `X-CookieCloud-Auth` 共享密钥。
 
 ### 回滚
 
 ```bash
 cd /vol1/1000/docker/light-media
-cp deployment-backups/compose.yaml.before-cookiecloud-0.58.106 compose.yaml
+cp deployment-backups/compose.yaml.before-cookiecloud-local-0.58.109 compose.yaml
 docker compose up -d light-media
 ```
 
 部署前 compose 备份 SHA-256：
-`6d12c1350f0b7fd059ddf4950247a4b7acc0cd9c0b7031dd5d42ed2cb7238e94`
-（`compose.yaml.before-cookiecloud-redirect-0.58.108`）。
-旧镜像 `light-media-nas:0.58.107`、`0.58.106`、`0.58.100` 和旧二进制
-`bin/light-media-server-0.58.107`、`0.58.106`、`0.58.105` 均保留。
+`0e2992d63bc788016dde074be03b0eb3d3b26b4cb0bc9e079ee6e5c194d76ca0`
+（`compose.yaml.before-cookiecloud-local-0.58.109`）。
+旧镜像 `light-media-nas:0.58.108`、`0.58.107`、`0.58.106`、`0.58.100` 和旧二进制
+`bin/light-media-server-0.58.108`、`0.58.107`、`0.58.106`、`0.58.105` 均保留。
 
 ## 现场状态与限制
 
-- 生产 CookieCloud 已配置并使用浏览器插件的真实快照完成三次同步（首次更新 1 个、
-  修复探测跳转后为 0 个更新、0 个新增）。自动同步间隔为 1440 分钟。
+- 生产 CookieCloud 使用光影内置本地服务，插件已改为直接上传到光影；真实快照同步为
+  0 个更新、0 个新增，自动同步间隔 1440 分钟。
 - 36 个域名中 21 个是浏览器中的普通网站（Google、GitHub、知乎等），按原版语义跳过；
   不会把它们误建为 NexusPHP 站点。
 - 新站点只能来自既有 17 条已审核索引器模板；未知域名不会自动按通用 NexusPHP 新增。

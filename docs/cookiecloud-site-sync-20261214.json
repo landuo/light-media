@@ -1,23 +1,23 @@
 {
   "date": "2026-12-14",
   "feature": "MoviePilot CookieCloud 站点同步",
-  "source_commit": "aff00ec0",
-  "build_commit": "aff00ec0",
+  "source_commit": "c5612143",
+  "build_commit": "c5612143",
   "deployed": {
+    "version": "0.58.109",
+    "build": "nas-manual-c5612143",
+    "image": "light-media-nas:0.58.109",
+    "image_id": "sha256:8940113ff4b8b9846964032630fffaa0fa2ec7296831b508757f2d5850c65dc4",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.109",
+    "binary_sha256": "9b4af5ad9ec15fa22f7608c89a2170122fd1d8a81950820a13e0f6becd18627e",
+    "binary_size": 78577826,
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.109 -X light-media/internal/app.buildID=nas-manual-c5612143\" -o light-media-server-0.58.109 ./cmd/server"
+  },
+  "previous": {
     "version": "0.58.108",
     "build": "nas-manual-aff00ec0",
     "image": "light-media-nas:0.58.108",
-    "image_id": "sha256:338541ebe43c100b2ee25f94c76696ed6d6132c4b192416c7cc420795d57ed96",
-    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.108",
-    "binary_sha256": "ba7b3d67356fdf84e420c51e394cffe61751403b1ab5591dff41298dd0b94c5e",
-    "binary_size": 78577826,
-    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.108 -X light-media/internal/app.buildID=nas-manual-aff00ec0\" -o light-media-server-0.58.108 ./cmd/server"
-  },
-  "previous": {
-    "version": "0.58.107",
-    "build": "nas-manual-4a922728",
-    "image": "light-media-nas:0.58.107",
-    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.107"
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.108"
   },
   "host": {
     "address": "192.168.8.129",
@@ -26,33 +26,34 @@
     "network_mode": "host",
     "port": 3120,
     "compose": "/vol1/1000/docker/light-media/compose.yaml",
-    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-cookiecloud-redirect-0.58.108",
-    "compose_backup_sha256": "6d12c1350f0b7fd059ddf4950247a4b7acc0cd9c0b7031dd5d42ed2cb7238e94",
-    "cookiecloud_server": {
-      "container": "cookiecloud",
-      "image": "easychen/cookiecloud:latest",
-      "port": "3000:8088",
-      "api_root": "/cookiecloud",
-      "data": "/vol1/1000/docker/cookiecloud"
-    }
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-cookiecloud-local-0.58.109",
+    "compose_backup_sha256": "0e2992d63bc788016dde074be03b0eb3d3b26b4cb0bc9e079ee6e5c194d76ca0",
+    "cookiecloud_mode": "built-in local server"
   },
   "health": {
     "status": "ok",
-    "version": "0.58.108",
-    "build": "nas-manual-aff00ec0",
+    "version": "0.58.109",
+    "build": "nas-manual-c5612143",
     "container_status": "running",
     "restart_count": 0,
     "sites": 16,
     "subscriptions": 16
   },
   "routes": {
-    "cookiecloud_root_disabled": {
-      "status": 400,
-      "body": "{\"detail\":\"本地CookieCloud服务器未启用\"}"
+    "cookiecloud_root": {
+      "status": 200,
+      "body": "Hello MoviePilot! COOKIECLOUD API ROOT = /cookiecloud"
+    },
+    "cookiecloud_preflight": {
+      "status": 204,
+      "headers": {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "Content-Type, X-CookieCloud-Auth",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS"
+      }
     },
     "manual_sync_unauthenticated": {
-      "status": 401,
-      "body": "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"请先登录\"}}"
+      "status": 401
     }
   },
   "served_assets": {
@@ -102,25 +103,27 @@
     "RSS 自动生成（光影当前没有 RSS 调度能力）。",
     "外网反代入口未复核。"
   ],
-  "rollback": "恢复 compose.yaml.before-cookiecloud-redirect-0.58.108 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧镜像与旧二进制保留。",
+  "rollback": "恢复 compose.yaml.before-cookiecloud-local-0.58.109 后在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧镜像与旧二进制保留。",
   "real_cookiecloud_test": {
-    "endpoint": "http://192.168.8.129:3000/cookiecloud",
+    "mode": "built-in local",
+    "endpoint": "http://192.168.8.129:3120/cookiecloud",
     "extension_settings": "浏览器插件真实 UUID/加密密码；仅写入运行时配置，不写入本文件",
+    "standalone_container": false,
+    "port_3000": "closed",
+    "local_snapshot_bytes": 110824,
     "domains": 36,
     "matched_sites": 15,
     "skipped_unknown_domains": 21,
     "runs": [
       {
+        "mode": "临时独立容器诊断",
         "result": "更新了1个站点，新增了0个站点",
-        "note": "首次真实同步；UBits Cookie 被更新"
+        "note": "UBits Cookie 被更新"
       },
       {
-        "result": "更新了1个站点，新增了0个站点",
-        "note": "部署跳转修复前，UBits 探测因 302 失败而再次覆盖"
-      },
-      {
+        "mode": "内置本地服务",
         "result": "更新了0个站点，新增了0个站点",
-        "note": "部署 0.58.108 后，探测跟随同源跳转，健康 Cookie 保持"
+        "note": "独立容器已删除、3000 端口关闭后仍成功"
       }
     ],
     "ubits_manual_refresh": {
