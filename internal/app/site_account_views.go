@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"light-media/internal/plugins/statistic"
@@ -23,6 +24,17 @@ type siteAccountView struct {
 type siteAccountViewScope struct {
 	latestOnly bool
 	day        string
+}
+
+// A site's daily statistics form one series per site and domain, matching the
+// original siteuserdata table keyed by domain. A CookieCloud sync or a manual
+// credential edit rotates the managed config key; earlier days must stay
+// readable, otherwise the statistic plugin loses its previous-day baseline and
+// silently omits today's increment. Requiring the same domain keeps a site that
+// was repurposed to another tracker from inheriting the old series.
+func sameSiteStatisticSeries(data statistic.Data, site SiteConfig) bool {
+	domain := strings.TrimSuffix(strings.TrimSpace(data.Domain), ".")
+	return domain != "" && strings.EqualFold(domain, siteStatisticDomain(site))
 }
 
 func (a *App) recordSiteAccountObservationTx(ctx context.Context, tx *sql.Tx, site SiteConfig, snapshot siteSnapshot) error {
@@ -182,9 +194,6 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 			if err = a.Store.openSiteAccountSnapshot("site_stats_history", key, raw, &s); err != nil {
 				break
 			}
-			if s.ConfigKey != configKey {
-				continue
-			}
 			data, e := statisticData(s, site)
 			if e != nil {
 				err = e
@@ -193,6 +202,9 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 			if s.SiteID != "" && s.SiteID != site.ID || key != prefix+data.UpdatedDay {
 				err = invalidSiteAccountSnapshot()
 				break
+			}
+			if s.ConfigKey != configKey && !sameSiteStatisticSeries(data, site) {
+				continue
 			}
 			appendNative(&s, data, order)
 			if scope.latestOnly && v.Rows[first[key]].Header.Good {
@@ -214,17 +226,18 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 			if err = a.Store.openSiteAccountSnapshot("site_stats_latest", site.ID, raw, &s); err != nil {
 				return v, err
 			}
-			if s.ConfigKey == configKey {
-				if s.SiteID != "" && s.SiteID != site.ID {
-					return v, invalidSiteAccountSnapshot()
-				}
-				data, e := statisticData(s, site)
-				if e != nil {
-					return v, e
-				}
-				if scope.day == "" || data.UpdatedDay == scope.day {
-					appendNative(&s, data, order)
-				}
+			if s.SiteID != "" && s.SiteID != site.ID {
+				return v, invalidSiteAccountSnapshot()
+			}
+			data, e := statisticData(s, site)
+			if e != nil {
+				return v, e
+			}
+			if s.ConfigKey != configKey && !sameSiteStatisticSeries(data, site) {
+				continue
+			}
+			if scope.day == "" || data.UpdatedDay == scope.day {
+				appendNative(&s, data, order)
 			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return v, err

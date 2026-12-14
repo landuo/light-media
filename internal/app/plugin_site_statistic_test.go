@@ -43,9 +43,13 @@ func TestSiteStatisticSnapshotBackfillActiveAndCredentialBoundary(t *testing.T) 
 	if err := a.saveSettings(ctx, c); err != nil {
 		t.Fatal(err)
 	}
+	// The original siteuserdata table keeps one series per site and domain. A
+	// CookieCloud sync or credential edit rotates the config key; the last
+	// observation and the previous day stay readable until the next refresh.
+	// The disabled site still cannot contribute to the active scope.
 	actual, err = a.siteStatisticsSnapshot(ctx)
-	if err != nil || len(actual.Latest) != 0 {
-		t.Fatal("old identity data reused", actual, err)
+	if err != nil || len(actual.Latest) != 1 || actual.Latest[0].SiteID != one.ID || len(actual.History) != 1 || actual.History[0].SiteID != one.ID {
+		t.Fatal("credential rotation changed the site series", actual, err)
 	}
 }
 

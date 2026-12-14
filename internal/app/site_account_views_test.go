@@ -54,15 +54,15 @@ func TestSiteAccountBoundedViewsPreserveHistorySelection(t *testing.T) {
 	site := parallelSearchSite("account-selection", "http://127.0.0.1:9911")
 	upload := int64(7)
 	ownedRecordAccount(t, a, site, ownedAccountObservation(t, a, site, "2026-10-18", "08:00:00", "", &upload))
-	latest := ownedAccountObservation(t, a, site, "2026-10-19", "08:00:00", "", &upload)
-	ownedRecordAccount(t, a, site, latest)
+	ownedRecordAccount(t, a, site, ownedAccountObservation(t, a, site, "2026-10-19", "08:00:00", "", &upload))
 	ownedRecordAccount(t, a, site, ownedAccountObservation(t, a, site, "2026-10-20", "08:00:00", "later failure", nil))
 	// A last refresh may refer to an earlier date. It cannot hide a newer day
-	// in the daily history. Stale credentials must also be skipped.
+	// in the daily history. A credential rotation keeps the same site series,
+	// so the newest day recorded before the rotation is still the latest.
 	ownedRecordAccount(t, a, site, ownedAccountObservation(t, a, site, "2026-10-18", "10:00:00", "", &upload))
-	stale := ownedAccountObservation(t, a, site, "2026-10-21", "08:00:00", "", &upload)
-	stale.ConfigKey = "previous-credentials"
-	if err := a.Store.Put(ctx, "site_stats_history", site.ID+":"+stale.Day, stale); err != nil {
+	rotated := ownedAccountObservation(t, a, site, "2026-10-21", "08:00:00", "", &upload)
+	rotated.ConfigKey = "previous-credentials"
+	if err := a.Store.Put(ctx, "site_stats_history", site.ID+":"+rotated.Day, rotated); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := a.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -79,7 +79,7 @@ func TestSiteAccountBoundedViewsPreserveHistorySelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := full.latest(site.ID)
-	if len(want) != 1 || want[0].Header.Day != latest.Day || !reflect.DeepEqual(current.latest(site.ID), want) {
+	if len(want) != 1 || want[0].Header.Day != rotated.Day || !reflect.DeepEqual(current.latest(site.ID), want) {
 		t.Fatal("latest lookup changed historical selection")
 	}
 	day, err := a.readSiteAccountViewTx(ctx, tx, []SiteConfig{site}, siteAccountViewScope{day: "2026-10-20"})
@@ -430,5 +430,89 @@ func TestNativeLatestCandidatesRetainDomainsAndSameDayFailures(t *testing.T) {
 	raw, err := a.siteAccountProjection(t.Context(), request, true)
 	if err != nil || bytes.Contains(raw, []byte("2026-10-14")) || !bytes.Contains(raw, []byte("2026-10-15")) {
 		t.Fatal(string(raw), err)
+	}
+}
+
+// Site statistics are a per-site time series, matching the original
+// siteuserdata table keyed by domain. A CookieCloud sync or a manual credential
+// edit rotates the site config key; the previous day's observation must remain
+// readable, otherwise the statistic plugin loses the baseline and silently
+// omits today's increment for that site.
+func TestSiteAccountProjectionKeepsPreviousDayAfterCredentialRotation(t *testing.T) {
+	a := newTestApp(t)
+	ctx := t.Context()
+	site := parallelSearchSite("account-rotation", "http://127.0.0.1:9913")
+	before, after := int64(1<<30), int64(3<<30)
+	ownedRecordAccount(t, a, site, ownedAccountObservation(t, a, site, "2026-10-18", "20:00:00", "", &before))
+
+	rotated := site
+	rotated.Cookie = "rotated-cookie"
+	ownedRecordAccount(t, a, rotated, ownedAccountObservation(t, a, rotated, "2026-10-19", "09:00:00", "", &after))
+	settings := a.Settings()
+	settings.Sites = []SiteConfig{rotated}
+	ownedDownloaderSave(t, a, settings)
+
+	previousRaw, err := a.siteAccountProjection(ctx, plugins.SiteAccountHostRequestV1{Date: "2026-10-18"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previous plugins.SiteAccountHostResultV1
+	if err := json.Unmarshal(previousRaw, &previous); err != nil {
+		t.Fatal(err)
+	}
+	if len(previous.Items) != 1 {
+		t.Fatalf("previous day missing after credential rotation: %s", previousRaw)
+	}
+	var previousFields map[string]any
+	if err := json.Unmarshal(previous.Items[0].Fields, &previousFields); err != nil {
+		t.Fatal(err)
+	}
+	if previousFields["updated_day"] != "2026-10-18" || previousFields["upload"] != float64(before) {
+		t.Fatalf("unexpected previous observation: %s", previous.Items[0].Fields)
+	}
+
+	latestRaw, err := a.siteAccountProjection(ctx, plugins.SiteAccountHostRequestV1{Latest: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var latest plugins.SiteAccountHostResultV1
+	if err := json.Unmarshal(latestRaw, &latest); err != nil {
+		t.Fatal(err)
+	}
+	if len(latest.Items) != 1 {
+		t.Fatalf("current day missing after credential rotation: %s", latestRaw)
+	}
+	var latestFields map[string]any
+	if err := json.Unmarshal(latest.Items[0].Fields, &latestFields); err != nil {
+		t.Fatal(err)
+	}
+	if latestFields["updated_day"] != "2026-10-19" || latestFields["upload"] != float64(after) {
+		t.Fatalf("unexpected latest observation: %s", latest.Items[0].Fields)
+	}
+
+	// A site repurposed to another tracker keeps its ID but must not inherit
+	// the previous domain's series through the credential mismatch branch.
+	foreign := ownedAccountObservation(t, a, site, "2026-10-20", "08:00:00", "", &after)
+	foreign.Domain, foreign.ConfigKey = "other-tracker.invalid", "other-credentials"
+	if err := a.Store.Put(ctx, "site_stats_history", site.ID+":2026-10-20", foreign); err != nil {
+		t.Fatal(err)
+	}
+	repurposedRaw, err := a.siteAccountProjection(ctx, plugins.SiteAccountHostRequestV1{Latest: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repurposed plugins.SiteAccountHostResultV1
+	if err := json.Unmarshal(repurposedRaw, &repurposed); err != nil {
+		t.Fatal(err)
+	}
+	if len(repurposed.Items) != 1 {
+		t.Fatalf("repurposed site inherited the old series: %s", repurposedRaw)
+	}
+	var repurposedFields map[string]any
+	if err := json.Unmarshal(repurposed.Items[0].Fields, &repurposedFields); err != nil {
+		t.Fatal(err)
+	}
+	if repurposedFields["updated_day"] != "2026-10-19" {
+		t.Fatalf("foreign domain leaked into the site series: %s", repurposed.Items[0].Fields)
 	}
 }
