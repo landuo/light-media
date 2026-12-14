@@ -19,6 +19,16 @@ import (
 var cookieUUIDPattern = regexp.MustCompile(`^[a-zA-Z0-9]{5,128}$`)
 
 func (a *App) cookieCloudHTTP(w http.ResponseWriter, r *http.Request) {
+	// The CookieCloud extension runs in a browser context and the official
+	// server answers with permissive CORS. The upload key/uuid remains the
+	// secret; the optional X-CookieCloud-Auth header can add a shared secret.
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CookieCloud-Auth")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	settings := a.Settings()
 	if !settings.CookieCloudEnableLocal {
 		writeCookieCloudDetail(w, http.StatusBadRequest, "本地CookieCloud服务器未启用")

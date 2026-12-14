@@ -100,6 +100,9 @@ func TestCookieCloudLocalServerRoundTrip(t *testing.T) {
 		return w
 	}
 
+	if w := request(http.MethodOptions, "/cookiecloud/update", nil, ""); w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("preflight = %d %s", w.Code, w.Body)
+	}
 	if w := request(http.MethodPost, "/cookiecloud/update", body, ""); w.Code != http.StatusForbidden {
 		t.Fatalf("unauthorized update = %d %s", w.Code, w.Body)
 	}
