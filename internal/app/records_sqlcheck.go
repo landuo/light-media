@@ -11,7 +11,7 @@ import (
 func ValidateAssembledSQL(ctx context.Context, db *sql.DB) []error {
 	queries := []string{
 		transferHistoryCTE + transferHistorySelect,
-		`SELECT ` + jobSummaryColumns + ` FROM (SELECT ? AS id,? AS kind,? AS payload) j` + jobSummaryJoins,
+		`SELECT ` + jobSummaryColumns + ` FROM (SELECT ?1 AS id,?2 AS kind,?3 AS payload,?1 AS ref_owner) j` + jobSummaryJoins,
 		liveOrganizeGroups,
 		`SELECT 1 FROM organize_queue_member m WHERE ` + activeOrganizeGroup,
 		matchingOrganizeGroups,

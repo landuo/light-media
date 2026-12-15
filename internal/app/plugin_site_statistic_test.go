@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestSiteStatisticSnapshotBackfillActiveAndCredentialBoundary(t *testing.T) {
+func TestSiteStatisticSnapshotBackfillActiveAndCredentialRotation(t *testing.T) {
 	ctx := context.Background()
 	a := newTestApp(t)
 	one := parallelSearchSite("s1", "http://127.0.0.1:9911")

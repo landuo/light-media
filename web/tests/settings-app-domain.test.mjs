@@ -78,6 +78,7 @@ async function mount(t, initial = {}) {
           onBeforeUnmount: (callback) => unmounted.push(callback),
           withDirectives: (node, directives) => ({ ...node, testDirectives: directives }),
         };
+      if (dependency === '../base-path') return { appBasePath: () => '' };
       if (dependency === '../api')
         return {
           api,

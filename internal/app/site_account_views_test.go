@@ -516,3 +516,43 @@ func TestSiteAccountProjectionKeepsPreviousDayAfterCredentialRotation(t *testing
 		t.Fatalf("foreign domain leaked into the site series: %s", repurposed.Items[0].Fields)
 	}
 }
+
+// A stale latest snapshot of rotated credentials that cannot be decoded proves
+// no domain. It must be skipped rather than fail every site's account view;
+// snapshots of the current credentials keep their hard parse error.
+func TestSiteAccountViewSkipsUndecodableStaleLatestSnapshot(t *testing.T) {
+	a := newTestApp(t)
+	ctx := t.Context()
+	site := parallelSearchSite("account-stale-latest", "http://127.0.0.1:9914")
+	upload := int64(11)
+	ownedRecordAccount(t, a, site, ownedAccountObservation(t, a, site, "2026-10-19", "08:00:00", "", &upload))
+	stale := siteSnapshot{SiteID: site.ID, Domain: siteStatisticDomain(site), Day: "invalid-day", ConfigKey: "previous-credentials"}
+	if err := a.Store.Put(ctx, "site_stats_latest", site.ID, stale); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (siteAccountView, error) {
+		tx, err := a.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		return a.readSiteAccountViewTx(ctx, tx, []SiteConfig{site}, siteAccountViewScope{})
+	}
+	view, err := read()
+	if err != nil {
+		t.Fatalf("stale latest snapshot failed the account view: %v", err)
+	}
+	if len(view.Rows) == 0 || view.Rows[0].Header.Day != "2026-10-19" {
+		t.Fatalf("stale latest snapshot hid the recorded history: %+v", view.Rows)
+	}
+	// The same corrupt snapshot under the current credentials remains a hard
+	// failure: it may hide a real observation of this site.
+	current := stale
+	current.ConfigKey = a.managedSiteKey(site)
+	if err := a.Store.Put(ctx, "site_stats_latest", site.ID, current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = read(); err == nil {
+		t.Fatal("undecodable current-credential snapshot was silently skipped")
+	}
+}

@@ -499,6 +499,14 @@ func (a *App) runImportFileSelection(ctx context.Context, job Job, planID string
 		}
 	}()
 	noticeFiles := []PlanFile{}
+	// A published file is organized as soon as its transaction commits. The
+	// post-commit overwrite cleanup can still fail and return early; that
+	// must not drop the notice of the file that was already committed.
+	defer func() {
+		if len(noticeFiles) > 0 {
+			a.postOriginalOrganizeSuccessNotice(ctx, plan, noticeFiles)
+		}
+	}()
 	for _, index := range indices {
 		file := &plan.Files[index]
 		originalFailedFile, originalFailedAuxiliary = nil, nil
@@ -985,9 +993,6 @@ func (a *App) runImportFileSelection(ctx context.Context, job Job, planID string
 			return err
 		}
 		batchFailures = append(batchFailures, taskFailures...)
-	}
-	if len(noticeFiles) > 0 {
-		a.postOriginalOrganizeSuccessNotice(ctx, plan, noticeFiles)
 	}
 	if len(batchFailures) > 0 {
 		return errors.Join(batchFailures...)

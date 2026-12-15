@@ -32,9 +32,25 @@ type siteAccountViewScope struct {
 // readable, otherwise the statistic plugin loses its previous-day baseline and
 // silently omits today's increment. Requiring the same domain keeps a site that
 // was repurposed to another tracker from inheriting the old series.
+func normalizeStatisticDomain(domain string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+}
+
 func sameSiteStatisticSeries(data statistic.Data, site SiteConfig) bool {
-	domain := strings.TrimSuffix(strings.TrimSpace(data.Domain), ".")
-	return domain != "" && strings.EqualFold(domain, siteStatisticDomain(site))
+	domain := normalizeStatisticDomain(data.Domain)
+	return domain != "" && domain == normalizeStatisticDomain(siteStatisticDomain(site))
+}
+
+// skipSiteStatisticSnapshot reports whether a snapshot written under another
+// credential can be skipped. Snapshots of the current credential always return
+// false, so their parse errors remain hard failures. A rotated-credential row
+// that cannot be decoded proves no domain and is treated as stale; the next
+// refresh replaces it.
+func skipSiteStatisticSnapshot(s siteSnapshot, data statistic.Data, parseErr error, site SiteConfig, configKey string) bool {
+	if s.ConfigKey == configKey {
+		return false
+	}
+	return parseErr != nil || !sameSiteStatisticSeries(data, site)
 }
 
 func (a *App) recordSiteAccountObservationTx(ctx context.Context, tx *sql.Tx, site SiteConfig, snapshot siteSnapshot) error {
@@ -196,6 +212,9 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 			}
 			data, e := statisticData(s, site)
 			if e != nil {
+				if skipSiteStatisticSnapshot(s, data, e, site, configKey) {
+					continue
+				}
 				err = e
 				break
 			}
@@ -203,7 +222,7 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 				err = invalidSiteAccountSnapshot()
 				break
 			}
-			if s.ConfigKey != configKey && !sameSiteStatisticSeries(data, site) {
+			if skipSiteStatisticSnapshot(s, data, nil, site, configKey) {
 				continue
 			}
 			appendNative(&s, data, order)
@@ -231,9 +250,12 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 			}
 			data, e := statisticData(s, site)
 			if e != nil {
+				if skipSiteStatisticSnapshot(s, data, e, site, configKey) {
+					continue
+				}
 				return v, e
 			}
-			if s.ConfigKey != configKey && !sameSiteStatisticSeries(data, site) {
+			if skipSiteStatisticSnapshot(s, data, nil, site, configKey) {
 				continue
 			}
 			if scope.day == "" || data.UpdatedDay == scope.day {

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"light-media/internal/catalog"
+	"light-media/internal/plugins"
 )
 
 func TestOrganizeSuccessNoticeFields(t *testing.T) {
@@ -196,6 +197,47 @@ func TestOrganizeSuccessNoticeFiresForPreparedTransferContext(t *testing.T) {
 	notices := organizeNotices(t, a)
 	if len(notices) != 1 || notices[0].MType != "整理入库" || !strings.Contains(notices[0].Message, plan.Files[0].Target) {
 		t.Fatalf("automatic import with a prepared transfer context did not post one organize notice: %+v", notices)
+	}
+}
+
+// A registered transfer handler is the production trigger that freezes a
+// transfer context for every import. The notice must still fire without an
+// external plugin worker.
+func TestOrganizeSuccessNoticeFiresWithRegisteredTransferHandler(t *testing.T) {
+	a, source, _ := organizeNoticeApp(t)
+	importFixture(t, a, "movie")
+	a.registerOriginalChainHandler("transfer.rename", originalMutableEventHandler{ID: "fixture/transfer.rename", Instance: "fixture", Method: "transfer.rename",
+		Enabled: func() bool { return true }, Invoke: func(context.Context, *plugins.MutableEvent) error { return nil }})
+	if !a.originalTransferHasHandlers() {
+		t.Fatal("fixture did not register a transfer handler")
+	}
+	ctx := context.Background()
+	path := filepath.Join(source, "Handled Notice (2024).mkv")
+	importWrite(t, path, []byte("synthetic handled organize source"))
+	resolved, err := sourceTMDBMediaInfo(json.RawMessage(`{"id":123,"title":"测试影片","original_title":"Test Film","release_date":"2024-01-01","genres":[],"credits":{"cast":[],"crew":[]},"external_ids":{}}`), "movie", "image.tmdb.org", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ImportRequest{MediaType: "movie", TMDBID: 123, RootID: "root", Mode: "hardlink", Renaming: importFlag(false), Scraping: importFlag(false), Files: []ImportFileRequest{{Path: path}}, originalResolvedMedia: resolved}
+	plan, err := a.previewImport(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prepared importMetadata
+	if err = a.Store.Get(ctx, "import_meta", plan.ID, &prepared); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := prepared.OriginalTransfer[plan.Files[0].ID]; !ok {
+		t.Fatal("fixture did not freeze a pre-publication transfer context")
+	}
+	job, err := a.executeImport(ctx, plan.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEpisodeGroupJob(t, a, job)
+	notices := organizeNotices(t, a)
+	if len(notices) != 1 || notices[0].MType != "整理入库" || !strings.Contains(notices[0].Message, plan.Files[0].Target) {
+		t.Fatalf("import with a registered transfer handler did not post one organize notice: %+v", notices)
 	}
 }
 
