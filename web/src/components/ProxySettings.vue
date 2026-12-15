@@ -5,6 +5,7 @@ import { VTextField } from 'vuetify/components/VTextField';
 import { VBtn } from 'vuetify/components/VBtn';
 import { VIcon } from 'vuetify/components/VIcon';
 const value = ref(''),
+  trusted = ref(''),
   configured = ref(false),
   endpoint = ref(''),
   clear = ref(false),
@@ -15,6 +16,7 @@ async function load() {
   try {
     const c = await refreshSettings();
     value.value = typeof c.proxy_host === 'string' ? c.proxy_host : '';
+    trusted.value = Array.isArray(c.trusted_proxies) ? c.trusted_proxies.join(', ') : '';
     configured.value = !!c.secret_state?.proxy_host;
     endpoint.value = c.proxy_endpoint || '';
     clear.value = false;
@@ -33,6 +35,10 @@ async function save() {
     delete c.secret_state;
     c.proxy_host = value.value;
     c.clear_proxy_host = clear.value;
+    c.trusted_proxies = trusted.value
+      .split(/[\s,]+/)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
     const result = await action(() => api('/settings', c, 'PUT'), '网络设置已保存');
     if (result) await load();
   } finally {
@@ -74,6 +80,17 @@ onMounted(() => action(load));
         ><VIcon icon="mdi-close-circle" /></VBtn
     ></template>
   </VTextField>
+  <VTextField
+    v-model.trim="trusted"
+    label="可信反向代理"
+    type="text"
+    autocomplete="off"
+    maxlength="2048"
+    :disabled="loading || saving"
+    placeholder="例如 127.0.0.1, 192.168.1.0/24"
+    :hint="'反向代理地址或网段，逗号分隔。只有来自这些地址的 X-Forwarded-For 才用于登录限速，留空则不信任转发头。'"
+    persistent-hint
+  />
   <p class="hint">
     代理用于 TMDB
     等外部元数据与图片请求；资源站点还需在「站点管理」中开启该站点的代理开关。下载器和媒体库连接不受此设置影响。

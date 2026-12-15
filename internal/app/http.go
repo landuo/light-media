@@ -312,9 +312,7 @@ func (a *App) handler() http.Handler {
 		if w.Header().Get("X-Request-ID") == "" {
 			w.Header().Set("X-Request-ID", id("req_"))
 		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("X-Frame-Options", "DENY")
+		setSecurityHeaders(w)
 		if a.servePluginOrganizationCompatAPI(w, r) || a.servePluginCustomAPI(w, r) || a.serveOriginalSchedulerTokenAPI(w, r) {
 			return
 		}
@@ -1149,6 +1147,9 @@ func validateSettings(c Settings) error {
 	}
 	if c.APIToken != "" && (len(c.APIToken) < 16 || len(c.APIToken) > 512 || invalidSiteImportText(c.APIToken, 512)) {
 		return bad("INVALID_API_TOKEN", "API令牌长度须为16到512字节，不能包含控制字符")
+	}
+	if _, e := trustedProxyPrefixes(c.TrustedProxies); e != nil {
+		return bad("INVALID_TRUSTED_PROXIES", "可信反向代理配置无效："+e.Error())
 	}
 	if c.SiteDataRefreshHours != nil && (*c.SiteDataRefreshHours < 0 || *c.SiteDataRefreshHours > 8760) {
 		return bad("INVALID_SITE_INTERVAL", "站点数据刷新间隔须为0到8760小时")

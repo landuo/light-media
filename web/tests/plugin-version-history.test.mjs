@@ -64,3 +64,11 @@ test('history Markdown follows fixed VersionHistory options for formatting, HTML
   assert.match(html, /<code>v2<\/code>/);
   assert.match(html, /<span>作者 HTML<\/span>/);
 });
+
+test('history Markdown strips unsafe third-party HTML and URL schemes', () => {
+  const html = renderPluginHistory(
+    '<img src=x onerror="alert(1)"><script>alert(2)</script><a href="javascript:alert(3)">x</a>',
+  );
+  assert.doesNotMatch(html, /onerror|<script/i);
+  assert.doesNotMatch(html, /javascript:/i);
+});

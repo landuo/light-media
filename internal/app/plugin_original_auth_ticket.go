@@ -111,6 +111,7 @@ func (a *App) originalAuthExchange(w http.ResponseWriter, r *http.Request) (any,
 	if !a.originalAuthUserExists(r.Context(), ticket.userID) {
 		return nil, &APIError{"AUTH_USER_UNAVAILABLE", "用户不存在或已禁用", 403}
 	}
+	a.pruneExpiredSessions(r.Context())
 	token := id("")
 	if _, err := a.Store.DB.ExecContext(r.Context(), `INSERT INTO sessions VALUES(?,?)`, tokenHash(token), time.Now().Add(7*24*time.Hour).Unix()); err != nil {
 		return nil, err

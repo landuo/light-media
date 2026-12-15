@@ -205,6 +205,14 @@ test('ordinary text Markdown keeps fixed MessageCard breaks/options/link attribu
     assert.equal(message.renderPluginWebMessage(c.input), c.expected);
 });
 
+test('remote message Markdown strips unsafe HTML and URL schemes', () => {
+  const html = message.renderPluginWebMessage(
+    '<img src=x onerror="alert(1)"><script>alert(2)</script><a href="javascript:alert(3)">x</a>',
+  );
+  assert.doesNotMatch(html, /onerror|<script/i);
+  assert.doesNotMatch(html, /javascript:/i);
+});
+
 test('ordinary MessageCard image/link/note branches remain present and notes match fixed decoder', (t) => {
   for (const sample of oracle.notes)
     assert.deepEqual(message.pluginMessageNoteItems(sample.note), sample.expected);

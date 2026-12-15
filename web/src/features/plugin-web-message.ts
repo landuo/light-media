@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import linkAttributes from 'markdown-it-link-attributes';
+import { sanitizeMarketHTML } from './html-sanitize.ts';
 export type PluginWebMessage = {
   action?: number | null;
   userid?: string | number | null;
@@ -12,10 +13,12 @@ export type PluginWebMessage = {
   link?: string | null;
   [field: string]: unknown;
 };
+// Message bodies can originate from remote users or third-party plugins.
+// Keep Markdown formatting and strip unsafe raw HTML before rendering.
 const markdown = new MarkdownIt({ html: true, breaks: true, linkify: true, typographer: true });
 markdown.use(linkAttributes, { attrs: { target: '_blank', rel: 'noopener noreferrer' } });
 export function renderPluginWebMessage(value: string) {
-  return value ? markdown.render(value) : '';
+  return value ? sanitizeMarketHTML(markdown.render(value)) : '';
 }
 export function pluginMessageNote(note: unknown): string {
   if (note == null) return '';

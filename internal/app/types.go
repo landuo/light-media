@@ -104,6 +104,7 @@ type Settings struct {
 	AutoDownloadUser            string                       `json:"auto_download_user,omitempty"`
 	ProxyHost                   string                       `json:"proxy_host,omitempty"`
 	ClearProxyHost              bool                         `json:"clear_proxy_host,omitempty"`
+	TrustedProxies              []string                     `json:"trusted_proxies,omitempty"`
 	PriorityRules               *priorityrules.Configuration `json:"priority_rules,omitempty"`
 	APIToken                    string                       `json:"api_token"`
 	SiteDataRefreshHours        *int                         `json:"site_data_refresh_hours"`

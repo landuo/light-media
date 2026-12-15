@@ -19,8 +19,8 @@ func TestStartupHTTPKeepsAuthenticatedDiagnosticsAvailable(t *testing.T) {
 	// A deliberately unfinished initializer cannot hold the listener or shell.
 	for _, path := range []string{"/", "/assets/app.js", "/light-media/"} {
 		w := callTest(t, handler, "GET", path, "", nil, "")
-		if w.Code != 200 || w.Body.String() != "static shell" || w.Header().Get("X-Frame-Options") != "DENY" {
-			t.Fatalf("shell %s: %d %s", path, w.Code, w.Body)
+		if w.Code != 200 || w.Body.String() != "static shell" || w.Header().Get("X-Frame-Options") != "DENY" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "script-src 'self' 'unsafe-eval'") {
+			t.Fatalf("shell %s: %d %s %s", path, w.Code, w.Body, w.Header().Get("Content-Security-Policy"))
 		}
 	}
 	for _, path := range []string{"/api/auth/status", "/api/ready", "/api/status", "/api/settings", "/api/logs"} {

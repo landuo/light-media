@@ -18,9 +18,7 @@ func (a *App) StartupHandler(started <-chan struct{}) http.Handler {
 
 func (a *App) startupHTTP(next http.Handler, started <-chan struct{}) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("X-Frame-Options", "DENY")
+		setSecurityHeaders(w)
 		select {
 		case <-started:
 			a.startupPending.Store(false)

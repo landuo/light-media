@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"light-media/internal/media/words"
 	"math/big"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -822,7 +821,7 @@ func (a *App) auth(w http.ResponseWriter, r *http.Request) (bool, error) {
 	if len(in.Username) < 1 || len(in.Username) > 64 || len(in.Password) < 10 || len(in.Password) > 72 {
 		return false, bad("INVALID_CREDENTIALS", "用户名需为1–64字节，密码需为10–72字节")
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	host := loginClientHost(r, a.Settings().TrustedProxies)
 	a.authMu.Lock()
 	ts := a.authAttempts[host]
 	valid := ts[:0]
@@ -861,6 +860,7 @@ func (a *App) auth(w http.ResponseWriter, r *http.Request) (bool, error) {
 			return false, &APIError{"UNAUTHORIZED", "用户名或密码不正确", 401}
 		}
 	}
+	a.pruneExpiredSessions(r.Context())
 	token := id("")
 	_, e := a.Store.DB.ExecContext(r.Context(), `INSERT INTO sessions VALUES(?,?)`, tokenHash(token), time.Now().Add(7*24*time.Hour).Unix())
 	if e != nil {
@@ -873,6 +873,12 @@ func (a *App) auth(w http.ResponseWriter, r *http.Request) (bool, error) {
 	a.log("INFO", "auth", "login", "管理员已登录", "", "")
 	return true, nil
 }
+func (a *App) pruneExpiredSessions(ctx context.Context) {
+	if _, e := a.Store.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at<=?`, time.Now().Unix()); e != nil {
+		a.log("WARN", "auth", "session_prune_failed", "清理过期会话失败: "+a.clean(e.Error()), "", "")
+	}
+}
+
 func (a *App) authenticated(r *http.Request) bool {
 	cookie, e := r.Cookie(sessionCookie(r, "", 0).Name)
 	if e != nil || len(cookie.Value) > 128 {
