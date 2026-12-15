@@ -28,7 +28,7 @@ func (a *App) matchingSubscriptions(ctx context.Context, kind string, id int64) 
 		return nil, bad("INVALID_MEDIA", "请选择明确的电影或剧集身份")
 	}
 	rows, err := a.Store.reader().QueryContext(ctx, `SELECT uid,COALESCE(json_extract(payload,'$.season'),0),json_extract(payload,'$.state')
-		FROM subscribe WHERE (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id'))=?
+		FROM subscribe WHERE record_kind='subscription' AND (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id'))=?
 		AND json_extract(payload,'$.state') NOT IN ('cancelled','canceled') ORDER BY updated_at DESC,uid`, kind+":"+strconv.FormatInt(id, 10))
 	if err != nil {
 		return nil, err

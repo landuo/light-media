@@ -107,7 +107,7 @@ func (c *AsyncClient) pool(proxy string) (*asyncPool, error) {
 	} else {
 		base.TLSClientConfig = base.TLSClientConfig.Clone()
 	}
-	base.TLSClientConfig.InsecureSkipVerify = true // Source-scoped verify=False.
+	base.TLSClientConfig.InsecureSkipVerify = false
 	base.TLSClientConfig.NextProtos = []string{"h2", "http/1.1"}
 	dial := base.DialContext
 	if dial == nil {

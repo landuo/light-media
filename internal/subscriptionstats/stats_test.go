@@ -2,6 +2,8 @@ package subscriptionstats
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -169,7 +171,11 @@ func TestActualTLSAndSameOriginRedirect(t *testing.T) {
 		w.WriteHeader(200)
 	}))
 	defer srv.Close()
-	r, e := (Client{Guard: ownedGuard}).SubDone(context.Background(), ownedSettings(srv.URL), []byte("{}"))
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: pool}
+	r, e := (Client{Base: transport, Guard: ownedGuard}).SubDone(context.Background(), ownedSettings(srv.URL), []byte("{}"))
 	if e != nil || !r.SourceValue || calls.Load() != 2 {
 		t.Fatalf("scoped source TLS/redirect failed: %#v %v", r, e)
 	}
@@ -244,5 +250,16 @@ func TestSourceJSONInvalidIsCaughtOnlyInTheStatisticsChild(t *testing.T) {
 	}
 	if _, caught := CaughtJSONResult(ErrDependency); caught {
 		t.Fatal("native missing provenance masqueraded as source false")
+	}
+}
+
+func TestTLSVerificationRejectsUntrustedCertificate(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	result, err := (Client{Guard: ownedGuard}).SubDone(context.Background(), ownedSettings(srv.URL), []byte("{}"))
+	if err != nil || result.SourceValue || result.Outcome == "response" {
+		t.Fatalf("untrusted TLS certificate was accepted: %#v %v", result, err)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -234,7 +236,10 @@ func TestAsyncClientSharedHTTP2PoolFreshCookiesAndScopedTLS(t *testing.T) {
 	}
 	server.StartTLS()
 	defer server.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
 	base := http.DefaultTransport.(*http.Transport).Clone()
+	base.TLSClientConfig = &tls.Config{RootCAs: pool}
 	client := AsyncClient{Base: base, Guard: func(context.Context, *url.URL) error { return nil }}
 	defer client.Close()
 	setting := asyncSettings()

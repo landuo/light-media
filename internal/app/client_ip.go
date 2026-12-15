@@ -87,7 +87,6 @@ func loginClientHost(r *http.Request, trusted []string) string {
 	for _, value := range r.Header.Values("X-Forwarded-For") {
 		raw = append(raw, strings.Split(value, ",")...)
 	}
-	raw = append(raw, r.Header.Values("X-Real-IP")...)
 	chain := make([]netip.Addr, 0, len(raw)+1)
 	for _, value := range raw {
 		value = strings.TrimSpace(value)

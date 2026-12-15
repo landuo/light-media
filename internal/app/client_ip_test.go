@@ -69,3 +69,13 @@ func TestLoginRateLimitSeparatesTrustedForwardedClients(t *testing.T) {
 		t.Fatalf("second forwarded client shared the first client's budget: %d", code)
 	}
 }
+
+func TestLoginClientHostIgnoresRealIPHeader(t *testing.T) {
+	r := httptest.NewRequest("POST", "/api/auth/login", nil)
+	r.RemoteAddr = "192.0.2.10:1234"
+	r.Header.Set("X-Forwarded-For", "198.51.100.7")
+	r.Header.Set("X-Real-IP", "203.0.113.5")
+	if got := loginClientHost(r, []string{"192.0.2.0/24"}); got != "198.51.100.7" {
+		t.Fatalf("X-Real-IP replaced the forwarded client: %q", got)
+	}
+}

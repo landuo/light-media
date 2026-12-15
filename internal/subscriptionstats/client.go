@@ -109,7 +109,7 @@ func (c Client) send(ctx context.Context, setting SettingsSnapshot, payload []by
 		guardErr = c.Guard(ctx, target)
 		return guardErr
 	}}
-	response, err := transport.Send(ctx, apprise.Request{Method: "POST", URL: prepared, Data: append([]byte(nil), payload...), HeaderOrder: headers, Verify: false, Timeout: [2]float64{5, 5}})
+	response, err := transport.Send(ctx, apprise.Request{Method: "POST", URL: prepared, Data: append([]byte(nil), payload...), HeaderOrder: headers, Verify: true, Timeout: [2]float64{5, 5}})
 	if err != nil {
 		if guardErr != nil {
 			return Result{Outcome: "unconfirmed"}, guardErr
