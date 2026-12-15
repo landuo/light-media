@@ -70,8 +70,6 @@ func currentPromotionClock(value any) bool {
 	}
 }
 
-const promotionMargin = 600.0
-
 func match(name, s string) *pyre.CapturedMatch {
 	m, e := sourcePatterns[name].SearchGroups(s, 0)
 	if e != nil {

@@ -19,10 +19,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
 	"light-media/internal/catalog"
 	"light-media/internal/networkproxy"
-	"light-media/internal/plugins"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 type App struct {
@@ -50,11 +50,8 @@ type App struct {
 	pluginOriginalInput              originalPluginInputRuntime
 	pluginOriginalNotice             originalNoticeRuntime
 	pluginImplementationMu           sync.RWMutex
-	pluginOriginalInitializingRuns   sync.Map
 	pluginOriginalEventsMu           sync.Mutex
 	pluginOriginalChainHandlers      map[string][]originalMutableEventHandler
-	pluginOriginalReloadQueue        []string
-	pluginOriginalEventDispatching   bool
 	pluginOriginalRunningMu          sync.Mutex
 	pluginOriginalRunningOrder       []string
 	pluginOriginalCommandsMu         sync.Mutex
@@ -172,11 +169,9 @@ type App struct {
 	// Shutdown may join workers and must not hold a callback snapshot lock.
 	pluginOriginalOperationMu sync.Mutex
 	pluginOriginalBroadcast   originalBroadcastRuntime
-	pluginLifecycleMu         sync.Mutex
 	pluginStore               *PluginStore
 	pluginWake                chan struct{}
 	pluginProcess             chan struct{}
-	pluginCommand             func(string) (plugins.Command, error)
 }
 
 type Options struct {
@@ -914,18 +909,6 @@ func (a *App) catalog() *catalog.Client {
 		a.catProxy = proxy
 	}
 	return a.catClient
-}
-
-func (a *App) recentLogs(job string) ([]map[string]any, error) {
-	entries, _, _, _ := a.logs.snapshot(0)
-	out := []map[string]any{}
-	for i := len(entries) - 1; i >= 0; i-- {
-		var entry map[string]any
-		if json.Unmarshal(entries[i].Data, &entry) == nil && (job == "" || entry["job_id"] == job) {
-			out = append(out, entry)
-		}
-	}
-	return out, nil
 }
 
 // replaceSiteTableTx populates MoviePilot's site table from the settings

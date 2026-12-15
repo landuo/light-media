@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,7 +34,6 @@ type Store struct {
 	bootstrapDB              *sql.DB
 	key                      []byte
 	lock                     *os.File
-	mu                       sync.Mutex
 }
 
 func OpenStore(dir string) (*Store, error) {

@@ -10,7 +10,6 @@ import (
 	"light-media/internal/priorityrules"
 	"light-media/internal/sites"
 	"light-media/internal/torrentfilter"
-	"time"
 )
 
 type SiteConfig struct {
@@ -440,6 +439,3 @@ func mediaKey(m catalog.Media) string {
 	return fmt.Sprintf("%s:%d", m.MediaType, m.ID)
 }
 func validMedia(kind string, id int64) bool { return (kind == "movie" || kind == "tv") && id > 0 }
-func defaultSchedule() Schedule {
-	return Schedule{Source: "metadata", Rule: "weekly", Timezone: "Asia/Shanghai", Mode: "follow", IntervalMinutes: 360, WindowHours: 6, ActiveMinutes: 30, FallbackMinutes: 360, WaitMinutes: 30, EveryDays: 1, StartDate: time.Now().Format("2006-01-02")}
-}

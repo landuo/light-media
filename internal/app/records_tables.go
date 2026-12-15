@@ -39,19 +39,6 @@ func (c recordColumn) insertValue() string {
 	return strings.ReplaceAll(c.newValue(""), "NEW.payload", "?2")
 }
 
-func (c recordColumn) value() string {
-	if c.keyFromID() {
-		return "?1"
-	}
-	if c.path == "" {
-		if c.lit == "" {
-			return "NULL"
-		}
-		return c.lit
-	}
-	return "json_extract(?2,'" + c.path + "')"
-}
-
 // recordTable describes one feature table that replaces a slice of the old
 // records(kind,id,payload) storage.
 //

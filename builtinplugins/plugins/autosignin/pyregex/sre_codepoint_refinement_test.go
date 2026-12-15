@@ -9,15 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"light-media/builtinplugins/plugins/autosignin/regexengine"
+	regexp2 "light-media/builtinplugins/plugins/autosignin/regexengine"
 )
 
-type cpError struct {
-	Class          string `json:"class"`
-	Message        []rune `json:"message_codepoints"`
-	Msg            []rune `json:"msg_codepoints"`
-	Pos, Line, Col any
-}
 type cpMatch struct {
 	Span   [2]int            `json:"span"`
 	Whole  []rune            `json:"whole"`

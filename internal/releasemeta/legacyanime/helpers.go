@@ -106,12 +106,6 @@ func tokenCat(t *token) tokenCategory {
 	}
 	return t.category
 }
-func tokenContent(t *token) string {
-	if t == nil {
-		sourcePanic("AttributeError")
-	}
-	return t.content
-}
 func isCRC32(value string) bool {
 	if runeLen(value) != 8 {
 		return false

@@ -21,12 +21,11 @@ type tileState struct {
 	// Tile-part coding/quantization overrides (from this tile's tile-part headers).
 	// A tile-part QCD/COD replaces the default for the whole tile; a tile-part
 	// QCC/COC overrides one component. nil/empty means "use the main header".
-	tileCOD       *COD
-	tileQCD       *QCD
-	tileCOC       map[int]COD
-	tileQCC       map[int]QCD
-	blocks        []engine.BlockStream
-	decodedPlanes []engine.ComponentPlane
+	tileCOD *COD
+	tileQCD *QCD
+	tileCOC map[int]COD
+	tileQCC map[int]QCD
+	blocks  []engine.BlockStream
 }
 
 func (d *Decoder) initTiles() {

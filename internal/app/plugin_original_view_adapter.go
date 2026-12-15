@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"sync"
 )
 
 // originalViewRead calls only the loaded standard object. Unadapted native
@@ -61,35 +60,6 @@ func (p *originalPluginInstance) originalViewDashboard(ctx context.Context, key 
 		return nil, p != nil && p.external, err
 	}
 	return p.originalViewRead(ctx, "get_dashboard", input)
-}
-
-// The existing Base session callback must call observeOriginalViewHostFailure
-// on every returned error. This context carries no permission or snapshot.
-type originalViewHostObservationKey struct{}
-type originalViewHostObservation struct {
-	mu  sync.Mutex
-	err error
-}
-
-func (o *originalViewHostObservation) capture(err error) {
-	if err == nil {
-		return
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.err == nil {
-		o.err = err
-	}
-}
-func (o *originalViewHostObservation) failure() error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.err
-}
-func observeOriginalViewHostFailure(ctx context.Context, err error) {
-	if o, ok := ctx.Value(originalViewHostObservationKey{}).(*originalViewHostObservation); ok && o != nil {
-		o.capture(err)
-	}
 }
 
 // Preserve the underlying typed code without allowing a host error to be

@@ -98,10 +98,6 @@ func (p *PluginStore) systemErrorReceipt(ctx context.Context, q subscriptionComp
 	}
 	return r, nil
 }
-func (p *PluginStore) systemErrorEvent(ctx context.Context, q subscriptionCompletionReader, key string) (SystemErrorEvent, error) {
-	r, e := p.systemErrorReceipt(ctx, q, key)
-	return r.Data, e
-}
 func validateSystemErrorDomainEvent(in DomainEvent) (DomainEvent, error) {
 	invalid := func() (DomainEvent, error) { return in, bad("INVALID_DOMAIN_EVENT", "系统错误事件契约无效") }
 	if in.SchemaVersion == 0 {

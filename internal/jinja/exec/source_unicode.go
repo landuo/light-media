@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-
-	"light-media/internal/pyrepr"
 )
 
 // These tables are generated offline by the exact CPython 3.12 Unicode database
@@ -53,7 +51,6 @@ func init() {
 		unicodeIgnorable[rune(n)] = true
 	}
 }
-func pythonPrintable(r rune) bool { return pyrepr.Printable(r) }
 func PythonCase(s, method string) string {
 	runes := []rune(s)
 	var b strings.Builder

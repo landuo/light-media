@@ -510,15 +510,6 @@ func (f *file) gridAlpha(it *item) (*av1.Picture, error) {
 	return f.decodeTiles(g, ids, true)
 }
 
-func (f *file) decodePrimary() (*av1.Picture, *av1.Picture, error) {
-	it := f.primary()
-	if it == nil {
-		return nil, nil, ErrInvalid
-	}
-
-	return f.decodePictures(it)
-}
-
 // decodePictures decodes an image item and its alpha, cropped to the size the
 // item declares.
 func (f *file) decodePictures(it *item) (*av1.Picture, *av1.Picture, error) {

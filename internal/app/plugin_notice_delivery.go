@@ -446,28 +446,3 @@ func (a *App) drainPluginMessages(ctx context.Context, limit int) error {
 	}
 	return nil
 }
-
-func (a *App) pluginNoticeWorker(ctx context.Context) {
-	// The original monitor checks once before its first ten-second wait.
-	if err := a.drainPluginMessages(ctx, 200); err != nil && ctx.Err() == nil {
-		a.log("ERROR", "plugins", "notice_queue_failed", "通知队列未完成，已保留发送记录", "", "")
-	}
-	routes := time.NewTicker(time.Second)
-	queue := time.NewTicker(10 * time.Second)
-	defer routes.Stop()
-	defer queue.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-routes.C:
-			if err := a.resumePluginNoticeRoutes(ctx, 200); err != nil && ctx.Err() == nil {
-				a.log("ERROR", "plugins", "notice_route_failed", "通知路由未完成，已保留原始阶段", "", "")
-			}
-		case <-queue.C:
-			if err := a.drainPluginMessages(ctx, 200); err != nil && ctx.Err() == nil {
-				a.log("ERROR", "plugins", "notice_queue_failed", "通知队列未完成，已保留发送记录", "", "")
-			}
-		}
-	}
-}

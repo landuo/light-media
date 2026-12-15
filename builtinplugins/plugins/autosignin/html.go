@@ -1,18 +1,17 @@
 package autosignin
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"sort"
 	"strings"
 
 	"light-media/builtinplugins/plugins/autosignin/pyregex"
 	legacyanime "light-media/builtinplugins/plugins/autosignin/pyvalue"
+
 	"golang.org/x/net/html"
 )
 
@@ -308,14 +307,6 @@ func visibleDocument(source string) (*html.Node, error) {
 		}
 	}
 	return root, nil
-}
-func mapWhitespace(s string) string {
-	return strings.Map(func(r rune) rune {
-		if pySpace(r) {
-			return ' '
-		}
-		return r
-	}, s)
 }
 func htmlEscape(s string, attribute bool) string {
 	s = strings.ReplaceAll(s, "&", "&amp;")
@@ -674,16 +665,4 @@ func SignInResult(source string, patterns []string) (bool, error) {
 		}
 	}
 	return false, nil
-}
-
-// Keep io/bytes references near the bounded document reader used by transport.
-func readDocument(r io.Reader, limit int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("site document exceeds %d bytes", limit)
-	}
-	return bytes.Clone(data), nil
 }

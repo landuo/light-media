@@ -58,16 +58,6 @@ func (a *App) applyStandardSubscriptionEpisodes(ctx context.Context, current, se
 	return max(current, total), nil
 }
 
-// Recognition is an independent ordinary module extension. Absence of an
-// episodes listener does not skip recognize_media.
-func (a *App) refreshStandardSubscriptionEpisodes(ctx context.Context, s Subscription, current int) (int, error) {
-	resolved, err := a.resolveStandardSubscriptionRecognition(ctx, s, nil)
-	if err != nil {
-		return current, err
-	}
-	return a.refreshStandardSubscriptionEpisodesResolved(ctx, s, current, resolved)
-}
-
 func (a *App) refreshStandardSubscriptionEpisodesResolved(ctx context.Context, s Subscription, current int, resolved *standardSubscriptionRecognition) (int, error) {
 	value, err := decodeSourceJSON(resolved.Information.MediaInfo)
 	if err != nil {

@@ -71,7 +71,6 @@ func ParseRules(text string, sites []Site) map[string]Rule {
 	}
 	return rules
 }
-func has(value *string) bool { return value != nil && *value != "" }
 
 var resolutionRules = []string{`1080[pi]|x1080`, `4K|2160p|x2160`, `720[pi]|x720`}
 var qualityRules = []string{`Blu-?Ray.+VC-?1|Blu-?Ray.+AVC|UHD.+blu-?ray.+HEVC|MiniBD`, `Remux`, `Blu-?Ray`, `UHD|UltraHD`, `WEB-?DL|WEB-?RIP`, `HDTV`, `[Hx].?265|HEVC`, `[Hx].?264|AVC`}

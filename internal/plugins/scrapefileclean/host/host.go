@@ -266,13 +266,6 @@ func (h *Host) Snapshot(ctx context.Context) (Durable, error) {
 	})
 	return out, e
 }
-func watchPaths(specs []Watch) []string {
-	out := []string{}
-	for _, spec := range specs {
-		out = append(out, spec.Path)
-	}
-	return out
-}
 func (h *Host) watchSpecs(raw json.RawMessage) ([]Watch, error) {
 	cfg := h.machine.Config
 	if e := cfg.Apply(raw); e != nil {

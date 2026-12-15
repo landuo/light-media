@@ -149,13 +149,7 @@ const transferHistoryColumns = transferHistoryJSON + `,h.job_id,h.job_state,h.jo
 const transferHistoryHydrate = ` JOIN import_plan hp ON hp.id=h.plan_id
  LEFT JOIN plugin_original_callback hc ON hc.id=h.callback_id`
 
-// Current histories carry their own compact snapshots. The execution join is
-// retained only for migration and exact execution/queue lookups.
-const transferHistoryStoredColumns = `h.plan_json,h.file_json,h.job_id,h.job_state,h.job_error,h.updated_at,h.status,h.history_id,h.history_created_at,h.resource_source,h.execution_key`
-const transferHistoryStoredSelect = `SELECT ` + transferHistoryStoredColumns + ` FROM history h`
 const transferHistorySelect = `SELECT ` + transferHistoryColumns + ` FROM history h` + transferHistoryHydrate
-
-const transferHistoryOrder = ` ORDER BY h.updated_at DESC,h.execution_key DESC,h.history_id`
 
 // MP reuses the destination only after a successful move. All history entry
 // points must resolve the same source, including capability checks and queues.

@@ -124,10 +124,6 @@ type importInferredMedia struct {
 	EpisodeID int64  `json:"episode_id,omitempty"`
 }
 
-func parseManualImportFile(file ImportFileRequest) media.ParseResult {
-	return parseManualImportName(file, filepath.Base(file.Path))
-}
-
 func parseManualImportName(file ImportFileRequest, name string) media.ParseResult {
 	parsed := media.Parse(name)
 	if file.SeasonExplicit && file.Season == 0 && parsed.Original == nil {
@@ -1119,68 +1115,6 @@ func importEpisodes(episodes []int) []int {
 		return []int{0}
 	}
 	return episodes
-}
-
-func importSidecars(file PlanFile, allowOverwrite ...bool) ([]importSidecar, error) {
-	var existing func(string) error
-	if len(allowOverwrite) > 0 && allowOverwrite[0] {
-		existing = func(string) error { return nil }
-	}
-	return scanImportSidecars(file, existing)
-}
-
-func scanImportSidecars(file PlanFile, existing func(string) error) ([]importSidecar, error) {
-	dir, err := importDir(filepath.Dir(file.Source), false)
-	if err != nil {
-		return nil, err
-	}
-	defer dir.Close()
-	entries, err := dir.ReadDir(2001)
-	if err != nil && err != io.EOF {
-		return nil, err
-	}
-	if len(entries) > 2000 {
-		return nil, bad("REVIEW_SIDECARS", "源目录过大，请缩小范围")
-	}
-	result := []importSidecar{}
-	stem := strings.TrimSuffix(filepath.Base(file.Source), filepath.Ext(file.Source))
-	targetStem := strings.TrimSuffix(file.Target, filepath.Ext(file.Target))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
-		switch ext {
-		case ".srt", ".ass", ".ssa", ".sup", ".vtt", ".sub", ".idx":
-		default:
-			continue
-		}
-		sideStem := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
-		if sideStem != stem && !strings.HasPrefix(sideStem, stem+".") {
-			continue
-		}
-		name := filepath.Join(filepath.Dir(file.Source), entry.Name())
-		locked, e := snapshotPath(name)
-		if e != nil || locked.Size > 64<<20 {
-			return nil, bad("REVIEW_SIDECARS", "字幕旁车无效")
-		}
-		target := targetStem + strings.TrimPrefix(entry.Name(), stem)
-		if _, e = os.Lstat(target); e == nil {
-			if existing == nil {
-				return nil, bad("IMPORT_CONFLICT", "字幕目标已存在")
-			}
-			if e = existing(target); e != nil {
-				return nil, e
-			}
-		} else if !os.IsNotExist(e) {
-			return nil, bad("REVIEW_SIDECARS", "无法检查字幕目标")
-		}
-		result = append(result, importSidecar{Source: name, Target: target, Snapshot: locked})
-		if len(result) > 32 {
-			return nil, bad("REVIEW_SIDECARS", "字幕旁车超过上限")
-		}
-	}
-	return result, nil
 }
 
 const importAssetAtPathSQL = `SELECT payload FROM library_asset INDEXED BY asset_path WHERE path=? AND state NOT IN ('removed','superseded') LIMIT 1`

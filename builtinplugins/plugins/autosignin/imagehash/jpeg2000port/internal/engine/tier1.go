@@ -310,18 +310,6 @@ type tier1Ctx struct {
 	vcausal bool
 }
 
-func newTier1Ctx(w, h int) *tier1Ctx {
-	sw := w + 2
-	n := sw * (h + 2)
-	return &tier1Ctx{
-		w:   w,
-		h:   h,
-		sw:  sw,
-		sig: make([]uint8, n),
-		sgn: make([]uint8, n),
-	}
-}
-
 // idx converts (x,y) to a flat index into the bordered grids. Valid for x in
 // [-1, w] and y in [-1, h] (i.e. any in-range sample and its 8 neighbours), so
 // callers need no bounds check.
@@ -334,11 +322,6 @@ func (t *tier1Ctx) setSig(x, y int, v uint8) {
 	t.sig[t.idx(x, y)] = v & 1
 }
 
-// getSig gets the significance flag at (x,y); the border returns 0.
-func (t *tier1Ctx) getSig(x, y int) uint8 {
-	return t.sig[t.idx(x, y)]
-}
-
 // setSign sets the sign bit at (x,y) to 0/1.
 func (t *tier1Ctx) setSign(x, y int, v uint8) {
 	t.sgn[t.idx(x, y)] = v & 1
@@ -347,13 +330,6 @@ func (t *tier1Ctx) setSign(x, y int, v uint8) {
 // getSign gets the sign bit at (x,y); the border returns 0.
 func (t *tier1Ctx) getSign(x, y int) uint8 {
 	return t.sgn[t.idx(x, y)]
-}
-
-// neighborSigSum returns the count of significant neighbors (8-connectivity).
-// The bordered grid lets it read the eight neighbours by fixed offset from the
-// centre index, with no per-neighbour bounds check or center-skip branch.
-func (t *tier1Ctx) neighborSigSum(x, y int) int {
-	return t.neighborSigSumI(t.idx(x, y), y)
 }
 
 // neighborSigSumI is neighborSigSum with the bordered index precomputed by the caller.
@@ -366,16 +342,6 @@ func (t *tier1Ctx) neighborSigSumI(i, y int) int {
 		sum += s[i+sw-1] + s[i+sw] + s[i+sw+1]
 	}
 	return int(sum)
-}
-
-// sigCtx returns the significance context label (0..8) for the given subband
-// per ISO/IEC 15444-1 Table D.1.
-//
-// LL/LH: horizontal and vertical neighbors weighted equally.
-// HL: horizontal neighbors weighted more heavily than vertical.
-// HH: diagonal neighbors weighted more heavily.
-func sigCtx(t *tier1Ctx, x, y int, band string) int {
-	return sigCtxAt(t, t.idx(x, y), y, bandOrient(band))
 }
 
 // Subband orientation codes for the significance-context table (ISO/IEC 15444-1
@@ -648,31 +614,6 @@ const cblkStyleReset = 0x02
 // cblkStyleVcausal (bit 3) selects vertically-causal context formation.
 const cblkStyleVcausal = 0x08
 
-// cblkStyleTermall (bit 2) terminates the arithmetic coder on every coding pass, so
-// each pass is an independently decodable codeword segment.
-const cblkStyleTermall = 0x04
-
-// cblkSegMaxPasses returns how many coding passes a codeword segment may hold under the
-// given code-block style (ISO 15444-1 B.10.7 / OpenJPEG opj_t2_init_seg) — the same rule
-// the tier-2 decoder uses to split a block into segments. first marks the very first
-// segment; prevMax is the previous segment's maxpasses.
-func cblkSegMaxPasses(cblksty, prevMax int, first bool) int {
-	switch {
-	case cblksty&cblkStyleTermall != 0:
-		return 1
-	case cblksty&cblkStyleBypass != 0:
-		if first {
-			return 10
-		}
-		if prevMax == 1 || prevMax == 10 {
-			return 2
-		}
-		return 1
-	default:
-		return 109 // effectively all passes in one segment
-	}
-}
-
 // passSSE, when non-nil, makes the decoder record per-coding-pass distortion: after
 // each pass it appends to .sse the summed squared error of the current reconstruction
 // (with the mid-point bias) versus .ref (the full code-block coefficients, dense w*h).
@@ -719,10 +660,6 @@ func (s *t1Scratch) prepare(w, h int) {
 	clear(s.firstRefDone)
 	clear(s.lowPlane)
 	s.ctx.w, s.ctx.h, s.ctx.sw, s.ctx.vcausal = w, h, sw, false
-}
-
-func decodeEBCOTRefinedMQWithPasses(w, h, bitdepth int, bytestream []byte, band string, passes, cblksty int, segLens, segPasses []int) (out []int32, lowPlanes []int32, ok bool) {
-	return decodeEBCOTPasses(w, h, bitdepth, bytestream, band, passes, cblksty, segLens, segPasses, nil, nil)
 }
 
 func decodeEBCOTPasses(w, h, bitdepth int, bytestream []byte, band string, passes, cblksty int, segLens, segPasses []int, track *passSSE, scr *t1Scratch) (out []int32, lowPlanes []int32, ok bool) {

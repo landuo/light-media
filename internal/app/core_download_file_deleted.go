@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"strings"
 
 	"light-media/internal/download"
@@ -727,45 +726,6 @@ func (a *App) downloadDeletedSourceData(ctx context.Context, q pluginRemoveLinkJ
 		return nil, err
 	}
 	return map[string]any{"hash": fact.Identity.Hash, "torrents": r.Torrents}, nil
-}
-
-// A tagged source belonging to an authenticated accepted intent can be deleted
-// by the explicit original history action. Unrelated overlapping tasks retain
-// the existing protection. No path-to-hash inference is involved.
-func (a *App) historyDownloadTaskAuthorized(ctx context.Context, item transferHistoryItem, d DownloaderConfig, task download.Task) (bool, error) {
-	identity, err := a.historyDownloadIdentity(ctx, item)
-	if err != nil {
-		return false, err
-	}
-	if identity.Hash == "" || !sameHash(identity.Hash, task.Hash) {
-		return false, nil
-	}
-	var plan ImportPlan
-	if err = a.Store.Get(ctx, "import_plan", item.PlanID, &plan); err != nil {
-		return false, err
-	}
-	var in Intent
-	if err = a.Store.Get(ctx, "intent", plan.IntentID, &in); err != nil {
-		return false, err
-	}
-	if in.DownloaderID != d.ID || in.DownloaderSnapshot != downloaderSnapshot(d) {
-		return false, nil
-	}
-	client, err := download.New(d.Config)
-	if err != nil {
-		return false, err
-	}
-	files, err := client.Files(ctx, task.Hash)
-	if err != nil {
-		return false, err
-	}
-	for _, file := range files {
-		path, e := mapDownloaderPath(a.Settings(), d, filepath.Join(task.DownloadDir, filepath.FromSlash(file.Path)))
-		if e == nil && filepath.Clean(path) == filepath.Clean(item.Source) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func validateDownloadDeletedBackingTx(ctx context.Context, tx *sql.Tx, event DomainEvent) error {

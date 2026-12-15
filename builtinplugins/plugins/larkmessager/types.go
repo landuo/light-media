@@ -107,7 +107,6 @@ func nullString(v string) any {
 	}
 	return v
 }
-func joined(v []string) string { return strings.Join(v, "\n") }
 func zero(v any) bool {
 	switch v := v.(type) {
 	case json.Number:

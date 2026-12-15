@@ -313,13 +313,6 @@ func (a *App) readDirectoryOverwrite(ctx context.Context, key, source, target, r
 	}
 	return op, nil
 }
-func sameOverwriteOperation(a, b directoryOverwriteOperation) bool {
-	a.State, b.State = "", ""
-	a.Published, b.Published = importReceipt{}, importReceipt{}
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
-}
 
 // Unknown policy may authorize a new target only after proving latest would
 // remove no existing version. Unknown is not the source's explicit None.

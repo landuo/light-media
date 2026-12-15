@@ -68,10 +68,6 @@ func originalBrowserStorageInvalid() error {
 	return &APIError{"PLUGIN_MODULE_RESULT_INVALID", "存储插件没有返回可用于当前本地目录的文件列表", 500}
 }
 
-func (a *App) originalBrowserStorageEntry(ctx context.Context, directory string, raw json.RawMessage, classifier transferextensions.Classifier) (browserEntry, error) {
-	return a.originalBrowserStorageEntryWithProtection(ctx, directory, raw, classifier, a.fileManagerProtection())
-}
-
 func (a *App) originalBrowserStorageEntryWithProtection(ctx context.Context, directory string, raw json.RawMessage, classifier transferextensions.Classifier, protection *fileManagerBoundaries) (browserEntry, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {

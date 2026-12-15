@@ -93,14 +93,6 @@ func (a *App) originalChatTransferAttempt(ctx context.Context, number int64) (or
 	return attempt, err
 }
 
-func (a *App) originalChatTransferHistory(ctx context.Context, number int64) (transferHistoryItem, error) {
-	attempt, err := a.originalChatTransferAttempt(ctx, number)
-	if err != nil {
-		return transferHistoryItem{}, err
-	}
-	return a.originalCurrentTransferRetry(ctx, attempt, true)
-}
-
 func (a *App) originalCurrentTransferRetry(ctx context.Context, attempt originalTransferRetryAttempt, waitRunning bool) (transferHistoryItem, error) {
 	var failureCode string
 	read := func() (transferHistoryItem, error) {

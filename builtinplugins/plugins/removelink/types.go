@@ -303,14 +303,6 @@ func (c Config) Excluded(p, home string) bool {
 	}
 	return false
 }
-func keywords(s, p string) bool {
-	for _, k := range strings.Split(s, "\n") {
-		if k != "" && strings.Contains(p, k) {
-			return true
-		}
-	}
-	return false
-}
 func suffix(p string) string {
 	name := base(p)
 	i := strings.LastIndex(name, ".")

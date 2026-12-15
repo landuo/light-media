@@ -232,15 +232,6 @@ func nativeAliasKeys(row map[string]any, aliases map[string]string) error {
 	return nil
 }
 
-// This is deliberately a fixed torrent_get reader, not a generic RPC API.
-// trRPC's normalizeLegacy recursively rewrites unknown extension objects for
-// Task consumers. Native objects need the raw response instead. Authentication,
-// session state, request IDs, origin and the only retry (HTTP409 rejection) use
-// the existing Client helpers and the same envelope checks.
-func (c *Client) trNativeTorrents(ctx context.Context) (json.RawMessage, error) {
-	return c.trNativeTorrentSnapshots(ctx, "")
-}
-
 func (c *Client) trNativeTorrentSnapshots(ctx context.Context, hash string) (json.RawMessage, error) {
 	fields := append([]string(nil), nativeTRFields...)
 	if c.trDialect == "jsonrpc" {

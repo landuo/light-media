@@ -321,14 +321,3 @@ func (a *App) removeHistorySource(ctx context.Context, item transferHistoryItem)
 	receipt.File.Deleted = true
 	return a.Store.Put(ctx, "history_source_removal", item.executionFileID(), receipt)
 }
-
-// fileInTaskDirectory reports whether the file sits directly in a task's own
-// directory. A task rooted at a parent directory (the download root itself, or a
-// whole-category task) does not own every file below it, and treating it as if it
-// did blocked every history delete on the machine.
-func fileInTaskDirectory(directory, path string) bool {
-	if directory == "" || path == "" {
-		return false
-	}
-	return filepath.Dir(path) == filepath.Clean(directory)
-}

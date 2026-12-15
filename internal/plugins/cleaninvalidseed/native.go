@@ -18,8 +18,6 @@ type NativeDownloader struct {
 	Call    NativeCall
 }
 
-func nativeDecode(raw json.RawMessage, out any) error { return json.Unmarshal(raw, out) }
-
 // List preserves native library fields instead of projecting download.Task.
 // Failed RPC/list construction maps to the original wrapper's error=true tuple.
 func (d NativeDownloader) List(ctx context.Context) ([]*Object, bool, error) {

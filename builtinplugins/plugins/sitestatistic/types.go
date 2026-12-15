@@ -62,17 +62,6 @@ func decode(raw []byte) (any, error) {
 	}
 	return v, nil
 }
-func clone(v any) any {
-	raw, e := json.Marshal(v)
-	if e != nil {
-		return v
-	}
-	x, e := decode(raw)
-	if e != nil {
-		return v
-	}
-	return x
-}
 func truth(v any) bool {
 	if v == nil {
 		return false

@@ -1,18 +1,10 @@
-# Vite preserves the upstream chart library's multiline SVG string literals.
-# Their trailing spaces are literal data; source files keep normal checks.
-web/dist/assets/PluginPieChart-*.js whitespace=-blank-at-eol
 # Preserve exact upstream detector data and the source oracle byte stream.
 internal/plugins/iyuuautoseed/compat/encodingdetector/models/idf.bin binary
-testdata/plugins/iyuu-auto-seed-2.19/source/__init__.py whitespace=-blank-at-eol
 internal/plugins/seedrescue/frontend/assets/remoteEntry.js whitespace=-blank-at-eol
 
 # Archived upstream framework code and the original federation bundle are byte-exact references.
 internal/plugins/brushflow/reference/framework/** whitespace=-blank-at-eol
 internal/plugins/brushflow/frontend/assets/remoteEntry.js whitespace=-blank-at-eol
-# Installed python_hosts source references retain their original byte hashes.
-testdata/plugins/custom-hosts-source/python-hosts-*.py whitespace=-blank-at-eol
-# The installed clone source keeps its original final blank line and byte hash.
-testdata/plugins/instance-framework/reference/clone_plugin.py whitespace=-blank-at-eof
 
 # Fixed-source GraphQL queries preserve whitespace inside their raw strings.
 internal/catalog/source_plugin_anilist.go whitespace=-blank-at-eol

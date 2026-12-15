@@ -116,11 +116,6 @@ func (a *App) originalObtainCatalogImagesMethod(ctx context.Context, method stri
 	return state.model, nil
 }
 
-// This is the fixed system image mutation/selection, not a list returned to the
-// caller. The best missing file_path must not cause selection of a lower row.
-func originalApplyTMDBImages(model, images json.RawMessage) (json.RawMessage, error) {
-	return originalApplyTMDBImagesDomain(model, images, "")
-}
 func originalApplyTMDBImagesDomain(model, images json.RawMessage, domain string) (json.RawMessage, error) {
 	value, err := decodeSourceJSON(model)
 	if err != nil || sourceMap(value) == nil {

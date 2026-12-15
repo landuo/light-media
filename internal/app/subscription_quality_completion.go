@@ -243,12 +243,6 @@ func (p *PluginStore) subscriptionCompletionNoticeReadInputTx(ctx context.Contex
 	return append(json.RawMessage(nil), receipt.Input.Source.Business...), nil
 }
 
-func (a *App) subscriptionCompletionNoticeStageTx(ctx context.Context, q subscriptionCompletionReader, want subscriptionCompletionIdentity) (string, error) {
-	return a.pluginStore.subscriptionCompletionNoticeStageTx(ctx, q, want)
-}
 func (a *App) subscriptionCompletionNoticeIdentityTx(ctx context.Context, q subscriptionCompletionReader, want subscriptionCompletionIdentity) error {
 	return a.pluginStore.subscriptionCompletionNoticeIdentityTx(ctx, q, want)
-}
-func (a *App) subscriptionCompletionNoticeInputTx(ctx context.Context, q subscriptionCompletionReader, want subscriptionCompletionIdentity) (json.RawMessage, error) {
-	return a.pluginStore.subscriptionCompletionNoticeInputTx(ctx, q, want)
 }

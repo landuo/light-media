@@ -3,7 +3,6 @@ package brushflow
 import (
 	"bytes"
 	"encoding/json"
-	"sort"
 )
 
 // RecordSet retains Python dict insertion order across source KV round trips.
@@ -105,13 +104,4 @@ func recordSet(v any) (*RecordSet, error) {
 	r := NewRecords()
 	e = r.UnmarshalJSON(b)
 	return r, e
-}
-func recordsFromRows(v Rows) *RecordSet {
-	r := NewRecords()
-	ks := keys(v)
-	sort.Strings(ks)
-	for _, k := range ks {
-		r.Set(k, v[k])
-	}
-	return r
 }

@@ -131,9 +131,6 @@ func (a *App) parseMediaName(name string) media.ParseResult {
 func (a *App) parseMediaNameContext(ctx context.Context, name string) media.ParseResult {
 	return media.Parse(a.prepareRecognitionTitleContext(ctx, name))
 }
-func (a *App) parseManualImportFile(file ImportFileRequest) media.ParseResult {
-	return a.parseManualImportFileContext(context.Background(), file)
-}
 func (a *App) parseManualImportFileContext(ctx context.Context, file ImportFileRequest) media.ParseResult {
 	if file.originalMetadataPath != "" {
 		file.Path = file.originalMetadataPath
@@ -148,9 +145,6 @@ func (a *App) evaluateResourceContext(ctx context.Context, resource sites.Resour
 	policy.FilterResource = &original
 	resource.Title = a.prepareRecognitionTitleContext(ctx, resource.Title)
 	return decision.EvaluateContext(ctx, resource, target, policy)
-}
-func (a *App) resourceNumberingSuggestion(title string) (int, []int) {
-	return a.resourceNumberingSuggestionContext(context.Background(), title)
 }
 func (a *App) resourceNumberingSuggestionContext(ctx context.Context, title string) (int, []int) {
 	return resourceNumberingSuggestion(a.prepareRecognitionTitleContext(ctx, title))

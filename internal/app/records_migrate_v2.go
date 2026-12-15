@@ -247,7 +247,6 @@ type RecordsMigrationReport struct {
 	SealedKinds   []string       `json:"sealed_kinds,omitempty"`
 	CheckedAt     string         `json:"checked_at"`
 	TargetMissing []string       `json:"target_missing,omitempty"`
-	details       map[string]map[string]int
 }
 
 // CheckRecordsMigration reports how many rows每 kind would move and whether the

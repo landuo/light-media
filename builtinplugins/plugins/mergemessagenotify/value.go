@@ -294,13 +294,6 @@ func (o *object) putAny(k any, v any) {
 	}
 	*o = append(*o, pair{k, v})
 }
-func (o object) asMap() map[string]any {
-	r := map[string]any{}
-	for _, v := range o {
-		r[str(v.k)] = v.v
-	}
-	return r
-}
 func (o object) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteByte('{')
@@ -364,30 +357,5 @@ func jsonKey(k any) string {
 		return "false"
 	default:
 		return str(v)
-	}
-}
-func normalize(v any) any {
-	switch x := v.(type) {
-	case object:
-		return normalize(x.asMap())
-	case map[string]any:
-		if x == nil {
-			return nil
-		}
-		r := map[string]any{}
-		for k, v := range x {
-			r[k] = normalize(v)
-		}
-		return r
-	case []byte:
-		return map[string]any{"$bytes": encode64(x)}
-	case []any:
-		r := make([]any, len(x))
-		for i, v := range x {
-			r[i] = normalize(v)
-		}
-		return r
-	default:
-		return v
 	}
 }

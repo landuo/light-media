@@ -113,16 +113,3 @@ func (q QCD) stepExpnsFor(NL int) []int {
 	}
 	return se
 }
-
-// dequantize reconstructs a quantized coefficient to its (mid-point) value.
-// r is the reconstruction bias (0.5 selects the centre of the quantization
-// interval). Zero stays zero.
-func dequantize(q int32, delta, r float64) float64 {
-	if q == 0 {
-		return 0
-	}
-	if q > 0 {
-		return (float64(q) + r) * delta
-	}
-	return (float64(q) - r) * delta
-}

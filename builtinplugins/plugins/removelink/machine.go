@@ -813,11 +813,6 @@ func (m *operation) storageDelete(x Item) bool {
 	return ok
 }
 
-func (m *operation) keywordExcluded(p string) bool {
-	m.currentConfig().ensureString("exclude_keywords")
-	return keywords(m.currentConfig().Keywords, p)
-}
-
 func (m *operation) keywordExcludedLog(p, level string) bool {
 	m.currentConfig().ensureString("exclude_keywords")
 	for _, keyword := range strings.Split(m.currentConfig().Keywords, "\n") {

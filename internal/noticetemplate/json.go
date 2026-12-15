@@ -43,9 +43,6 @@ func DecodeContextJSON(raw []byte) (Object, error) {
 	}
 	return out, nil
 }
-func decodeOrdered(d *json.Decoder) (any, error) {
-	return decodeOrderedConvert(d, normalizeNumbers)
-}
 
 func DecodeValueJSON(raw []byte) (any, error) {
 	raw, specials := pythonJSONConstants(raw)

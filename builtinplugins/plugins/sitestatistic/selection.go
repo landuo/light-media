@@ -12,7 +12,6 @@ type selectionCursor struct {
 	cache       map[string]map[string]Data
 	index, back int
 	previous    Data
-	wanted      string
 	finished    bool
 }
 

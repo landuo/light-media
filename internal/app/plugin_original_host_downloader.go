@@ -278,9 +278,6 @@ func originalHostDownloaderMarshal(value any) (json.RawMessage, error) {
 	return raw, err
 }
 
-func (a *App) originalHostDownloaderCompleted(ctx context.Context, scope originalBaseCallScope, request plugins.DownloaderCompletedRequestV1) (json.RawMessage, error) {
-	return a.originalHostDownloaderFiltered(ctx, scope, request, false)
-}
 func (a *App) originalHostDownloaderFiltered(ctx context.Context, scope originalBaseCallScope, request plugins.DownloaderCompletedRequestV1, downloading bool) (json.RawMessage, error) {
 	return a.originalHostDownloaderFilteredOutcome(ctx, scope, request, downloading, false, false)
 }

@@ -11,7 +11,6 @@ import (
 )
 
 const promotionProbe = 900.0
-const promotionMargin = 600.0
 
 func match(name, s string) *pyre.CapturedMatch {
 	m, e := sourcePatterns[name].SearchGroups(s, 0)

@@ -57,10 +57,6 @@ const (
 	tTileOffsets    = 324
 	tTileByteCounts = 325
 
-	tXResolution    = 282
-	tYResolution    = 283
-	tResolutionUnit = 296
-
 	tPredictor    = 317
 	tColorMap     = 320
 	tExtraSamples = 338
@@ -101,13 +97,6 @@ const (
 	prHorizontal = 2
 )
 
-// Values for the tResolutionUnit tag (page 18).
-const (
-	resNone    = 1
-	resPerInch = 2 // Dots per inch.
-	resPerCM   = 3 // Dots per centimeter.
-)
-
 // imageMode represents the mode of the image.
 type imageMode int
 
@@ -136,23 +125,3 @@ const (
 	JPEGOld
 	JPEG
 )
-
-// specValue returns the compression type constant from the TIFF spec that
-// is equivalent to c.
-func (c CompressionType) specValue() uint32 {
-	switch c {
-	case LZW:
-		return cLZW
-	case Deflate:
-		return cDeflate
-	case CCITTGroup3:
-		return cG3
-	case CCITTGroup4:
-		return cG4
-	case JPEGOld:
-		return cJPEGOld
-	case JPEG:
-		return cJPEG
-	}
-	return cNone
-}

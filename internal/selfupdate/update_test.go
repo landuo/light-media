@@ -16,11 +16,6 @@ import (
 	"time"
 )
 
-func assetFor(goos, goarch, body string) ([]byte, string) {
-	sum := sha256.Sum256([]byte(body))
-	return []byte(body), hex.EncodeToString(sum[:])
-}
-
 // feed serves a GitHub-shaped release list plus the binary and checksum assets.
 func feed(t *testing.T, tag, binaryName, body string, mutate func(*release)) *httptest.Server {
 	t.Helper()

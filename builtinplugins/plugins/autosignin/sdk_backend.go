@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -258,23 +257,6 @@ func (s sdkSiteTransport) identity() string {
 		s.backend.fatal(&MissingCapability{"source-bound site identity", "custom/template site has no current canonical managed site handle"})
 	}
 	return id
-}
-func (s sdkSiteTransport) path(address string) string {
-	u, err := url.Parse(address)
-	if err != nil {
-		panic(&sourceException{err})
-	}
-	base, err := url.Parse(textValue(s.site["url"]))
-	if err != nil {
-		panic(&sourceException{err})
-	}
-	if !u.IsAbs() {
-		return u.String()
-	}
-	if u.Scheme != base.Scheme || !strings.EqualFold(u.Host, base.Host) || u.User != nil {
-		s.backend.fatal(&MissingCapability{"source-bound adapter HTTP target", "current sites.request only accepts same-origin relative URLs; source adapter requires an alias or API origin"})
-	}
-	return u.RequestURI()
 }
 func timeoutNumber(raw any) (*float64, error) {
 	// RequestUtils uses20 for every falsey value before urllib3 validates it.

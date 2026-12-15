@@ -1,7 +1,6 @@
 package scrapefileclean
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -144,17 +143,6 @@ func (o *fixtureOps) Event(p string) error {
 func (o *fixtureOps) Notice(title, text string) error {
 	o.trace = append(o.trace, map[string]any{"op": "notify", "mtype": "SiteMessage", "title": title, "text": text})
 	return nil
-}
-func canonical(v any) any {
-	b, e := json.Marshal(v)
-	if e != nil {
-		panic(e)
-	}
-	var value any
-	if e = json.Unmarshal(b, &value); e != nil {
-		panic(e)
-	}
-	return value
 }
 func finalFiles(root string) ([]string, error) {
 	out := []string{}

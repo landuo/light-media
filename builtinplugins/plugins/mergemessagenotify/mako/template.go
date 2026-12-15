@@ -627,10 +627,6 @@ func (n whileNode) render(e *environment) (flow, error) {
 	return renderNodes(e, n.otherwise)
 }
 
-type flowNode flow
-
-func (n flowNode) render(e *environment) (flow, error) { return flow(n), nil }
-
 type codeNode struct {
 	text   string
 	module bool

@@ -317,10 +317,6 @@ func (o Options) proxySource() string {
 	return "none"
 }
 
-func (o Options) fetch(ctx context.Context, target string) ([]byte, error) {
-	return o.newSession().get(ctx, target)
-}
-
 func (s *fetchSession) client(stage int) *http.Client {
 	if s.opts.Client != nil {
 		return s.opts.Client
@@ -472,12 +468,6 @@ func checksumFor(data []byte, binary string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func (o Options) logf(format string, args ...any) {
-	if o.Logf != nil {
-		o.Logf(format, args...)
-	}
 }
 
 type statusRecord struct {

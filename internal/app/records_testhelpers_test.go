@@ -104,25 +104,3 @@ func countRecordKey(t *testing.T, db *sql.DB, kind, key string) int {
 	}
 	return n
 }
-
-func deleteRecordKind(t *testing.T, q interface {
-	Exec(string, ...any) (sql.Result, error)
-}, kind string) {
-	t.Helper()
-	table := recordTableForTest(t, kind)
-	if _, err := q.Exec(`DELETE FROM ` + table.name + ` WHERE record_kind='` + kind + `'`); err != nil {
-		t.Fatalf("delete %s: %v", kind, err)
-	}
-}
-
-func deleteRecordKey(t *testing.T, q interface {
-	Exec(string, ...any) (sql.Result, error)
-}, key string, kinds ...string) {
-	t.Helper()
-	for _, kind := range kinds {
-		table := recordTableForTest(t, kind)
-		if _, err := q.Exec(`DELETE FROM `+table.name+` WHERE `+recordKeyColumn(table)+`=? AND record_kind='`+kind+`'`, key); err != nil {
-			t.Fatalf("delete %s/%s: %v", kind, key, err)
-		}
-	}
-}

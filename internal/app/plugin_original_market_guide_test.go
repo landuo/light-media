@@ -169,10 +169,6 @@ func TestOriginalMarketGuideHistoryReleasesMetadataOnlyAndFailures(t *testing.T)
 	}
 }
 
-type guideMarketTransport func(*http.Request) (*http.Response, error)
-
-func (f guideMarketTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestOriginalMarketGuideConcurrentFetchKeepsConfiguredOrder(t *testing.T) {
 	a, err := New(Options{DataDir: t.TempDir()})
 	if err != nil {

@@ -469,15 +469,6 @@ func (p *PluginStore) presentInstance(ctx context.Context, in PluginInstallation
 	return card, nil
 }
 
-// Existing plugin-ID references are compatibility references, not a request to
-// pick every instance of that implementation. Explicitly registered clones are
-// never silently selected as a replacement provider, even if the source has
-// been uninstalled. Legacy unidentified duplicates retain their ambiguity error.
-func (p *PluginStore) defaultPluginReferenceCandidate(ctx context.Context, q pluginOrganizationReader, instance string) (bool, error) {
-	metadata, err := p.instanceMetadata(ctx, q, instance)
-	return metadata.SourceInstanceID == "", err
-}
-
 type originalCloneConfigKey struct{}
 type originalCloneConfiguration struct {
 	source string

@@ -553,17 +553,6 @@ func singleSeasonSeries(m catalog.Media, targetSeason int) bool {
 	return m.Seasons[0].SeasonNumber == targetSeason
 }
 
-// aliasesCarrySeasonNumber reports whether any alias ends in a season number,
-// meaning the franchise entry is numbered and must be matched exactly.
-func aliasesCarrySeasonNumber(aliases []string) bool {
-	for _, a := range aliases {
-		if trailingSeasonMarker.MatchString(a) {
-			return true
-		}
-	}
-	return false
-}
-
 func matchesTitle(value string, m catalog.Media) bool {
 	aliases := []string{normalizeTitle(m.Title), normalizeTitle(m.OriginalTitle)}
 	for i, alias := range m.Aliases {

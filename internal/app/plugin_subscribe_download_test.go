@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-func subscribeDownloadConfig() subscribegroup.Configuration {
-	return subscribegroup.Configuration{Enabled: true, UpdateDetails: []string{"分辨率", "资源质量", "特效", "制作组", "站点"}}
-}
-
 func subscribeDownloadSnapshot() downloadAddedSnapshot {
 	return downloadAddedSnapshot{DownloadKind: "intent", Hash: strings.Repeat("a", 40), SiteID: "rss-fixture", MediaType: "tv", TMDBID: 206484, Seasons: "S04", HasContext: true, HasHistory: true,
 		Metadata: &subscribegroup.Metadata{Resolution: "2160p", Quality: "WEB-DL", Effect: "HDR10", Team: "Team", Customization: "Custom"}}

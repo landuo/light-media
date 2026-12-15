@@ -37,8 +37,6 @@ type PluginStore struct {
 	notices                pluginNoticeRuntime
 }
 
-const pluginImportLimit = 64 << 20
-
 var pluginStorageVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.+\-]{0,63}$`)
 
 // NewPluginStore initializes encrypted namespaces and ordinary core storage.
@@ -84,10 +82,6 @@ func NewPluginStore(ctx context.Context, store *Store) (*PluginStore, error) {
 
 func pluginJSON(value any, object bool) (json.RawMessage, error) {
 	return pluginJSONLimit(value, object, pluginValueLimit)
-}
-
-func validPluginKey(key string) bool {
-	return key != "" && len(key) <= 256 && !strings.ContainsAny(key, "\x00\r\n")
 }
 
 func (p *PluginStore) unsealBound(kind, instanceID, key string, sealed []byte, bound int) (json.RawMessage, error) {

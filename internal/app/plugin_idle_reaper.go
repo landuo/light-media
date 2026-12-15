@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -252,9 +251,4 @@ func (a *App) pluginIdleProbe() map[string]any {
 	}
 	probe["objects"] = objects
 	return probe
-}
-
-// pluginIdleTTLSeconds renders the effective window for settings surfaces.
-func pluginIdleTTLSeconds(d time.Duration) string {
-	return strconv.FormatInt(int64(d/time.Second), 10)
 }

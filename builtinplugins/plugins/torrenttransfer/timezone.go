@@ -35,14 +35,6 @@ func sourceZoneNameValid(name string) bool {
 
 type localZoneConfig struct{ file, name string }
 
-// sourcePublicTimezone follows the installed tzlocal Linux name-discovery
-// branches. Anonymous TZif data uses the explicit host local_timezone marker,
-// so no timezone bytes or filesystem paths cross the plugin boundary.
-// root is '/' in production and mirrors tzlocal's _root isolated-test seam.
-func sourcePublicTimezone(root string) (string, error) {
-	name, _, e := resolveSourcePublicTimezone(root)
-	return name, e
-}
 func resolveSourcePublicTimezone(root string) (name string, warnings []string, err error) {
 	zone, e := resolveSourcePublicZone(root, func(message string) { warnings = append(warnings, message) })
 	return zone, warnings, e

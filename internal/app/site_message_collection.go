@@ -896,36 +896,3 @@ func (a *App) resumeSiteMessageCollections(ctx context.Context) error {
 func (a *App) finishSiteMessageAPI(ctx context.Context, r siteMessageCollection) error {
 	return bad("PLUGIN_ADAPTER_UNAVAILABLE", "旧插件站点消息入口尚未适配标准模块")
 }
-
-// Verify normal-return proofs without entering a new route or requiring an
-// active lease. Route loading recursively validates only immutable input facts.
-func (p *PluginStore) validateSiteCollectionCompletion(ctx context.Context, q pluginRemoveLinkJournalReader, r siteMessageCollection) error {
-	stored, e := p.readSiteMessageCollection(ctx, q, r.ID)
-	if e != nil {
-		return e
-	}
-	if stored.Stage != "complete" || stored.SnapshotSHA != r.SnapshotSHA {
-		return siteCollectionError()
-	}
-	for i, s := range stored.Steps {
-		if s.State == "skipped" {
-			continue
-		}
-		if s.State != "complete" {
-			return siteCollectionError()
-		}
-		var proof pluginNoticeV2Result
-		if cleanupJournalStrict(s.Result, &proof) != nil || proof.Version != 1 || !proof.SourceReturned || proof.SourceError != "" {
-			return siteCollectionError()
-		}
-		route, _, err := p.readNoticeRoute(ctx, q, proof.RouteID)
-		if err != nil {
-			return err
-		}
-		identity := siteMessageIdentity{stored.ID, i}
-		if !route.Complete || route.SourceError != "" || route.BusinessV2 == nil || route.BusinessV2.Binding.SiteMessage == nil || *route.BusinessV2.Binding.SiteMessage != identity || !bytes.Equal(route.BusinessV2.Input, s.Business) || proof.Count != route.Count || proof.LastSHA != route.LastSHA || proof.EnvelopeSHA != route.BusinessV2.EnvelopeSHA || proof.BusinessSHA != route.BusinessV2.BusinessSHA {
-			return siteCollectionError()
-		}
-	}
-	return nil
-}

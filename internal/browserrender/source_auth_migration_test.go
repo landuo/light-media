@@ -19,7 +19,6 @@ func TestSourceFSAuthenticatedSessionOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type wire struct{ Method, Path, UA, Cookie, ContentType, Body string }
 	var oracle struct {
 		Rows []struct {
 			Stage   string

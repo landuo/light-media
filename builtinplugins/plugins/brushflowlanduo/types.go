@@ -331,13 +331,6 @@ func clone(v Row) Row {
 	}
 	return r
 }
-func keys(r Rows) []string {
-	out := []string{}
-	for k := range r {
-		out = append(out, k)
-	}
-	return out
-}
 func unique(v []string) []string {
 	out := []string{}
 	seen := map[string]bool{}

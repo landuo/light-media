@@ -12,7 +12,6 @@ type rowConsts struct {
 	gcr, gcb, kg   float32
 	outMax         float32
 	one, half      float32
-	zero           float32
 }
 
 type convertRow func(dst []uint8, yf, u0, u1, v0, v1 []float32, a []uint8,
