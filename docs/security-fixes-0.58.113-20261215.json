@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-15",
+  "feature": "修复插件文本 XSS、登录限速可信代理与会话清理，并修复失效测试",
+  "authorization": "用户 2026-12-15 明确要求“将上述检查出来的问题都修复，然后部署到nas，再推送到远程main分支”。",
+  "source_commit": "19dd2abf",
+  "branch": "codex/review-fixes-20261215",
+  "main": {
+    "before": "26dc3243",
+    "after": "19dd2abf",
+    "merge": "fast-forward",
+    "origin_pushed": "26dc3243..19dd2abf main -> main"
+  },
+  "fixes": [
+    "web/src/features/plugin-history-markdown.ts 与 plugin-web-message.ts：在线插件说明和远程消息经 xss 白名单清洗后再渲染，保留 Markdown 格式并移除脚本、事件属性和不安全 URL。",
+    "internal/app/security_headers.go：统一设置 Content-Security-Policy，主 handler 与启动期 handler 均生效；script-src 为 'self' 'unsafe-eval' 以兼容插件表单表达式求值，同时禁止内联脚本与外部脚本。",
+    "internal/app/client_ip.go、types.go、runtime.go、http.go：新增可信反向代理配置；仅当直连对端属于配置的 IP/CIDR 时才使用 X-Forwarded-For 作为登录限速键，未配置时保持原先不信任转发头的语义。",
+    "web/src/components/ProxySettings.vue：网络设置新增可信反向代理字段。",
+    "internal/app/runtime.go、plugin_original_auth_ticket.go：每次登录/票据登录前清理已过期会话。",
+    "internal/app/records_sqlcheck.go：补齐验证查询的 ref_owner 列，修复缺少外部夹具时也会失败的 TestAssembledSQLUsesSplitSchema。",
+    "web/tests 两个设置测试：补齐 base-path 依赖模拟；Makefile check 增加 npm --prefix web test。",
+    "internal/app/import_run.go：整理通知改为 defer 发送，覆盖发布成功后的后续清理失败路径；新增注册转移处理器的回归用例与站点统计降级用例。",
+    "web/dist：使用 npm run build 重新生成嵌入资源。"
+  ],
+  "verification": {
+    "go_vet": "go vet ./... 通过",
+    "go_test": "go test ./... -count=1 通过",
+    "frontend_test": "npm --prefix web test：668 passed / 0 failed",
+    "frontend_typecheck": "npm --prefix web run check 通过",
+    "staticcheck": "358 条既有问题，以风格、弃用 API、端口代码中的未使用标识符为主；未发现新增的 SA 类功能性告警",
+    "csp_smoke": "本地安全模式实例与部署实例均通过无头 Chrome 加载登录页，页面渲染正常、无 CSP 拒绝记录",
+    "dependency_audit": "npm audit --omit=dev 无已知漏洞"
+  },
+  "deployed": {
+    "version": "0.58.113",
+    "build": "nas-manual-19dd2abf",
+    "image": "light-media-nas:0.58.110",
+    "image_note": "本次只改二进制与嵌入前端；运行时镜像不变，新二进制通过 compose 绑定挂载覆盖。",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.113",
+    "binary_sha256": "07e019553368fdc3633a77ace60a79b251df2f62f4bca90cf29f7f68b6df91df",
+    "binary_size": 78643362,
+    "binary_owner": "admin:Users (1000:1001), mode 705",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.113 -X light-media/internal/app.buildID=nas-manual-19dd2abf\" -o light-media-server-0.58.113 ./cmd/server",
+    "local_artifact": "work/security-fixes-20261215/light-media-server-0.58.113",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_sha256": "b123ea93523244668d820467222babb9ebf503c0486028fd6a15d33a94254429",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-security-fixes-0.58.113",
+    "compose_backup_sha256": "b1b765b16add2036ea7335071d21224ed3d7ec759491a03ba87d950c206423ee"
+  },
+  "host": {
+    "address": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "5b63cf262668523693e1b2b94c1cbd301e4027f157582688b9c57deb4f41fd41",
+    "restart_count": 0,
+    "recreate": "docker compose up -d light-media（绑定路径变化触发重建）"
+  },
+  "post_deploy": {
+    "healthz": {
+      "status": "ok",
+      "version": "0.58.113",
+      "build": "nas-manual-19dd2abf",
+      "automation": "running",
+      "plugins_loaded": 19,
+      "plugins_enabled": 14
+    },
+    "headers": "首页返回 Content-Security-Policy、X-Content-Type-Options、X-Frame-Options: DENY",
+    "ui_smoke": "无头 Chrome 加载 http://192.168.8.129:3120/ 渲染登录页成功，未出现 CSP/未捕获异常",
+    "startup_logs": "本次未新增 panic；仍有既有的启动早期插件命令读取错误与站点认证/模板告警，属于部署前已存在的站点状态问题"
+  },
+  "pending_verification": [
+    "可信反向代理配置默认留空；只有管理员在「设置 → 网络」填写 NAS 反向代理地址/网段后，登录限速才会按 X-Forwarded-For 区分客户端。未配置时保持旧行为。",
+    "未使用真实管理员密码在浏览器中验证登录后的新设置界面；已通过前端类型检查和构建验证。",
+    "插件表单的可信表达式执行属于既定插件信任模型，本次仅通过 CSP 禁止内联脚本，未重构表达式求值。"
+  ],
+  "cleanup": "保留 0.58.113 二进制与压缩前前端构建产物；未删除旧版本二进制；未改动生产数据库结构。"
+}
