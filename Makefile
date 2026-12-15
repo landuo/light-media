@@ -14,6 +14,7 @@ check: web-build dateparser-check
 	CGO_ENABLED=0 go test -tags modernconly ./...
 	go vet ./...
 	go mod verify
+	npm --prefix web test
 
 build: web-build
 	mkdir -p bin
