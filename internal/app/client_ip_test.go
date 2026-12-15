@@ -20,7 +20,9 @@ func TestLoginClientHostTrustsForwardedHeadersOnlyFromConfiguredProxy(t *testing
 		trusted           []string
 		want              string
 	}{
-		{"unconfigured proxy is not trusted", "192.0.2.10:1234", "198.51.100.7", nil, "192.0.2.10"},
+		{"unconfigured remote proxy is not trusted", "192.0.2.10:1234", "198.51.100.7", nil, "192.0.2.10"},
+		{"unconfigured loopback proxy is trusted", "127.0.0.1:1234", "198.51.100.7", nil, "198.51.100.7"},
+		{"unconfigured loopback IPv6 proxy is trusted", "[::1]:1234", "198.51.100.7", nil, "198.51.100.7"},
 		{"trusted CIDR uses forwarded client", "192.0.2.10:1234", "198.51.100.7", []string{"192.0.2.0/24"}, "198.51.100.7"},
 		{"trusted single address", "192.0.2.10:1234", "198.51.100.7", []string{"192.0.2.10"}, "198.51.100.7"},
 		{"rightmost untrusted wins", "192.0.2.10:1234", "198.51.100.7, 203.0.113.9", []string{"192.0.2.0/24", "203.0.113.0/24"}, "198.51.100.7"},

@@ -156,7 +156,8 @@ type App struct {
 	importSourceLink                func(int, string, int, string, int) error // Owned syscall-failure seam; nil uses actual Linkat.
 	importAutoCommit                func(*sql.Tx) error                       // Owned lost-ack seam; nil uses actual Commit.
 	subMu                           sync.Mutex
-	downloadMu                      sync.Mutex
+	downloadMu                      sync.RWMutex
+	downloadLocks                   sync.Map // downloader ID -> *sync.Mutex; readers share downloadMu.
 	materialMu                      sync.Mutex
 	materials                       map[string][]byte
 	siteLocks                       sync.Map

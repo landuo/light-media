@@ -69,9 +69,16 @@ func forwardedAddress(value string) (netip.Addr, bool) {
 	return netip.Addr{}, false
 }
 
+var loopbackTrustedProxyPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("::1/128"),
+}
+
 // loginClientHost returns the address used to rate-limit a login. Forwarded
-// headers are consulted only when the direct peer is explicitly configured as
-// a trusted reverse proxy; otherwise they stay untrusted exactly as before.
+// headers are consulted only when the direct peer is a trusted reverse proxy:
+// an explicitly configured address/network, or loopback when the setting is
+// empty (the common same-host proxy setup). A remote proxy still needs to be
+// listed by the administrator.
 func loginClientHost(r *http.Request, trusted []string) string {
 	peer := hostWithoutPort(r.RemoteAddr)
 	peerAddr, err := netip.ParseAddr(peer)
@@ -80,7 +87,13 @@ func loginClientHost(r *http.Request, trusted []string) string {
 	}
 	peerAddr = peerAddr.Unmap()
 	prefixes, err := trustedProxyPrefixes(trusted)
-	if err != nil || len(prefixes) == 0 || !prefixContains(prefixes, peerAddr) {
+	if err != nil {
+		return peerAddr.String()
+	}
+	if len(prefixes) == 0 {
+		prefixes = loopbackTrustedProxyPrefixes
+	}
+	if !prefixContains(prefixes, peerAddr) {
 		return peerAddr.String()
 	}
 	raw := []string{}

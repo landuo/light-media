@@ -9,7 +9,16 @@ dateparser-check:
 	go -C third_party/go-dateparser test -race ./internal/data -run '^TestConcurrentFirstLocaleLookup$$' -count=1
 
 check: web-build dateparser-check
-	go test ./...
+	@out=$$(mktemp); \
+	if go test ./... >"$$out" 2>&1; then status=0; else status=$$?; fi; \
+	cat "$$out"; \
+	if [ $$status -ne 0 ]; then rm -f "$$out"; exit $$status; fi; \
+	if grep -q "skipping light-media/internal/app" "$$out"; then \
+		rm -f "$$out"; \
+		echo "internal/app tests were skipped: set OWNED_*_BINARY fixture workers (see docs/history-mp-final-delivery-20261115.md)" >&2; \
+		exit 1; \
+	fi; \
+	rm -f "$$out"
 	go test -race ./...
 	CGO_ENABLED=0 go test -tags modernconly ./...
 	go vet ./...

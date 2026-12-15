@@ -902,6 +902,9 @@ onActivated(() => {
       ></VAlert
     >
     <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <VAlert v-if="tab === 'installed'" type="info" variant="tonal" class="mb-4" role="note">
+      已安装插件的页面脚本会在当前管理员会话中执行，请只安装可信来源的插件。
+    </VAlert>
     <VAlert
       v-if="tab === 'market' && marketFailures.length"
       type="warning"

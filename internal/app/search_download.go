@@ -1105,8 +1105,12 @@ func (a *App) confirmDownload(ctx context.Context, key string, acceptExtra bool)
 	return intent, tx.Commit()
 }
 func (a *App) runDownload(ctx context.Context, j Job, key string) error {
-	a.downloadMu.Lock()
-	defer a.downloadMu.Unlock()
+	var probe Intent
+	if e := a.Store.Get(ctx, "intent", key, &probe); e != nil {
+		return e
+	}
+	unlock := a.lockDownloader(probe.DownloaderID)
+	defer unlock()
 	var in Intent
 	if e := a.Store.Get(ctx, "intent", key, &in); e != nil {
 		return e
@@ -1806,8 +1810,12 @@ func (a *App) downloadInstances(ctx context.Context, selector string) ([]map[str
 	return instances, nil
 }
 func (a *App) downloadAction(ctx context.Context, key, action string) error {
-	a.downloadMu.Lock()
-	defer a.downloadMu.Unlock()
+	var probe Intent
+	if e := a.Store.Get(ctx, "intent", key, &probe); e != nil {
+		return e
+	}
+	unlock := a.lockDownloader(probe.DownloaderID)
+	defer unlock()
 	var in Intent
 	if e := a.Store.Get(ctx, "intent", key, &in); e != nil {
 		return e
@@ -1882,8 +1890,8 @@ func (a *App) downloadAction(ctx context.Context, key, action string) error {
 	return moduleErr
 }
 func (a *App) pollDownloads(ctx context.Context) error {
-	a.downloadMu.Lock()
-	defer a.downloadMu.Unlock()
+	a.downloadMu.RLock()
+	defer a.downloadMu.RUnlock()
 	// Only the completed-tag repair is bounded. Old pending downloads still
 	// need polling when recent history alone fills that window.
 	raw, e := a.Store.listRecordPayloads(ctx, `WITH recent_imported AS (
@@ -1914,105 +1922,147 @@ func (a *App) pollDownloads(ctx context.Context) error {
 			}
 		}
 	}
-	for instance, intents := range byInstance {
-		d, e := a.downloader(instance)
-		if e != nil {
-			continue
-		}
-		client, e := download.New(d.Config)
-		if e != nil {
-			continue
-		}
-		tasks, e := client.List(ctx)
-		a.recordDirectoryDownloaderStatus(ctx, instance, e)
-		if e != nil {
-			for _, in := range intents {
-				_ = a.saveIntentError(ctx, in.ID, a.clean(e.Error()))
-			}
-			continue
-		}
-		for _, in := range intents {
-			for _, t := range tasks {
-				if !sameHash(t.Hash, in.Hash) {
-					continue
-				}
-				if in.State == "imported" {
-					// Pinned TransferChain's all-history-hit fallback retries an
-					// untagged completed torrent without republishing its files.
-					marked := false
-					for _, tag := range t.Tags {
-						marked = marked || strings.TrimSpace(tag) == "已整理"
-					}
-					if !marked && t.Progress >= 1 && !a.paused() {
-						if err := a.markOriginalTorrentCompleted(ctx, in); err != nil {
-							a.log("WARN", "imports", "torrent_completion_check_failed", a.clean(err.Error()), in.WorkflowID, "")
-						}
-					}
-					break
-				}
-				// A pending reconciliation whose receipt never arrived is
-				// recovered from downloader evidence before progress is read:
-				// otherwise the guard below rejects every observation and the
-				// finished torrent is never adopted.
-				if advanced, e := a.confirmReconciledAcceptance(ctx, in, t); e != nil {
-					a.log("WARN", "downloads", "acceptance_reconcile_failed", a.clean(e.Error()), in.WorkflowID, "")
-				} else if advanced {
-					if err := a.Store.Get(ctx, "intent", in.ID, &in); err != nil {
-						break
-					}
-				}
-				latest, terminal, err := a.saveIntentProgress(ctx, in.ID, t)
-				if err != nil {
-					if ctx.Err() != nil {
-						return ctx.Err()
-					}
-					message := a.clean(err.Error())
-					_ = a.saveIntentError(ctx, in.ID, message)
-					a.recordDirectoryIntentError(ctx, in, err)
-					a.log("WARN", "downloads", "intent_poll_failed", message, in.WorkflowID, "")
-					break
-				}
-				if terminal {
-					break
-				}
-				in = latest
-				if in.State == "downloaded" && in.DownloaderID != "" {
-					if err = a.guardDownloaderSnapshot(ctx, in); err != nil {
-						_ = a.saveIntentError(ctx, in.ID, a.clean(err.Error()))
-						a.recordDirectoryIntentError(ctx, in, err)
-						continue
-					}
-				}
-				stepCtx := ctx
-				if parent, err := scanJob(a.Store.DB.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE kind IN ('download','lark_download') AND json_extract(payload,'$.id')=? ORDER BY created_at DESC LIMIT 1`, in.ID)); err == nil {
-					stepCtx = a.traceContext(ctx, in.WorkflowID, parent.ID, parent.RequestID)
-				}
-				if in.State == "downloaded" {
-					if err = a.bindCompletedDirectory(stepCtx, &in, t, d); err != nil {
-						a.recordDirectoryIntentError(ctx, in, err)
-						_ = a.saveIntentError(ctx, in.ID, a.clean(err.Error()))
-						continue
-					}
-				}
-				if in.State == "downloaded" && in.ImportPlanID != "" && !a.paused() {
-					if e = a.resumeCompletedPlan(stepCtx, &in); e != nil {
-						a.log("WARN", "imports", "plan_waiting", e.Error(), in.WorkflowID, "")
-					}
-				}
-				if in.State == "downloaded" && in.ImportPlanID == "" && !a.paused() {
-					if e = a.planCompletedDownload(stepCtx, client, d, &in, t); e != nil {
-						in.Error = a.clean(e.Error())
-						_ = a.saveIntentError(ctx, in.ID, in.Error)
-						a.recordDirectoryIntentError(ctx, in, e)
-						a.log("WARN", "imports", "download_needs_review", in.Error, in.WorkflowID, "")
-					}
-				}
-				break
-			}
+	for instance := range byInstance {
+		if e := a.pollDownloaderInstance(ctx, instance); e != nil {
+			return e
 		}
 	}
 	return nil
 }
+
+func (a *App) pollDownloaderIntents(ctx context.Context, instance string) ([]Intent, error) {
+	raw, e := a.Store.listRecordPayloads(ctx, `WITH recent_imported AS (
+		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
+		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.state')='imported' END
+		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.downloader_id')=? END
+		ORDER BY updated_at DESC,uid LIMIT 500
+	)
+	SELECT payload FROM (
+		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
+		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.state') IN ('accepted','downloading','downloaded','reconcile_pending') END
+		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.downloader_id')=? END
+		UNION ALL SELECT payload,updated_at,uid FROM recent_imported
+	) ORDER BY updated_at DESC,uid`, instance, instance)
+	if e != nil {
+		return nil, e
+	}
+	out := []Intent{}
+	for _, b := range raw {
+		var in Intent
+		if json.Unmarshal(b, &in) != nil {
+			continue
+		}
+		out = append(out, in)
+	}
+	return out, nil
+}
+
+func (a *App) pollDownloaderInstance(ctx context.Context, instance string) error {
+	unlock := a.lockDownloaderRead(instance)
+	defer unlock()
+
+	intents, e := a.pollDownloaderIntents(ctx, instance)
+	if e != nil {
+		return e
+	}
+	d, e := a.downloader(instance)
+	if e != nil {
+		return nil
+	}
+	client, e := download.New(d.Config)
+	if e != nil {
+		return nil
+	}
+	tasks, e := client.List(ctx)
+	a.recordDirectoryDownloaderStatus(ctx, instance, e)
+	if e != nil {
+		for _, in := range intents {
+			_ = a.saveIntentError(ctx, in.ID, a.clean(e.Error()))
+		}
+		return nil
+	}
+	for _, in := range intents {
+		for _, t := range tasks {
+			if !sameHash(t.Hash, in.Hash) {
+				continue
+			}
+			if in.State == "imported" {
+				// Pinned TransferChain's all-history-hit fallback retries an
+				// untagged completed torrent without republishing its files.
+				marked := false
+				for _, tag := range t.Tags {
+					marked = marked || strings.TrimSpace(tag) == "已整理"
+				}
+				if !marked && t.Progress >= 1 && !a.paused() {
+					if err := a.markOriginalTorrentCompleted(ctx, in); err != nil {
+						a.log("WARN", "imports", "torrent_completion_check_failed", a.clean(err.Error()), in.WorkflowID, "")
+					}
+				}
+				break
+			}
+			// A pending reconciliation whose receipt never arrived is
+			// recovered from downloader evidence before progress is read:
+			// otherwise the guard below rejects every observation and the
+			// finished torrent is never adopted.
+			if advanced, e := a.confirmReconciledAcceptance(ctx, in, t); e != nil {
+				a.log("WARN", "downloads", "acceptance_reconcile_failed", a.clean(e.Error()), in.WorkflowID, "")
+			} else if advanced {
+				if err := a.Store.Get(ctx, "intent", in.ID, &in); err != nil {
+					break
+				}
+			}
+			latest, terminal, err := a.saveIntentProgress(ctx, in.ID, t)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				message := a.clean(err.Error())
+				_ = a.saveIntentError(ctx, in.ID, message)
+				a.recordDirectoryIntentError(ctx, in, err)
+				a.log("WARN", "downloads", "intent_poll_failed", message, in.WorkflowID, "")
+				break
+			}
+			if terminal {
+				break
+			}
+			in = latest
+			if in.State == "downloaded" && in.DownloaderID != "" {
+				if err = a.guardDownloaderSnapshot(ctx, in); err != nil {
+					_ = a.saveIntentError(ctx, in.ID, a.clean(err.Error()))
+					a.recordDirectoryIntentError(ctx, in, err)
+					continue
+				}
+			}
+			stepCtx := ctx
+			if parent, err := scanJob(a.Store.DB.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE kind IN ('download','lark_download') AND json_extract(payload,'$.id')=? ORDER BY created_at DESC LIMIT 1`, in.ID)); err == nil {
+				stepCtx = a.traceContext(ctx, in.WorkflowID, parent.ID, parent.RequestID)
+			}
+			if in.State == "downloaded" {
+				if err = a.bindCompletedDirectory(stepCtx, &in, t, d); err != nil {
+					a.recordDirectoryIntentError(ctx, in, err)
+					_ = a.saveIntentError(ctx, in.ID, a.clean(err.Error()))
+					continue
+				}
+			}
+			if in.State == "downloaded" && in.ImportPlanID != "" && !a.paused() {
+				if e = a.resumeCompletedPlan(stepCtx, &in); e != nil {
+					a.log("WARN", "imports", "plan_waiting", e.Error(), in.WorkflowID, "")
+				}
+			}
+			if in.State == "downloaded" && in.ImportPlanID == "" && !a.paused() {
+				if e = a.planCompletedDownload(stepCtx, client, d, &in, t); e != nil {
+					in.Error = a.clean(e.Error())
+					_ = a.saveIntentError(ctx, in.ID, in.Error)
+					a.recordDirectoryIntentError(ctx, in, e)
+					a.log("WARN", "imports", "download_needs_review", in.Error, in.WorkflowID, "")
+				}
+			}
+			break
+		}
+	}
+	return nil
+}
+
 func (a *App) planCompletedDownload(ctx context.Context, c *download.Client, d DownloaderConfig, in *Intent, task download.Task) (resultErr error) {
 	if e := a.guardDownloaderSnapshot(ctx, *in); e != nil {
 		return e

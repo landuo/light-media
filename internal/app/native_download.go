@@ -150,8 +150,8 @@ func (a *App) addNativeDownload(ctx context.Context, in NativeDownloadRequest) (
 		return out, err
 	}
 	defer release()
-	a.downloadMu.Lock()
-	defer a.downloadMu.Unlock()
+	unlock := a.lockDownloader(d.ID)
+	defer unlock()
 	var previous []byte
 	var superseded *NativeDownload
 	err = a.Store.DB.QueryRowContext(ctx, `SELECT payload FROM downloadhistory WHERE record_kind='native_download' AND lower(json_extract(payload,'$.hash'))=lower(?) AND json_extract(payload,'$.downloader_id')=? AND json_extract(payload,'$.state')!='cancelled' ORDER BY updated_at DESC LIMIT 1`, material.Hash, d.ID).Scan(&previous)
@@ -230,8 +230,12 @@ func (a *App) addNativeDownload(ctx context.Context, in NativeDownloadRequest) (
 }
 
 func (a *App) runNativeDownload(ctx context.Context, job Job, key string) (result error) {
-	a.downloadMu.Lock()
-	defer a.downloadMu.Unlock()
+	var probe NativeDownload
+	if err := a.Store.Get(ctx, "native_download", key, &probe); err != nil {
+		return err
+	}
+	unlock := a.lockDownloader(probe.DownloaderID)
+	defer unlock()
 	var in NativeDownload
 	if err := a.Store.Get(ctx, "native_download", key, &in); err != nil {
 		return err
@@ -362,8 +366,8 @@ func (a *App) downloaderTaskAction(ctx context.Context, downloaderID, hash, acti
 	default:
 		return bad("INVALID_ACTION", "未知下载操作")
 	}
-	a.downloadMu.Lock()
-	defer a.downloadMu.Unlock()
+	unlock := a.lockDownloader(downloaderID)
+	defer unlock()
 	d, err := a.downloader(downloaderID)
 	if err != nil {
 		return err

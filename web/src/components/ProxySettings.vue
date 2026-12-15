@@ -88,7 +88,7 @@ onMounted(() => action(load));
     maxlength="2048"
     :disabled="loading || saving"
     placeholder="例如 127.0.0.1, 192.168.1.0/24"
-    :hint="'反向代理地址或网段，逗号分隔。只有来自这些地址的 X-Forwarded-For 才用于登录限速，留空则不信任转发头。'"
+    :hint="'反向代理地址或网段，逗号分隔。只有来自这些地址的 X-Forwarded-For 才用于登录限速；留空时仅信任本机回环地址，远程反向代理必须填写。'"
     persistent-hint
   />
   <p class="hint">
