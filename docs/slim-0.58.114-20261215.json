@@ -1,0 +1,68 @@
+{
+  "date": "2026-12-15",
+  "feature": "清理未引用代码与历史测试数据，修复登录限速转发头信任、订阅统计 TLS 校验与订阅查询索引",
+  "authorization": "用户 2026-12-15 明确要求“推送到远程main分支，并且部署”。",
+  "source_commit": "ab1ae17c",
+  "branch": "chore/slim-20261215",
+  "main": {
+    "before": "8133c50f",
+    "after": "ab1ae17c",
+    "merge": "fast-forward",
+    "origin_pushed": "8133c50f..ab1ae17c main -> main"
+  },
+  "changes": {
+    "slim_commit": "5da5234e",
+    "slim": "删除 3,805 个未被引用的文件与 85.22 MB 历史测试数据；删除 1,513 行未使用 Go 代码，staticcheck U1000 从 126 降至 7；删除无用前端模块 PluginPieChart、file-organize 及其测试。",
+    "security_commit": "ab1ae17c",
+    "security": "登录限速忽略客户端可伪造的 X-Real-IP，仅使用可信代理下发的 X-Forwarded-For；订阅统计同步/异步请求启用 TLS 证书校验；订阅媒体查询补充 record_kind 谓词以使用媒体键索引。"
+  },
+  "verification": {
+    "go_test": "go test ./... 通过；注意 internal/app 在未配置 OWNED_* fixture workers 时由 TestMain 跳过",
+    "go_vet": "go vet ./... 通过",
+    "targeted_tests": "带本机 fixture workers 运行登录限速、X-Real-IP、订阅查询索引测试通过；internal/subscriptionstats 全包测试通过",
+    "linux_build": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly ./... 通过",
+    "ui_smoke": "部署后无头 Chrome 加载登录页成功，无 CSP 或未捕获异常"
+  },
+  "deployed": {
+    "version": "0.58.114",
+    "build": "nas-manual-ab1ae17c",
+    "image": "light-media-nas:0.58.110",
+    "image_note": "运行时镜像不变，新二进制通过 compose 绑定挂载覆盖。",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.114",
+    "binary_sha256": "096b23330f36779a044df9423ae8aef3bfb018b71b29e85d2363a1921b6517a0",
+    "binary_size": 78643362,
+    "binary_owner": "admin:Users (1000:1001), mode 705",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.114 -X light-media/internal/app.buildID=nas-manual-ab1ae17c\" -o light-media-server-0.58.114 ./cmd/server",
+    "local_artifact": "work/slim-deploy-20261215/light-media-server-0.58.114",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_sha256": "e5eacc247988136eb4abf03a9ec1ded937083503f1766e11d2c7a496e8d64e90",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-slim-0.58.114",
+    "compose_backup_sha256": "b123ea93523244668d820467222babb9ebf503c0486028fd6a15d33a94254429"
+  },
+  "host": {
+    "address": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "7842eee18c9976eb656bee50dce9e8ba71d993aef6eed5e7f79b8ee99f87c99d",
+    "restart_count": 0,
+    "recreate": "docker compose up -d light-media（绑定路径变化触发重建）"
+  },
+  "post_deploy": {
+    "healthz": {
+      "status": "ok",
+      "version": "0.58.114",
+      "build": "nas-manual-ab1ae17c",
+      "automation": "running",
+      "plugins_loaded": 19,
+      "plugins_enabled": 14
+    },
+    "headers": "首页返回 Content-Security-Policy、X-Content-Type-Options、X-Frame-Options: DENY",
+    "ui_smoke": "无头 Chrome 加载 http://192.168.8.129:3120/ 渲染登录页成功，未出现 CSP/未捕获异常",
+    "startup_logs": "仍有既有启动早期插件命令/API 读取 ERROR 与站点认证告警，部署前已存在"
+  },
+  "pending_verification": [
+    "订阅统计服务器若使用自签证书，启用 TLS 校验后可能连接失败；需配置受信任 CA，或另行增加显式每源 TLS 开关。",
+    "反向代理部署仍需在“设置 → 网络 → 可信反向代理”填写代理地址；当前不可确认 NAS 设置是否已配置。",
+    "未用真实 fixture workers 运行完整 internal/app 套件；默认 go test 会跳过该包。"
+  ],
+  "cleanup": "保留 0.58.114 二进制与本地构建产物；旧版本二进制保留；未改动数据库结构。"
+}
