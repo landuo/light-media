@@ -1,0 +1,48 @@
+{
+  "date": "2026-12-16",
+  "feature": "精简光影 Docker 镜像：清除历史二进制层并裁剪浏览器运行时",
+  "authorization": "用户 2026-12-16 询问镜像体积与可优化内容。",
+  "old_image": {
+    "tag": "light-media-nas:0.58.110",
+    "image_id": "sha256:2441b20d254dcdf3332ca539c9348faf2883f6ad5bebae2fbfeac475d64fe467",
+    "size_bytes": 5414449617,
+    "size_human": "5.41GB",
+    "layers": 71,
+    "why_large": "历史部署每次把新版 light-media-server-0.58.x 作为 COPY 层追加到旧镜像，累计保留 55 个 77.9-78.6MB 的旧二进制层（约 4.31GB）；此外 Chromium 运行时 687MB、Debian 依赖/字体/Xvfb 约 414MB 被完整保留。"
+  },
+  "new_image": {
+    "tag": "light-media-nas:0.58.120",
+    "image_id": "sha256:466eaf46bd40f195f1049cbf5d0815363646855ce013523b99d4d44abb32e231",
+    "size_bytes": 965015184,
+    "size_human": "965MB",
+    "saved_bytes": 4449434433,
+    "saved_percent": 82.2,
+    "build_method": "从已验证的 0.58.110 运行时导出完整 rootfs，替换为当前 0.58.120 二进制，删除 chromedriver 与不需要的语言包，再以单层 docker import 并重设 entrypoint/CMD/USER/ENV/PORT/VOLUME 配置。"
+  },
+  "pruning": {
+    "removed_binary_layers": "55 个历史二进制层（约 4.31GB）；新镜像只保留当前 0.58.120 二进制一次（76MB）。",
+    "removed_chromedriver": "26MB；Go 通过 chromedp 直接使用 CDP，不调用 chromedriver。",
+    "removed_browser_locales": "656 个语言包裁剪为 en-US/zh-CN/zh-TW 3 个（约 193MB 减至约 1.7MB）。",
+    "kept_runtime": "保留 Chromium 146.0.7680.177 本体、普通共享库、字体、Xvfb、CloakBrowser 许可文件，维持站点验证码/OCR/自动登录与浏览器源能力。"
+  },
+  "dockerfile": {
+    "path": "Dockerfile",
+    "change": "浏览器运行时安装后删除 chromedriver，并仅保留 en-US/zh-CN/zh-TW locale，防止后续镜像构建重新引入这部分体积。"
+  },
+  "deployment": {
+    "compose_before_sha256": "c63842cd89db310bbed39af0b25047425d037c56e9c1439debbd446b41be4c73",
+    "compose_after_sha256": "af594f7571c2f448cd5b98839d50b82e65b06b211c9f63a0b4cf5ee8490dac19",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-slim-image-20261216",
+    "container_id": "5aed14bdf313cda3e694eaa47d75e089a73c6801526e53090a6931cfd9b525fe",
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "current_image": "light-media-nas:0.58.120",
+    "old_image_removed": true
+  },
+  "verification": {
+    "health": "status=ok，version=0.58.120，build=nas-manual-3359fcc7，automation=running，plugins_loaded=19，plugins_enabled=14",
+    "page": "首页 HTTP 200",
+    "browser": "镜像内 Chromium 146.0.7680.177 可执行；locales 仅 en-US/zh-CN/zh-TW；chromedriver 不存在",
+    "runtime": "生产 compose 仍绑定 /vol1/1000/docker/light-media/bin/light-media-server-0.58.120；镜像内也包含同一 0.58.120 二进制"
+  }
+}

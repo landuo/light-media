@@ -19,6 +19,8 @@ FROM debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde
 ARG TARGETARCH
 # The ordinary page-source helper needs native Chromium and a virtual display.
 # Install its runtime only; the application and CDP driver remain Go binaries.
+# chromedriver is unused (chromedp talks CDP directly) and the 656 browser locale
+# packs are not needed beyond the languages this deployment renders.
 RUN apt-get -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates \
     && sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
@@ -35,6 +37,9 @@ RUN apt-get -o Acquire::Retries=3 update \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/install-browser-runtime.sh /tmp/install-browser-runtime.sh
 RUN sh /tmp/install-browser-runtime.sh /usr/local/lib/light-media/cloakbrowser "$TARGETARCH" \
+    && rm -f /usr/local/lib/light-media/cloakbrowser/chromedriver \
+    && find /usr/local/lib/light-media/cloakbrowser/locales -type f \
+       ! -name 'en-US.pak' ! -name 'zh-CN.pak' ! -name 'zh-TW.pak' -delete \
     && rm /tmp/install-browser-runtime.sh \
     && apt-get purge -y --auto-remove curl \
     && rm -rf /var/lib/apt/lists/*
