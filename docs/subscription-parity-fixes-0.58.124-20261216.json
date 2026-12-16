@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-16",
+  "feature": "订阅功能对齐修复与 MoviePilot 兼容代码清理",
+  "basis": "用户要求修复订阅审查报告中的问题，并删除可删除的兼容代码。",
+  "changes": {
+    "paused_manual_check": "网页立即检查任务携带 paused/UI manual 标记，暂停订阅可执行手动检查；计划任务仍只检查活动订阅。",
+    "release_date_gate": "删除普通订阅与洗版订阅自创的“电影未到上映日期不检查”前置拦截，按 MoviePilot 继续搜索。",
+    "source_state": "普通与洗版订阅真正发起搜索后，活动且 source state=N 的订阅转为 R；保留 P/S 状态。",
+    "total_episode_scope": "订阅范围刷新后再计算本轮检查的 episodeScope，元数据新增集不再延迟一轮。",
+    "subscription_limit": "删除500条上限及取消行计数；已取消订阅不再阻塞新增订阅。",
+    "manual_notification": "计划订阅检查失败继续静默；网页/聊天手动检查失败保留任务通知。",
+    "history": "新增 GET /api/subscriptions/history（type/page/count）与 DELETE /api/subscriptions/history/{id}，从密封 plugin_record 解封；订阅页新增“订阅历史”弹窗，支持查看和删除。",
+    "dead_code": "删除 completed 订阅死分支、guardAcceptedDownloadProgressTx no-op 及全部调用、recordKindAlias 空别名机制；legacy canceled 状态在订阅查询中统一处理。",
+    "compatibility_tables": "从 mpTables/mpCols 删除 plugindata、siteuserdata、subscribehistory、downloadfailure、downloadfiles、mediaserveritem、workflow、agentchat、agenttask、passkey 声明；不执行物理 DROP，保留已有旧表数据。",
+    "projection_trim": "活动 MP 表只继续投影当前仍读取的列（user.name、userconfig.username/key、systemconfig.key、site.name/url、message.read、subscribe.tmdbid/lack_episode/state/downloader、downloadhistory.path/downloader/download_hash/state），删除对应的未读取投影及无用索引。",
+    "plugin_archive": "插件历史归档 DDL 只保留现有代码仍使用的核心表；删除无引用的历史表创建语句，不删除旧库已有物理表。"
+  },
+  "deployments": {
+    "version": "0.58.124",
+    "build": "nas-manual-9e09559e",
+    "commit": "9e09559e",
+    "binary_sha256": "e7458fd9355ecf1ebfb83df70256817b1c042d811b35b4306e6e69ed660c8e0b",
+    "compose_before_sha256": "b4b4aa5625acb1b623cdcb02e0b464600204062edbdb8c26b95980ed969042cb",
+    "compose_after_sha256": "bf872ec97aba7313e59e6e2ce15016a42ff656c33fb9632ba0e0019faa29df11",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-0.58.124",
+    "container_id": "60192df01481d5a9833e4ac489fa76be1ba489eb6274e2a42b9a2a8b98d6d223"
+  },
+  "verification": {
+    "health": "生产健康检查 status=ok，version=0.58.124，build=nas-manual-9e09559e，automation=running",
+    "targeted_tests": "订阅通知、暂停手动检查、source state N→R、订阅历史列表/过滤/删除、取消行不阻塞新增、真实普通订阅完成、通知与 schema/store 回归测试通过",
+    "race": "新增订阅修复测试 race 通过",
+    "vet": "go vet ./... 通过",
+    "frontend": "npm run build 与 npm test 通过（665 tests）",
+    "known_baseline": "完整 internal/app fixture 套件仍有已知的次序/夹具基线失败，已使用单测与针对性回归覆盖本次改动",
+    "production_history": "生产 plugin_record 中已有 3 条 subscription_history 记录，当前没有检查订阅失败通知"
+  }
+}
