@@ -43,7 +43,7 @@ const originalCurrentSubscriptionAliases = `
 SELECT a.number, r.id, r.payload
 FROM original_subscription_aliases a
 JOIN subscribe r ON r.uid = a.subscription_id
-WHERE json_extract(r.payload, '$.state') IN ('active', 'paused')`
+WHERE r.state IN ('active', 'paused')`
 
 func (s *Store) originalSubscriptionAliases(ctx context.Context) ([]originalSubscriptionAlias, error) {
 	rows, err := s.DB.QueryContext(ctx, originalCurrentSubscriptionAliases+` ORDER BY a.number`)

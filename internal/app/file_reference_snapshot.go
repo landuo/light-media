@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+
+	"light-media/internal/catalog"
 )
 
 // Only asset and sidecar ownership is reusable. Plans and filesystem identities
@@ -41,36 +43,48 @@ func (s *Store) fileReferences(ctx context.Context, tx *sql.Tx) (*fileReferenceS
 	if snapshot := s.fileReferencesCache.Load(); snapshot != nil && snapshot.version == version {
 		return snapshot, nil
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT 0,payload FROM library_asset UNION ALL SELECT 1,payload FROM managed_file")
+	snapshot := &fileReferenceSnapshot{version: version, states: map[string]string{}}
+	assets, err := tx.QueryContext(ctx, `SELECT id,COALESCE(path,''),COALESCE(state,''),COALESCE(root_id,''),
+		COALESCE(json_extract(payload,'$.source_path'),''),
+		COALESCE(json_extract(payload,'$.media.media_type'),''),
+		COALESCE(CAST(json_extract(payload,'$.media.id') AS INTEGER),0),
+		COALESCE(json_extract(payload,'$.media.media_source'),''),
+		COALESCE(json_extract(payload,'$.media.media_id'),'')
+		FROM library_asset`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	snapshot := &fileReferenceSnapshot{version: version, states: map[string]string{}}
-	for rows.Next() {
-		var kind int
-		var raw sql.RawBytes
-		if err := rows.Scan(&kind, &raw); err != nil {
+	for assets.Next() {
+		var id, path, state, rootID, sourcePath, mediaType, providerSource, providerID string
+		var mediaID int64
+		if err = assets.Scan(&id, &path, &state, &rootID, &sourcePath, &mediaType, &mediaID, &providerSource, &providerID); err != nil {
+			assets.Close()
 			return nil, err
 		}
-		if kind == 0 {
-			var asset Asset
-			if err := json.Unmarshal(raw, &asset); err != nil {
-				return nil, err
-			}
-			snapshot.states[asset.ID] = asset.State
-			if asset.State != "removed" && asset.State != "superseded" {
-				snapshot.assets = append(snapshot.assets, fileReferenceAsset{asset.Path, asset.SourcePath, asset.RootID, mediaKey(asset.Media)})
-			}
-		} else {
-			var file managedFile
-			if err := json.Unmarshal(raw, &file); err != nil {
-				return nil, err
-			}
-			snapshot.managed = append(snapshot.managed, fileReferenceManaged{file.Path, file.AssetID, file.RootID, file.MediaKey})
+		snapshot.states[id] = state
+		if state != "removed" && state != "superseded" {
+			media := catalog.Media{ID: mediaID, MediaType: mediaType, ProviderSource: providerSource, ProviderID: providerID}
+			snapshot.assets = append(snapshot.assets, fileReferenceAsset{path, sourcePath, rootID, mediaKey(media)})
 		}
 	}
-	if err = rows.Err(); err != nil {
+	if err = assets.Err(); err != nil {
+		assets.Close()
+		return nil, err
+	}
+	assets.Close()
+	files, err := tx.QueryContext(ctx, `SELECT COALESCE(path,''),COALESCE(asset_id,''),COALESCE(root_id,''),COALESCE(media_key,'') FROM managed_file`)
+	if err != nil {
+		return nil, err
+	}
+	defer files.Close()
+	for files.Next() {
+		var path, assetID, rootID, mediaKeyValue string
+		if err = files.Scan(&path, &assetID, &rootID, &mediaKeyValue); err != nil {
+			return nil, err
+		}
+		snapshot.managed = append(snapshot.managed, fileReferenceManaged{path, assetID, rootID, mediaKeyValue})
+	}
+	if err = files.Err(); err != nil {
 		return nil, err
 	}
 	// Concurrent readers may publish different snapshots. Each reader compares

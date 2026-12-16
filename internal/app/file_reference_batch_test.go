@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"light-media/internal/catalog"
 )
 
 func TestFileReferenceBatchRechecksActivePlansAndOwners(t *testing.T) {
@@ -119,5 +121,24 @@ func TestFileReferenceSnapshotInvalidationAndRollback(t *testing.T) {
 	}
 	if s := load(); len(s.managed) != 0 || added.managed[0].Path == file.Path {
 		t.Fatal("delete or snapshot isolation failed")
+	}
+}
+
+func TestFileReferenceSnapshotKeepsProviderMediaIdentity(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	asset := Asset{
+		ID: "provider-asset", State: "present", Path: filepath.Join(t.TempDir(), "episode.mkv"),
+		Media: catalog.Media{MediaType: "tv", ProviderSource: "douban", ProviderID: "704"},
+	}
+	if err := a.Store.Put(ctx, "asset", asset.ID, asset); err != nil {
+		t.Fatal(err)
+	}
+	refs, _, err := a.Store.mutationReferences(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs.assets) != 1 || refs.assets[0].MediaKey != mediaKey(asset.Media) {
+		t.Fatalf("provider identity changed in projected snapshot: %+v, want %s", refs.assets, mediaKey(asset.Media))
 	}
 }

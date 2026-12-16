@@ -27,9 +27,9 @@ func (a *App) matchingSubscriptions(ctx context.Context, kind string, id int64) 
 	if !validMedia(kind, id) {
 		return nil, bad("INVALID_MEDIA", "请选择明确的电影或剧集身份")
 	}
-	rows, err := a.Store.reader().QueryContext(ctx, `SELECT uid,COALESCE(json_extract(payload,'$.season'),0),json_extract(payload,'$.state')
+	rows, err := a.Store.reader().QueryContext(ctx, `SELECT uid,COALESCE(json_extract(payload,'$.season'),0),state
 		FROM subscribe WHERE record_kind='subscription' AND (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id'))=?
-		AND json_extract(payload,'$.state') NOT IN ('cancelled','canceled') ORDER BY updated_at DESC,uid`, kind+":"+strconv.FormatInt(id, 10))
+		AND state NOT IN ('cancelled','canceled') ORDER BY updated_at DESC,uid`, kind+":"+strconv.FormatInt(id, 10))
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,7 @@ func (a *App) loadSubscriptionDisplay(ctx context.Context) (*subscriptionDisplay
 	const selected = `WITH selected AS (SELECT json_extract(value,'$.media') AS media,json_extract(value,'$.season') AS season,json_extract(value,'$.key') AS key FROM json_each(?)) `
 	rows, err = tx.QueryContext(ctx, selected+`
  SELECT s.key,a.episode,'library','' FROM selected s JOIN asset_slots a ON a.media_key=s.media AND a.season=s.season
- UNION ALL SELECT s.key,r.episode,'reservation',COALESCE(json_extract(i.payload,'$.state'),'') FROM selected s JOIN reservations r ON r.media_key=s.media AND r.season=s.season LEFT JOIN downloadhistory i ON i.uid=r.intent_id`, string(pairJSON))
+ UNION ALL SELECT s.key,r.episode,'reservation',COALESCE(i.state,'') FROM selected s JOIN reservations r ON r.media_key=s.media AND r.season=s.season LEFT JOIN downloadhistory i ON i.uid=r.intent_id`, string(pairJSON))
 	if err != nil {
 		return nil, err
 	}

@@ -179,7 +179,7 @@ func (a *App) ordinaryCompletionBasisWithExistence(ctx context.Context, q qualit
 	if s.Media.MediaType == "movie" {
 		var live int
 		if e := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM reservations r LEFT JOIN downloadhistory i ON i.uid=r.intent_id
-			WHERE r.media_key=? AND COALESCE(json_extract(i.payload,'$.state'),'') IN ('planned','accepted','downloading','downloaded')`, mediaKey(s.Media)).Scan(&live); e != nil {
+			WHERE r.media_key=? AND COALESCE(i.state,'') IN ('planned','accepted','downloading','downloaded')`, mediaKey(s.Media)).Scan(&live); e != nil {
 			return nil, false, e
 		}
 		if live > 0 {

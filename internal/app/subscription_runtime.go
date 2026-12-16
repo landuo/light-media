@@ -721,7 +721,7 @@ func (a *App) subscriptionCoverageLoadedAt(ctx context.Context, s Subscription, 
 		// completed task remains reserved until its import commits an asset slot.
 		// Read its persisted intent in the same query; viewing subscriptions never
 		// polls downloaders or makes one metadata request per episode.
-		rows, e := a.Store.reader().QueryContext(ctx, `SELECT r.episode,COALESCE(json_extract(i.payload,'$.state'),'') FROM reservations r LEFT JOIN downloadhistory i ON i.uid=r.intent_id WHERE r.media_key=? AND r.season=?`, mediaKey(s.Media), s.Season)
+		rows, e := a.Store.reader().QueryContext(ctx, `SELECT r.episode,COALESCE(i.state,'') FROM reservations r LEFT JOIN downloadhistory i ON i.uid=r.intent_id WHERE r.media_key=? AND r.season=?`, mediaKey(s.Media), s.Season)
 		if e != nil {
 			return out, e
 		}

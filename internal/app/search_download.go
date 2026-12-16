@@ -1767,7 +1767,7 @@ func (a *App) downloadAnnotations(ctx context.Context) (any, error) {
 		rows, err := a.Store.reader().QueryContext(ctx, `SELECT json_object(
 			'site_id',json_extract(payload,'$.site_id'),
 			'resource_id',json_extract(payload,'$.resource_id'),
-			'state',json_extract(payload,'$.state')
+			'state',state
 		) FROM downloadhistory INDEXED BY download_list
 		WHERE record_kind=? ORDER BY updated_at DESC,uid LIMIT 200`, kind)
 		if err != nil {
@@ -1803,7 +1803,7 @@ func (a *App) downloadListCompact(ctx context.Context, selector string, limit, o
 		'id',uid,
 		'hash',json_extract(payload,'$.hash'),
 		'downloader_id',json_extract(payload,'$.downloader_id'),
-		'state',json_extract(payload,'$.state'),
+		'state',state,
 		'progress',json_extract(payload,'$.progress'),
 		'resource_title',json_extract(payload,'$.resource_title'),
 		'download_path',json_extract(payload,'$.download_path'),

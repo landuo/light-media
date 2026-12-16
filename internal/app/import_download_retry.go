@@ -38,7 +38,7 @@ func findDownloadImportRetry(ctx context.Context, q qualityReader, owner string,
 	}
 	if !failedDownloadSource(old, file.Source) {
 		var raw []byte
-		err := q.QueryRowContext(ctx, `SELECT p.payload FROM import_plan p WHERE json_extract(p.payload,'$.intent_id')=? AND json_extract(p.payload,'$.state') IN ('partial','failed','superseded') AND EXISTS(SELECT 1 FROM json_each(p.payload,'$.files') f WHERE json_extract(f.value,'$.source')=? AND json_extract(f.value,'$.status')='error') ORDER BY json_extract(p.payload,'$.created_at') DESC LIMIT 1`, owner, file.Source).Scan(&raw)
+		err := q.QueryRowContext(ctx, `SELECT p.payload FROM import_plan p WHERE p.intent_id=? AND p.state IN ('partial','failed','superseded') AND EXISTS(SELECT 1 FROM json_each(p.payload,'$.files') f WHERE json_extract(f.value,'$.source')=? AND json_extract(f.value,'$.status')='error') ORDER BY p.created_at DESC LIMIT 1`, owner, file.Source).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}

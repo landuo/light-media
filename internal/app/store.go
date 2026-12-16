@@ -158,7 +158,7 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("migration pragmas: %w", err))
 	}
-	if _, err = db.Exec(schema + recordDDL() + nativeSiteIdentitySchema + sourceAccountSchema + originalSubscriptionAliasSchema + originalTransferAliasSchema + transferHistoryMPSchema() + `DROP INDEX IF EXISTS library_asset_path; DROP INDEX IF EXISTS ix_message_read; DROP INDEX IF EXISTS library_asset_media; DROP INDEX IF EXISTS ix_subscribe_state; DROP INDEX IF EXISTS ix_subscribe_media_source; DROP INDEX IF EXISTS ix_downloadhistory_media_source;`); err != nil {
+	if _, err = db.Exec(schema + recordDDL() + nativeSiteIdentitySchema + sourceAccountSchema + originalSubscriptionAliasSchema + originalTransferAliasSchema + transferHistoryMPSchema() + `DROP INDEX IF EXISTS library_asset_path; DROP INDEX IF EXISTS ix_message_read; DROP INDEX IF EXISTS library_asset_media; DROP INDEX IF EXISTS ix_subscribe_state; DROP INDEX IF EXISTS ix_subscribe_media_source; DROP INDEX IF EXISTS ix_downloadhistory_media_source; DROP INDEX IF EXISTS cache_entry_namespace;`); err != nil {
 		db.Close()
 		return fail(fmt.Errorf("schema: %w", err))
 	}
