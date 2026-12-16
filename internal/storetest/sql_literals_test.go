@@ -17,10 +17,8 @@ var sqlStart = regexp.MustCompile(`(?i)^\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\s`
 var cteDeclaration = regexp.MustCompile(`(?i)\bWITH\s+(?:RECURSIVE\s+)?([a-z_][a-z0-9_]*)\s+AS`)
 
 var schemaTables = []string{
-	"subscribe", "subscribehistory", "downloadhistory", "downloadfiles", "downloadfailure",
-	"transferhistory", "message", "site", "siteicon", "sitestatistic", "siteuserdata",
-	"systemconfig", "userconfig", "plugindata", "user", "workflow", "mediaserveritem",
-	"agentchat", "agenttask", "passkey", "plugin_record",
+	"subscribe", "downloadhistory", "transferhistory", "message", "site", "siteicon",
+	"sitestatistic", "systemconfig", "userconfig", "user", "plugin_record",
 	"site_state", "site_statistic_event", "site_message_sync", "site_system_error",
 	"scheduler_state", "subscription_event", "subscription_acquisition", "subscription_receipt",
 	"subscription_origin", "download_preview", "download_selection", "material", "material_blob",

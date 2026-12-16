@@ -67,7 +67,7 @@ func (a *App) originalHostSubscriptionsResource(ctx context.Context, scope origi
 		if err = json.Unmarshal(b, &s); err != nil {
 			break
 		}
-		if s.State == "cancelled" {
+		if subscriptionStateCancelled(s.State) {
 			continue
 		}
 		if in.ID != "" && s.ID != in.ID || in.State != "" && !states[s.SourceState] || in.TMDBID != nil && s.Media.ID != *in.TMDBID || in.Season != nil && s.Season != *in.Season {
@@ -139,7 +139,7 @@ func (a *App) originalHostUpdateSubscription(ctx context.Context, scope original
 	if err = json.Unmarshal(b, &s); err != nil {
 		return nil, err
 	}
-	if s.State == "cancelled" {
+	if subscriptionStateCancelled(s.State) {
 		return json.Marshal(out)
 	}
 	if (in.Revision > 0 || in.SubscribeGroupHistory != nil) && in.Revision != s.Revision {

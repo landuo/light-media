@@ -17,13 +17,6 @@ func TestHistoryDeletionReconcilesAbsentSelectedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	unrelated := filepath.Join(filepath.Dir(item.Source), "other.mkv")
-	for key, path := range map[string]string{"selected": item.Source, "other": unrelated} {
-		if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO downloadfiles(uid,payload,updated_at)
- VALUES(?,json_object('fullpath',?,'state',1),?)`, key, path, now()); err != nil {
-			t.Fatal(err)
-		}
-	}
 	selected, err := a.transferHistoryDeleteSelection(ctx, item.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -50,13 +43,6 @@ func TestHistoryDeletionReconcilesAbsentSelectedFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Dir(item.Target)); !os.IsNotExist(err) {
 		t.Fatalf("expected empty target parent to be removed, got %v", err)
-	}
-	for key, want := range map[string]int{"selected": 0, "other": 1} {
-		var state, stored int
-		if err := a.Store.DB.QueryRowContext(ctx, `SELECT state,json_extract(payload,'$.state')
- FROM downloadfiles WHERE uid=?`, key).Scan(&state, &stored); err != nil || stored != want || state != want {
-			t.Fatalf("%s: want state %d, got %d/%d, err=%v", key, want, state, stored, err)
-		}
 	}
 	var events int
 	if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM domain_events WHERE json_extract(payload,'$.event_type')='downloadfile.deleted'`).Scan(&events); err != nil || events != 1 {

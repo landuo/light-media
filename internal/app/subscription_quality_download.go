@@ -177,22 +177,6 @@ func (a *App) acceptSubscriptionQualityTx(ctx context.Context, tx *sql.Tx, in In
 	return err
 }
 
-// guardAcceptedDownloadProgressTx used to require a recorded "accept receipt"
-// before download progress could advance. That receipt is written by the Add
-// call itself, so an Add that timed out after the client queued the torrent left
-// the intent frozen in "reconcile_pending" forever — the file finished, sat in a
-// monitored directory, and was never organized.
-//
-// Organization is now driven by the file system, so progress tracking no longer
-// has to gate it. What still matters here is only that the reported task is the
-// one this intent asked for; the caller matches on the full hash, which is the
-// same identity the receipt carried. The receipt is still written and kept for
-// audit, and confirmReconciledAcceptance records when a lost one was inferred
-// from downloader evidence.
-func (a *App) guardAcceptedDownloadProgressTx(ctx context.Context, tx *sql.Tx, in Intent) error {
-	return nil
-}
-
 func (a *App) qualityCompletedFileSelected(ctx context.Context, in Intent, path string, providerMedia json.RawMessage) (bool, error) {
 	parsed := a.parseMediaNameContext(ctx, filepath.Base(path))
 	if parsed.Status != media.Parsed || parsed.Original == nil {

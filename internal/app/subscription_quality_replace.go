@@ -131,9 +131,6 @@ func (a *App) qualityImportDownload(ctx context.Context, request ImportRequest) 
 		if receipt.Phase != "accepted" || receipt.Disposition != fact.Disposition || receipt.RootID != intent.SubscriptionAcquisition {
 			return nil, bad("QUALITY_IMPORT_UNCONFIRMED", "旧规则下载实际接受事实不完整")
 		}
-		if te = a.guardAcceptedDownloadProgressTx(ctx, tx, intent); te != nil {
-			return nil, te
-		}
 		if te = tx.Rollback(); te != nil {
 			return nil, te
 		}
@@ -258,7 +255,7 @@ func (a *App) qualityPlanProof(ctx context.Context, q qualityReader, plan Import
 	if e != nil || p == nil {
 		return nil, bad("QUALITY_IMPORT_UNCONFIRMED", "洗版下载原始证明缺失")
 	}
-	if proof.DownloadSHA != tokenHash(string(mustCleanSeedJSON(p))) || current.State == "cancelled" {
+	if proof.DownloadSHA != tokenHash(string(mustCleanSeedJSON(p))) || subscriptionStateCancelled(current.State) {
 		return nil, bad("QUALITY_IMPORT_CONTEXT_CHANGED", "洗版实际下载已变化或取消")
 	}
 	return &proof, nil

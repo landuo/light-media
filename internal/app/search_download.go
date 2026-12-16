@@ -2492,9 +2492,6 @@ func (a *App) saveIntentProgress(ctx context.Context, key string, t download.Tas
 	if in.State == "imported" || in.State == "cancelled" {
 		return in, true, nil
 	}
-	if e = a.guardAcceptedDownloadProgressTx(ctx, tx, in); e != nil {
-		return in, false, e
-	}
 	previousState := in.State
 	in.Hash = t.Hash
 	in.Progress = t.Progress

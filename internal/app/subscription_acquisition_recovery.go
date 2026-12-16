@@ -44,9 +44,6 @@ func (a *App) advanceAcquisitionGenerationTx(ctx context.Context, tx *sql.Tx, j 
 				if child.State != "succeeded" {
 					return r, acquisitionEvidence()
 				}
-				if e = a.guardAcceptedDownloadProgressTx(ctx, tx, in); e != nil {
-					return r, e
-				}
 			case "rejected":
 				if in.State != "failed" || child.State != "failed" {
 					return r, acquisitionEvidence()
@@ -105,9 +102,6 @@ func (a *App) resumeKnownSubscriptionAcquisition(ctx context.Context, j Job) (bo
 			}
 			if acquisitionIntentSHA(in) != step.IntentSHA {
 				return false, acquisitionEvidence()
-			}
-			if e = a.guardAcceptedDownloadProgressTx(ctx, tx, in); e != nil {
-				return false, e
 			}
 		}
 		if !r.Completed {

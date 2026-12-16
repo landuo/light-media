@@ -254,7 +254,7 @@ func (a *App) guardAcquisitionChild(ctx context.Context, j Job, in Intent) error
 		}
 		for _, step := range r.Steps {
 			if step.Phase == "accepted" && step.IntentID == in.ID && step.IntentSHA == acquisitionIntentSHA(in) && step.ChildID == actual.ID && actual.Kind == "subscription_download" && actual.State == "succeeded" && actual.ParentJobID == r.ID && actual.WorkflowID == in.WorkflowID && slices.Equal(actual.Payload, j.Payload) {
-				return a.guardAcceptedDownloadProgressTx(ctx, tx, in)
+				return nil
 			}
 		}
 		return acquisitionEvidence()

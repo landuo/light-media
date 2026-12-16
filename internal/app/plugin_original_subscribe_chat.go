@@ -402,7 +402,7 @@ func (a *App) runOriginalChatSubscriptionSearch(ctx context.Context, s Subscript
 		settlement = a.settleOriginalChatSubscriptionSearch(ctx, s, job.ID)
 	}
 	if s.State == "active" && (state == "succeeded" || state == "failed") {
-		if err := a.markOriginalChatSubscriptionAttempt(ctx, s); err != nil {
+		if err := a.markSubscriptionSearchAttempt(ctx, s); err != nil {
 			return err
 		}
 	}
@@ -481,7 +481,7 @@ func (a *App) awaitOriginalChatSubscriptionJob(ctx context.Context, id string) (
 	}
 }
 
-func (a *App) markOriginalChatSubscriptionAttempt(ctx context.Context, attempted Subscription) error {
+func (a *App) markSubscriptionSearchAttempt(ctx context.Context, attempted Subscription) error {
 	a.subMu.Lock()
 	defer a.subMu.Unlock()
 	var current Subscription

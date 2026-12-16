@@ -97,13 +97,6 @@ func (a *App) checkQualitySubscription(ctx context.Context, j Job, s Subscriptio
 		// The synchronous source check, history and notification bridge own it.
 		return a.recordQualitySubscriptionCheck(ctx, j, s, "已达到最高优先级，等待原订阅完成流程", metadataDates)
 	}
-	releaseDate := s.Media.ReleaseDate
-	if provider {
-		releaseDate = info.Media.ReleaseDate
-	}
-	if s.Media.MediaType == "movie" && releaseDate > time.Now().In(shanghai()).Format("2006-01-02") {
-		return a.recordSubscriptionCheck(ctx, s, "电影尚未到上映日期，保持洗版订阅", metadataDates)
-	}
 	settings := a.Settings()
 	request := SearchRequest{originalSubscription: &s, originalSearchInfo: info, Query: s.Keyword, MediaType: s.Media.MediaType, TMDBID: s.Media.ID, Season: s.Season, Episodes: available, Policy: s.Policy, SiteIDs: subscriptionSiteControls(settings.RSSSites, s.SiteIDs), Mappings: s.Mappings, AllowEarly: s.AllowEarly, EpisodeDates: dates}
 	var result SearchOutput
@@ -123,6 +116,9 @@ func (a *App) checkQualitySubscription(ctx context.Context, j Job, s Subscriptio
 				return err
 			}
 		}
+	}
+	if err = a.markSubscriptionSearchAttempt(ctx, s); err != nil {
+		return err
 	}
 	created, err := a.runSubscriptionAcquisition(ctx, j, s, request, result.Candidates, state, available)
 	if err != nil {

@@ -191,13 +191,6 @@ func (a *App) publishHistoryDownloadFileDeleted(ctx context.Context, item transf
 	if prior != 0 {
 		return coreDeleteReview()
 	}
-	// downloadfiles projects its queryable columns from the JSON record.
-	// Match MP's delete_by_fullpath before publishing DownloadFileDeleted.
-	if _, err = tx.ExecContext(ctx, `UPDATE downloadfiles
- SET payload=json_set(payload, '$.state', 0), updated_at=?
- WHERE fullpath=? AND state=1`, now(), removal.File.Path); err != nil {
-		return err
-	}
 	if _, err = tx.ExecContext(ctx, recordInsertSQL("history_download_file_event", recordTableForKind("history_download_file_event")), fact.ID, sealed, now()); err != nil {
 		return err
 	}

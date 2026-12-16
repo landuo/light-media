@@ -106,7 +106,7 @@ func (a *App) loadSubscriptionDisplay(ctx context.Context) (*subscriptionDisplay
 	}
 	estimatedBytes := 0
 	out := &subscriptionDisplay{version: version, coverage: map[string]*subscriptionDisplayCoverage{}, words: map[string]string{}}
-	rows, err := tx.QueryContext(ctx, `SELECT payload FROM subscribe WHERE json_extract(payload,'$.state') IS NOT 'cancelled' ORDER BY updated_at DESC,uid LIMIT 500`)
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM subscribe WHERE json_extract(payload,'$.state') NOT IN ('cancelled','canceled') ORDER BY updated_at DESC,uid LIMIT 500`)
 	if err != nil {
 		return nil, err
 	}

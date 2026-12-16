@@ -751,6 +751,12 @@ func (a *App) apiSearchDownloadRoutes(w http.ResponseWriter, r *http.Request, ct
 				out, e = a.subscriptionEditorValue(ctx, saved)
 			}
 		}
+	case p == "subscriptions/history" && method == "GET":
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		count, _ := strconv.Atoi(r.URL.Query().Get("count"))
+		out, e = a.subscriptionHistory(ctx, r.URL.Query().Get("type"), page, count)
+	case strings.HasPrefix(p, "subscriptions/history/") && method == "DELETE":
+		out, e = a.deleteSubscriptionHistory(ctx, strings.TrimPrefix(p, "subscriptions/history/"))
 	case strings.HasPrefix(p, "subscriptions/"):
 		key := strings.TrimPrefix(p, "subscriptions/")
 		if strings.HasSuffix(key, "/check") && method == "POST" {

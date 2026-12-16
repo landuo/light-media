@@ -251,9 +251,6 @@ func (a *App) acquisitionCandidate(ctx context.Context, r *subscriptionAcquisiti
 			return false, e
 		}
 		defer tx.Rollback()
-		if e = a.guardAcceptedDownloadProgressTx(ctx, tx, in); e != nil {
-			return false, e
-		}
 		return true, nil
 	}
 	var in Intent

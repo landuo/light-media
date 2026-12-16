@@ -71,46 +71,26 @@ var mpTables = map[string]recordTable{
 	"systemconfig": {name: "systemconfig", mp: true, ddl: `CREATE TABLE IF NOT EXISTS systemconfig(
  id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
  "key" TEXT NOT NULL UNIQUE, value JSON, ` + recordPayloadDDL + `)`},
-	"plugindata": {name: "plugindata", mp: true, ddl: `CREATE TABLE IF NOT EXISTS plugindata(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- plugin_id TEXT NOT NULL, "key" TEXT NOT NULL, value JSON, ` + recordPayloadDDL + `)`,
-		idx: []string{`CREATE INDEX IF NOT EXISTS ix_plugindata_plugin_id_key ON plugindata(plugin_id,"key")`}},
 	"site": {name: "site", mp: true, ddl: `CREATE TABLE IF NOT EXISTS site(
  id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
  name TEXT NOT NULL, domain TEXT, url TEXT NOT NULL DEFAULT '', pri INTEGER DEFAULT 1,
  rss TEXT, cookie TEXT, ua TEXT, apikey TEXT, token TEXT, proxy INTEGER, filter TEXT,
  render INTEGER, public INTEGER, note JSON, limit_interval INTEGER DEFAULT 0,
  limit_count INTEGER DEFAULT 0, limit_seconds INTEGER DEFAULT 0, timeout INTEGER DEFAULT 15,
- is_active INTEGER DEFAULT 1, lst_mod_date TEXT, downloader TEXT, ` + recordPayloadDDL + `)`,
-		idx: []string{`CREATE INDEX IF NOT EXISTS ix_site_domain ON site(domain)`}},
+ is_active INTEGER DEFAULT 1, lst_mod_date TEXT, downloader TEXT, ` + recordPayloadDDL + `)`},
 	"siteicon": {name: "siteicon", mp: true, ddl: `CREATE TABLE IF NOT EXISTS siteicon(
  id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- name TEXT NOT NULL DEFAULT '', domain TEXT, url TEXT NOT NULL DEFAULT '', base64 TEXT, ` + recordPayloadDDL + `)`,
-		idx: []string{`CREATE INDEX IF NOT EXISTS ix_siteicon_domain ON siteicon(domain)`}},
+ name TEXT NOT NULL DEFAULT '', domain TEXT, url TEXT NOT NULL DEFAULT '', base64 TEXT, ` + recordPayloadDDL + `)`},
 	"sitestatistic": {name: "sitestatistic", mp: true, ddl: `CREATE TABLE IF NOT EXISTS sitestatistic(
  id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
  domain TEXT, success INTEGER DEFAULT 0, "fail" INTEGER DEFAULT 0, seconds INTEGER DEFAULT 0,
- lst_state INTEGER, lst_mod_date TEXT, note JSON, ` + recordPayloadDDL + `)`,
-		idx: []string{`CREATE INDEX IF NOT EXISTS ix_sitestatistic_domain ON sitestatistic(domain)`}},
-	"siteuserdata": {name: "siteuserdata", mp: true, ddl: `CREATE TABLE IF NOT EXISTS siteuserdata(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- domain TEXT, name TEXT, username TEXT, userid TEXT, user_level TEXT, join_at TEXT,
- bonus REAL DEFAULT 0, upload REAL DEFAULT 0, download REAL DEFAULT 0, ratio REAL DEFAULT 0,
- seeding REAL DEFAULT 0, leeching REAL DEFAULT 0, seeding_size REAL DEFAULT 0,
- leeching_size REAL DEFAULT 0, seeding_info JSON DEFAULT '{}', message_unread INTEGER DEFAULT 0,
- message_unread_contents JSON DEFAULT '[]', err_msg TEXT, updated_day TEXT, updated_time TEXT,
- ` + recordPayloadDDL + `)`,
-		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_siteuserdata_updated_day_id ON siteuserdata(updated_day,id)`,
-			`CREATE INDEX IF NOT EXISTS ix_siteuserdata_domain_updated_day_updated_time ON siteuserdata(domain,updated_day,updated_time)`,
-		}},
+ lst_state INTEGER, lst_mod_date TEXT, note JSON, ` + recordPayloadDDL + `)`},
 	"message": {name: "message", mp: true, ddl: `CREATE TABLE IF NOT EXISTS message(
  id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
  channel TEXT, source TEXT, mtype TEXT, title TEXT, text TEXT, image TEXT, link TEXT,
  userid TEXT, reg_time TEXT, action INTEGER, note JSON, read INTEGER DEFAULT 0,
  ` + recordPayloadDDL + `)`,
 		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_message_reg_time_id ON message(reg_time,id)`,
 			`CREATE INDEX IF NOT EXISTS notification_unread ON message(read)`,
 			`CREATE INDEX IF NOT EXISTS notification_display_order ON message(updated_at DESC,id)`,
 			// /api/message/web (MoviePilot web history) orders by the payload timestamp
@@ -134,35 +114,8 @@ var mpTables = map[string]recordTable{
  custom_words TEXT, media_category TEXT, filter_groups JSON DEFAULT '[]',
  episode_group TEXT, ` + recordPayloadDDL + `)`,
 		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_doubanid ON subscribe(doubanid)`,
 			`CREATE INDEX IF NOT EXISTS ix_subscribe_tmdbid ON subscribe(tmdbid)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_type_date ON subscribe(type,date)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_mediaid ON subscribe(mediaid)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_bangumiid ON subscribe(bangumiid)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_anilistid ON subscribe(anilistid)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_media_id ON subscribe(media_id)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_media_identity ON subscribe(media_source,media_id)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_name ON subscribe(name)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_username ON subscribe(username)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_display ON subscribe(state,date,id)`,
 			`CREATE INDEX IF NOT EXISTS subscription_visible_order ON subscribe(updated_at DESC,uid) WHERE json_extract(payload,'$.state') IS NOT 'cancelled'`, `CREATE INDEX IF NOT EXISTS subscription_media_key_status ON subscribe((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state')) WHERE record_kind='subscription'`, `CREATE INDEX IF NOT EXISTS subscription_media_key ON subscribe((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')))`,
-		}},
-	"subscribehistory": {name: "subscribehistory", mp: true, ddl: `CREATE TABLE IF NOT EXISTS subscribehistory(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- name TEXT NOT NULL DEFAULT '', year TEXT, type TEXT, keyword TEXT, tmdbid INTEGER,
- imdbid TEXT, tvdbid INTEGER, doubanid TEXT, bangumiid INTEGER, anilistid INTEGER,
- mediaid TEXT, media_source TEXT, media_id TEXT, season INTEGER, poster TEXT, backdrop TEXT,
- vote REAL, description TEXT, filter TEXT, include TEXT, exclude TEXT, quality TEXT,
- resolution TEXT, effect TEXT, total_episode INTEGER, start_episode INTEGER, date TEXT,
- username TEXT, sites JSON DEFAULT '[]', best_version INTEGER DEFAULT 0,
- best_version_full INTEGER DEFAULT 0, episode_priority JSON DEFAULT '{}', save_path TEXT,
- search_imdbid INTEGER DEFAULT 0, custom_words TEXT, media_category TEXT,
- filter_groups JSON DEFAULT '[]', episode_group TEXT, ` + recordPayloadDDL + `)`,
-		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_subscribehistory_name ON subscribehistory(name)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribehistory_tmdbid ON subscribehistory(tmdbid)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribehistory_type_date ON subscribehistory(type,date)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribehistory_media_identity ON subscribehistory(media_source,media_id)`,
 		}},
 	"downloadhistory": {name: "downloadhistory", mp: true, ddl: `CREATE TABLE IF NOT EXISTS downloadhistory(
  id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
@@ -175,14 +128,7 @@ var mpTables = map[string]recordTable{
  state TEXT DEFAULT '', progress REAL DEFAULT 0, error TEXT, workflow_id TEXT,
  downloader_snapshot TEXT, material_ref TEXT, import_plan_id TEXT, ` + recordPayloadDDL + `)`,
 		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_path ON downloadhistory(path)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_tmdbid ON downloadhistory(tmdbid)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_bangumiid ON downloadhistory(bangumiid)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_anilistid ON downloadhistory(anilistid)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_media_id ON downloadhistory(media_id)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_media_identity ON downloadhistory(media_source,media_id)`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_download_hash_date ON downloadhistory(download_hash,date)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_date_id ON downloadhistory(date,id)`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_state ON downloadhistory(state)`,
 			`CREATE INDEX IF NOT EXISTS intent_directory_pending_counts ON downloadhistory(json_extract(payload,'$.directory_id')) WHERE record_kind='intent' AND json_extract(payload,'$.state') NOT IN ('imported','cancelled')`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_downloader ON downloadhistory(downloader,state)`,
@@ -191,79 +137,6 @@ var mpTables = map[string]recordTable{
 			// query orders one discriminator by updated_at (see record_queries.go).
 			`CREATE INDEX IF NOT EXISTS download_list ON downloadhistory(record_kind,updated_at DESC,uid)`, `CREATE INDEX IF NOT EXISTS intent_media_key_status ON downloadhistory((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state')) WHERE record_kind='intent'`, `CREATE INDEX IF NOT EXISTS intent_media_key ON downloadhistory((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id'))) WHERE record_kind='intent'`,
 		}},
-	"downloadfiles": {name: "downloadfiles", mp: true, ddl: `CREATE TABLE IF NOT EXISTS downloadfiles(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- downloader TEXT, download_hash TEXT, fullpath TEXT, savepath TEXT, filepath TEXT,
- torrentname TEXT, state INTEGER NOT NULL DEFAULT 1, history_uid TEXT, asset_id TEXT,
- ` + recordPayloadDDL + `)`,
-		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_downloadfiles_fullpath_id ON downloadfiles(fullpath,id)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadfiles_download_hash_state ON downloadfiles(download_hash,state)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadfiles_savepath ON downloadfiles(savepath)`,
-		}},
-	"downloadfailure": {name: "downloadfailure", mp: true, ddl: `CREATE TABLE IF NOT EXISTS downloadfailure(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- fingerprint TEXT NOT NULL UNIQUE, type TEXT, title TEXT, year TEXT, tmdbid INTEGER,
- doubanid TEXT, bangumiid INTEGER, anilistid INTEGER, media_source TEXT, media_id TEXT,
- seasons TEXT, episodes TEXT, site INTEGER, site_name TEXT, torrent_id TEXT, torrent_name TEXT,
- torrent_size REAL, downloader TEXT, source TEXT, error_message TEXT, retry_count INTEGER DEFAULT 0,
- first_failed_at TEXT, last_failed_at TEXT, next_retry_at TEXT, ` + recordPayloadDDL + `)`,
-		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_downloadfailure_next_retry_at ON downloadfailure(next_retry_at)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadfailure_media_site ON downloadfailure(type,tmdbid,doubanid,site)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadfailure_media_identity_site ON downloadfailure(type,media_source,media_id,site)`,
-		}},
-	"mediaserveritem": {name: "mediaserveritem", mp: true, ddl: `CREATE TABLE IF NOT EXISTS mediaserveritem(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- server TEXT, library TEXT, item_id TEXT, item_type TEXT, title TEXT, original_title TEXT,
- year TEXT, tmdbid INTEGER, imdbid TEXT, tvdbid INTEGER, path TEXT, seasoninfo JSON DEFAULT '{}',
- note JSON, lst_mod_date TEXT, ` + recordPayloadDDL + `, UNIQUE(server,item_id))`,
-		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_mediaserveritem_item_id ON mediaserveritem(item_id)`,
-			`CREATE INDEX IF NOT EXISTS ix_mediaserveritem_title ON mediaserveritem(title)`,
-			`CREATE INDEX IF NOT EXISTS ix_mediaserveritem_tmdbid_item_type ON mediaserveritem(tmdbid,item_type)`,
-		}},
-	"workflow": {name: "workflow", mp: true, ddl: `CREATE TABLE IF NOT EXISTS workflow(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- name TEXT NOT NULL DEFAULT '', description TEXT, timer TEXT, trigger_type TEXT DEFAULT 'timer',
- event_type TEXT, event_conditions JSON DEFAULT '{}', state TEXT NOT NULL DEFAULT 'W',
- current_action TEXT, result TEXT, run_count INTEGER DEFAULT 0, actions JSON,
- flows JSON, context JSON DEFAULT '{}', execution_config JSON DEFAULT '{}',
- execution_state JSON DEFAULT '{}', add_time TEXT, last_time TEXT, ` + recordPayloadDDL + `)`,
-		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_workflow_state ON workflow(state)`,
-			`CREATE INDEX IF NOT EXISTS ix_workflow_name ON workflow(name)`,
-		}},
-	"agentchat": {name: "agentchat", mp: true, ddl: `CREATE TABLE IF NOT EXISTS agentchat(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- session_id TEXT NOT NULL DEFAULT '', client_session_id TEXT, user_id TEXT, username TEXT,
- channel TEXT, source TEXT, original_chat_id TEXT, title TEXT, preview TEXT,
- agent_messages JSON, display_messages JSON, message_count INTEGER DEFAULT 0,
- created_at TEXT, ` + recordPayloadDDL + `)`,
-		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_agentchat_session_user ON agentchat(session_id,user_id)`,
-			`CREATE INDEX IF NOT EXISTS ix_agentchat_user_updated ON agentchat(user_id,updated_at,id)`,
-			`CREATE INDEX IF NOT EXISTS ix_agentchat_channel_updated ON agentchat(channel,updated_at,id)`,
-		}},
-	"agenttask": {name: "agenttask", mp: true, ddl: `CREATE TABLE IF NOT EXISTS agenttask(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- name TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '', trigger_type TEXT NOT NULL DEFAULT '',
- cron_expression TEXT, run_at TEXT, enabled INTEGER NOT NULL DEFAULT 1, user_id TEXT NOT NULL DEFAULT '',
- username TEXT, session_id TEXT NOT NULL DEFAULT '', channel TEXT, source TEXT,
- original_chat_id TEXT, last_status TEXT NOT NULL DEFAULT 'waiting', last_run_at TEXT,
- last_result TEXT, run_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT '',
- ` + recordPayloadDDL + `)`,
-		idx: []string{
-			`CREATE INDEX IF NOT EXISTS ix_agenttask_enabled ON agenttask(enabled)`,
-			`CREATE INDEX IF NOT EXISTS ix_agenttask_user_created ON agenttask(user_id,created_at,id)`,
-		}},
-	"passkey": {name: "passkey", mp: true, ddl: `CREATE TABLE IF NOT EXISTS passkey(
- id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE,
- user_id INTEGER NOT NULL DEFAULT 1, credential_id TEXT NOT NULL UNIQUE,
- public_key TEXT NOT NULL DEFAULT '', sign_count INTEGER DEFAULT 0, name TEXT,
- aaguid TEXT, created_at TEXT, last_used_at TEXT, is_active INTEGER DEFAULT 1,
- transports TEXT, ` + recordPayloadDDL + `)`,
-		idx: []string{`CREATE INDEX IF NOT EXISTS ix_passkey_user_id ON passkey(user_id)`}},
 }
 
 // nativeTables are the light-media workflow tables. MoviePilot has no model for
@@ -472,9 +345,6 @@ var recordKinds = map[string]string{
 	"workflow":                 "workflow_lock",
 }
 
-// recordKindAlias keeps the subscription receipt stages apart inside one table.
-var recordKindAlias = map[string]string{}
-
 func recordTableFor(kind string) (recordTable, bool) {
 	name, ok := recordKinds[kind]
 	if !ok {
@@ -513,15 +383,7 @@ func recordInsertSQLMode(kind string, t recordTable, upsert bool) string {
 	cols := []string{key, "payload", "updated_at", "record_kind"}
 	vals := []string{"?1", "?2", "?3", "'" + kind + "'"}
 	updates := []string{"payload=excluded.payload", "updated_at=excluded.updated_at", "record_kind=excluded.record_kind"}
-	if stage, ok := recordKindAlias[kind]; ok {
-		cols = append(cols, "stage")
-		vals = append(vals, "'"+stage+"'")
-		updates = append(updates, "stage=excluded.stage")
-	}
 	for _, c := range t.cols {
-		if c.name == "stage" {
-			continue
-		}
 		cols = append(cols, c.name)
 		vals = append(vals, c.insertValue())
 		updates = append(updates, c.name+"=excluded."+c.name)
@@ -541,7 +403,7 @@ func recordProjection(t recordTable) (string, bool) {
 	key := recordKeyColumn(t)
 	var sets []string
 	for _, c := range t.cols {
-		if c.name == "stage" || c.keyFromID() {
+		if c.keyFromID() {
 			continue
 		}
 		sets = append(sets, c.name+"="+c.newValue(key))
@@ -636,176 +498,34 @@ func recordTriggerDDL(t recordTable) string {
 	return b.String()
 }
 
-// mpCols projects the light-media payload onto MoviePilot's columns. Every path
-// below is read from the stored payload at write time, so a MoviePilot table can
-// be queried and indexed with plain SQL while the canonical record stays whole.
+// mpCols projects only the MoviePilot columns that current SQL still reads.
+// Other legacy columns remain in existing tables for old rows, but are no longer
+// maintained by triggers; the canonical record is the payload JSON.
 var mpCols = map[string][]recordColumn{
 	"user": {
-		{"name", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.username'),'')"}, {"email", "$.email", "TEXT", ""},
-		{"hashed_password", "", "TEXT", "json_extract(NEW.payload,'$.password_hash')"},
-		{"is_active", "", "INTEGER", "1"}, {"is_superuser", "", "INTEGER", "0"},
-		{"permissions", "$.permissions", "JSON", ""}, {"settings", "$.settings", "JSON", ""},
+		{"name", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.username'),'')"},
 	},
 	"userconfig": {
 		{"username", "", "TEXT", "COALESCE(NULLIF(json_extract(NEW.payload,'$.username'),''),'admin')"},
-		{"key", "", "TEXT", recordKeyLit}, {"value", "$.value", "JSON", ""},
+		{"key", "", "TEXT", recordKeyLit},
 	},
-	"systemconfig": {{"key", "", "TEXT", recordKeyLit}, {"value", "$.value", "JSON", ""}},
-	"plugindata": {
-		{"plugin_id", "$.plugin_id", "TEXT", ""}, {"key", "$.key", "TEXT", ""},
-		{"value", "$.value", "JSON", ""},
-	},
+	"systemconfig": {{"key", "", "TEXT", recordKeyLit}},
 	"site": {
 		{"name", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.name'),'')"},
-		{"domain", "$.domain", "TEXT", ""},
-		{"url", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.base_url'),'')"}, {"pri", "$.pri", "INTEGER", ""},
-		{"rss", "$.rss", "TEXT", ""}, {"cookie", "$.cookie", "TEXT", ""},
-		{"ua", "$.ua", "TEXT", ""}, {"apikey", "$.api_key", "TEXT", ""},
-		{"token", "$.token", "TEXT", ""}, {"proxy", "$.proxy", "INTEGER", ""},
-		{"filter", "$.filter", "TEXT", ""}, {"render", "$.render", "INTEGER", ""},
-		{"public", "$.public", "INTEGER", ""}, {"note", "$.note", "JSON", ""},
-		{"limit_interval", "$.limit_interval", "INTEGER", ""},
-		{"limit_count", "$.limit_count", "INTEGER", ""},
-		{"limit_seconds", "$.limit_seconds", "INTEGER", ""},
-		{"timeout", "$.timeout", "INTEGER", ""}, {"is_active", "$.enabled", "INTEGER", ""},
-		{"lst_mod_date", "$.updated_at", "TEXT", ""}, {"downloader", "$.downloader", "TEXT", ""},
+		{"url", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.base_url'),'')"},
 	},
-	"siteicon": {
-		{"name", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.name'),'')"},
-		{"domain", "$.domain", "TEXT", ""},
-		{"url", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.url'),'')"},
-	},
-	"sitestatistic": {
-		{"domain", "$.domain", "TEXT", ""}, {"success", "$.success", "INTEGER", ""},
-		{"fail", "$.fail", "INTEGER", ""}, {"seconds", "$.seconds", "INTEGER", ""},
-		{"lst_state", "$.lst_state", "INTEGER", ""}, {"lst_mod_date", "$.lst_mod_date", "TEXT", ""},
-		{"note", "$.note", "JSON", ""},
-	},
-	"siteuserdata": {
-		{"domain", "$.domain", "TEXT", ""}, {"name", "$.name", "TEXT", ""},
-		{"username", "$.username", "TEXT", ""}, {"userid", "$.userid", "TEXT", ""},
-		{"user_level", "$.user_level", "TEXT", ""}, {"join_at", "$.join_at", "TEXT", ""},
-		{"bonus", "$.bonus", "REAL", ""}, {"upload", "$.upload", "REAL", ""},
-		{"download", "$.download", "REAL", ""}, {"ratio", "$.ratio", "REAL", ""},
-		{"seeding", "$.seeding", "REAL", ""}, {"leeching", "$.leeching", "REAL", ""},
-		{"seeding_size", "$.seeding_size", "REAL", ""}, {"leeching_size", "$.leeching_size", "REAL", ""},
-		{"message_unread", "$.message_unread", "INTEGER", ""},
-		{"message_unread_contents", "$.message_unread_contents", "JSON", ""},
-		{"err_msg", "$.err_msg", "TEXT", ""}, {"updated_day", "$.updated_day", "TEXT", ""},
-		{"updated_time", "$.updated_time", "TEXT", ""},
-	},
-	"message": {
-		{"channel", "$.channel", "TEXT", ""}, {"source", "$.source", "TEXT", ""},
-		{"mtype", "$.mtype", "TEXT", ""}, {"title", "$.title", "TEXT", ""},
-		{"text", "$.message", "TEXT", ""}, {"image", "$.image", "TEXT", ""},
-		{"link", "$.link", "TEXT", ""}, {"userid", "", "TEXT", "json_extract(NEW.payload,'$.userid')"},
-		{"reg_time", "$.created_at", "TEXT", ""}, {"action", "$.action", "INTEGER", ""},
-		{"note", "$.note", "JSON", ""}, {"read", "$.read", "INTEGER", ""},
-	},
+	"message": {{"read", "$.read", "INTEGER", ""}},
 	"subscribe": {
-		{"name", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.media.title'),'')"},
-		{"year", "$.media.year", "TEXT", ""},
-		{"type", "$.media.media_type", "TEXT", ""}, {"keyword", "$.keyword", "TEXT", ""},
-		{"tmdbid", "$.media.id", "INTEGER", ""}, {"imdbid", "$.media.imdb_id", "TEXT", ""},
-		{"doubanid", "", "TEXT", "NULL"}, {"bangumiid", "", "INTEGER", "NULL"},
-		{"anilistid", "", "INTEGER", "NULL"},
-		{"mediaid", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.media.media_source'),'')||':'||COALESCE(json_extract(NEW.payload,'$.media.media_id'),'')"},
-		{"media_source", "$.media.media_source", "TEXT", ""}, {"media_id", "$.media.media_id", "TEXT", ""},
-		{"season", "$.season", "INTEGER", ""}, {"poster", "$.media.poster_path", "TEXT", ""},
-		{"backdrop", "$.media.backdrop_path", "TEXT", ""}, {"vote", "$.media.vote_average", "REAL", ""},
-		{"description", "$.media.overview", "TEXT", ""}, {"filter", "$.policy.include", "TEXT", ""},
-		{"include", "$.policy.include", "TEXT", ""}, {"exclude", "$.policy.exclude", "TEXT", ""},
-		{"quality", "$.policy.resolution", "TEXT", ""}, {"resolution", "$.policy.resolution", "TEXT", ""},
-		{"effect", "", "TEXT", "NULL"}, {"total_episode", "$.total_episodes", "INTEGER", ""},
-		{"start_episode", "$.start_episode", "INTEGER", ""}, {"lack_episode", "$.lack_episode", "INTEGER", ""},
-		{"note", "$.policy", "JSON", ""}, {"state", "$.state", "TEXT", ""},
-		{"last_update", "$.last_check", "TEXT", ""}, {"date", "$.created_at", "TEXT", ""},
-		{"username", "", "TEXT", "''"}, {"sites", "$.site_ids", "JSON", ""},
-		{"downloader", "$.downloader_id", "TEXT", ""}, {"best_version", "$.best_version", "INTEGER", ""},
-		{"best_version_full", "$.best_version_full", "INTEGER", ""},
-		{"current_priority", "$.current_priority", "INTEGER", ""},
-		{"episode_priority", "$.episode_priority", "JSON", ""},
-		{"save_path", "$.download_path", "TEXT", ""},
-		{"search_imdbid", "$.source_search_imdb", "INTEGER", ""},
-		{"manual_total_episode", "$.manual_total_episode", "INTEGER", ""},
-		{"custom_words", "$.keyword", "TEXT", ""}, {"media_category", "", "TEXT", "NULL"},
-		{"filter_groups", "$.policy.filter_groups", "JSON", ""},
-		{"episode_group", "", "TEXT", "NULL"},
-	},
-	"subscribehistory": {
-		{"name", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.media.title'),'')"},
-		{"year", "$.media.year", "TEXT", ""},
-		{"type", "$.media.media_type", "TEXT", ""}, {"keyword", "$.keyword", "TEXT", ""},
-		{"tmdbid", "$.media.id", "INTEGER", ""}, {"media_source", "$.media.media_source", "TEXT", ""},
-		{"media_id", "$.media.media_id", "TEXT", ""}, {"season", "$.season", "INTEGER", ""},
-		{"poster", "$.media.poster_path", "TEXT", ""}, {"backdrop", "$.media.backdrop_path", "TEXT", ""},
-		{"total_episode", "$.total_episodes", "INTEGER", ""},
-		{"start_episode", "$.start_episode", "INTEGER", ""},
-		{"date", "$.created_at", "TEXT", ""}, {"sites", "$.site_ids", "JSON", ""},
-		{"save_path", "$.download_path", "TEXT", ""}, {"description", "$.media.overview", "TEXT", ""},
+		{"tmdbid", "$.media.id", "INTEGER", ""},
+		{"lack_episode", "$.lack_episode", "INTEGER", ""},
+		{"state", "$.state", "TEXT", ""},
+		{"downloader", "$.downloader_id", "TEXT", ""},
 	},
 	"downloadhistory": {
 		{"path", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.download_path'),'')"},
-		{"type", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.media.media_type'),'')"},
-		{"title", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.media.title'),'')"}, {"year", "$.media.year", "TEXT", ""},
-		{"tmdbid", "$.media.id", "INTEGER", ""}, {"media_source", "$.media.media_source", "TEXT", ""},
-		{"media_id", "$.media.media_id", "TEXT", ""}, {"seasons", "", "TEXT", "NULL"},
-		{"episodes", "", "TEXT", "NULL"}, {"image", "$.media.backdrop_path", "TEXT", ""},
-		{"poster", "$.media.poster_path", "TEXT", ""}, {"downloader", "$.downloader_id", "TEXT", ""},
-		{"download_hash", "$.hash", "TEXT", ""}, {"torrent_name", "$.resource_title", "TEXT", ""},
-		{"channel", "", "TEXT", "'native'"},
-		{"date", "", "TEXT", "COALESCE(json_extract(NEW.payload,'$.created_at'),json_extract(NEW.payload,'$.updated_at'))"},
-		{"state", "$.state", "TEXT", ""}, {"progress", "$.progress", "REAL", ""},
-		{"error", "$.error", "TEXT", ""}, {"workflow_id", "$.workflow_id", "TEXT", ""},
-		{"downloader_snapshot", "$.downloader_snapshot", "TEXT", ""},
-		{"material_ref", "$.material_ref", "TEXT", ""}, {"import_plan_id", "$.import_plan_id", "TEXT", ""},
-	},
-	"downloadfiles": {
-		{"downloader", "$.downloader", "TEXT", ""}, {"download_hash", "$.download_hash", "TEXT", ""},
-		{"fullpath", "$.fullpath", "TEXT", ""}, {"savepath", "$.savepath", "TEXT", ""},
-		{"filepath", "$.filepath", "TEXT", ""}, {"torrentname", "$.torrentname", "TEXT", ""},
-		{"state", "", "INTEGER", "COALESCE(json_extract(NEW.payload,'$.state'),1)"}, {"history_uid", "$.history_uid", "TEXT", ""},
-		{"asset_id", "$.asset_id", "TEXT", ""},
-	},
-	"downloadfailure": {
-		{"fingerprint", "$.fingerprint", "TEXT", ""}, {"type", "$.type", "TEXT", ""},
-		{"title", "$.title", "TEXT", ""}, {"year", "$.year", "TEXT", ""},
-		{"tmdbid", "$.tmdbid", "INTEGER", ""}, {"doubanid", "$.doubanid", "TEXT", ""},
-		{"media_source", "$.media_source", "TEXT", ""}, {"media_id", "$.media_id", "TEXT", ""},
-		{"seasons", "$.seasons", "TEXT", ""}, {"episodes", "$.episodes", "TEXT", ""},
-		{"site", "$.site", "INTEGER", ""}, {"site_name", "$.site_name", "TEXT", ""},
-		{"torrent_id", "$.torrent_id", "TEXT", ""}, {"torrent_name", "$.torrent_name", "TEXT", ""},
-		{"torrent_size", "$.torrent_size", "REAL", ""}, {"downloader", "$.downloader", "TEXT", ""},
-		{"source", "$.source", "TEXT", ""}, {"error_message", "$.error_message", "TEXT", ""},
-		{"retry_count", "$.retry_count", "INTEGER", ""},
-		{"first_failed_at", "$.first_failed_at", "TEXT", ""},
-		{"last_failed_at", "$.last_failed_at", "TEXT", ""},
-		{"next_retry_at", "$.next_retry_at", "TEXT", ""},
-	},
-	"mediaserveritem": {
-		{"server", "$.server", "TEXT", ""}, {"library", "$.library", "TEXT", ""},
-		{"item_id", "$.item_id", "TEXT", ""}, {"item_type", "$.item_type", "TEXT", ""},
-		{"title", "$.title", "TEXT", ""}, {"year", "$.year", "TEXT", ""},
-		{"tmdbid", "$.tmdbid", "INTEGER", ""}, {"path", "$.path", "TEXT", ""},
-		{"seasoninfo", "$.seasoninfo", "JSON", ""}, {"note", "$.note", "JSON", ""},
-	},
-	"workflow": {
-		{"name", "$.name", "TEXT", ""}, {"state", "$.state", "TEXT", ""},
-		{"trigger_type", "$.trigger_type", "TEXT", ""}, {"timer", "$.timer", "TEXT", ""},
-	},
-	"agentchat": {
-		{"session_id", "$.session_id", "TEXT", ""}, {"user_id", "$.user_id", "TEXT", ""},
-		{"channel", "$.channel", "TEXT", ""}, {"title", "$.title", "TEXT", ""},
-		{"created_at", "$.created_at", "TEXT", ""}, {"updated_at", "$.updated_at", "TEXT", ""},
-	},
-	"agenttask": {
-		{"name", "$.name", "TEXT", ""}, {"content", "$.content", "TEXT", ""},
-		{"trigger_type", "$.trigger_type", "TEXT", ""}, {"enabled", "$.enabled", "INTEGER", ""},
-		{"user_id", "$.user_id", "TEXT", ""}, {"created_at", "$.created_at", "TEXT", ""},
-	},
-	"passkey": {
-		{"credential_id", "$.credential_id", "TEXT", ""}, {"public_key", "$.public_key", "TEXT", ""},
-		{"sign_count", "$.sign_count", "INTEGER", ""}, {"name", "$.name", "TEXT", ""},
+		{"downloader", "$.downloader_id", "TEXT", ""},
+		{"download_hash", "$.hash", "TEXT", ""},
+		{"state", "$.state", "TEXT", ""},
 	},
 }
 

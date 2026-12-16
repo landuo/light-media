@@ -12,6 +12,7 @@ type originalChatPausedSearchPayload struct {
 	Revision    *int   `json:"revision"`
 	Paused      bool   `json:"_chat_paused_search,omitempty"`
 	Manual      bool   `json:"_chat_manual_search,omitempty"`
+	UIManual    bool   `json:"_ui_manual_search,omitempty"`
 	LatestBatch string `json:"latest_batch,omitempty"`
 }
 
@@ -34,6 +35,10 @@ func originalChatPausedSearchJob(ctx context.Context, s Subscription) string {
 		return grant.job
 	}
 	return ""
+}
+
+func subscriptionStateCancelled(state string) bool {
+	return state == "cancelled" || state == "canceled"
 }
 
 func (a *App) subscriptionSearchState(ctx context.Context, s Subscription) bool {

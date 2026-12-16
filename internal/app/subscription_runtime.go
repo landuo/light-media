@@ -401,7 +401,7 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 	if state == "" {
 		state = "active"
 	}
-	if state != "active" && state != "paused" && !(state == "completed" && snapshot.State == "completed" && m.MediaType == "movie") {
+	if state != "active" && state != "paused" {
 		return Subscription{}, bad("INVALID_SUBSCRIPTION_STATE", "订阅状态须为active或paused")
 	}
 	a.subMu.Lock()
@@ -438,18 +438,16 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 	if e != nil {
 		return old, e
 	}
-	count := 0
 	duplicate := false
 	var duplicateSubscription Subscription
 	for rows.Next() {
-		count++
 		var b []byte
 		if e = rows.Scan(&b); e != nil {
 			rows.Close()
 			return old, e
 		}
 		var other Subscription
-		if json.Unmarshal(b, &other) == nil && other.ID != key && other.State != "cancelled" && mediaKey(other.Media) == mediaKey(m) && other.Season == in.Season {
+		if json.Unmarshal(b, &other) == nil && other.ID != key && !subscriptionStateCancelled(other.State) && mediaKey(other.Media) == mediaKey(m) && other.Season == in.Season {
 			duplicate = true
 			duplicateSubscription = other
 		}
@@ -467,9 +465,6 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 			return duplicateSubscription, tx.Commit()
 		}
 		return old, bad("DUPLICATE_SUBSCRIPTION", "该作品及季已有订阅，请编辑现有订阅")
-	}
-	if old.ID == "" && count >= 500 {
-		return old, bad("SUBSCRIPTION_LIMIT", "订阅数量已达500个上限")
 	}
 	s := Subscription{ID: key, TargetScope: in.TargetScope, StartEpisode: in.StartEpisode, Media: m, Season: in.Season, Episodes: episodes, Excluded: excluded, EpisodeDates: in.EpisodeDates, AllowEarly: early, Policy: in.Policy, Schedule: schedule, Mappings: in.Mappings, DownloaderID: in.DownloaderID, RootID: destination.Root, DirectoryID: destination.Rule.ID, DownloadPath: destination.Path, State: state, Revision: old.Revision + 1, CreatedAt: old.CreatedAt}
 	s.ProviderEpisodes = providerEpisodes
@@ -519,9 +514,6 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 		s.LastReason = "已安排检查；窗口外仍会补漏旧缺集"
 	} else {
 		s.LastReason = "已暂停自动检查"
-		if state == "completed" {
-			s.LastReason = "电影已入库，订阅完成"
-		}
 		if schedule.Mode == "manual" {
 			s.LastReason = "仅手动检查"
 		}
@@ -610,7 +602,7 @@ func (a *App) cancelSubscriptionWithEvent(ctx context.Context, key string, annou
 	if !announce && s.State != "active" && s.State != "paused" {
 		return sql.ErrNoRows
 	}
-	wasCancelled := s.State == "cancelled"
+	wasCancelled := subscriptionStateCancelled(s.State)
 	var deletedInfo json.RawMessage
 	var snapshotErr error
 	if announce && !wasCancelled {
@@ -1054,7 +1046,6 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	}
 	seasonMS = time.Since(stageAt).Milliseconds()
 	stageAt = time.Now()
-	episodeScope := s
 	phase = "completion-scope"
 	s, resolved, e := a.refreshOrdinaryCompletionScopeResolved(ctx, s)
 	if e != nil {
@@ -1064,6 +1055,7 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 		}
 		return e
 	}
+	episodeScope := s
 	scopeMS = time.Since(stageAt).Milliseconds()
 	stageAt = time.Now()
 	if provider && resolved == nil {
@@ -1076,9 +1068,7 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	if resolved != nil {
 		originalSearchInfo = &resolved.Information
 	}
-	releaseDate := s.Media.ReleaseDate
 	if provider {
-		releaseDate = originalSearchInfo.Media.ReleaseDate
 		if s.Media.MediaType == "tv" {
 			season, e = a.importSeason(ctx, s.Media, originalSearchInfo.MediaInfo, s.Season)
 			if e != nil {
@@ -1140,9 +1130,6 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 			return a.recordSubscriptionCheckLack(ctx, s, "剩余缺集尚无可检查的元数据，等待下次更新", metadataDates, len(coverage.Missing))
 		}
 	}
-	if s.Media.MediaType == "movie" && releaseDate > time.Now().In(shanghai()).Format("2006-01-02") {
-		return a.recordSubscriptionCheck(ctx, s, "电影尚未到上映日期，保持订阅", metadataDates)
-	}
 	if _, e := a.downloader(s.DownloaderID); e != nil {
 		return e
 	}
@@ -1188,6 +1175,9 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	// parallel; the bounded background pool made 16 sites wait in batches.
 	ctx = withSubscribeSearchParallel(ctx)
 	result, searchErr := a.originalSubscriptionCandidates(ctx, sharedRequest)
+	if e := a.markSubscriptionSearchAttempt(ctx, s); e != nil {
+		return e
+	}
 	if searchErr != nil {
 		// A failed aggregate/filter result is diagnostic, not an admitted
 		// candidate snapshot. Do not turn partial output into a download.
@@ -1449,7 +1439,8 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 // an automatic pass that is already running. A queued follow-up is reused; a
 // running one admits exactly one follow-up behind it.
 func (a *App) enqueueSubscriptionCheck(ctx context.Context, s Subscription) (any, error) {
-	payload := map[string]any{"id": s.ID, "revision": s.Revision}
+	revision := s.Revision
+	payload := originalChatPausedSearchPayload{ID: s.ID, Revision: &revision, Paused: s.State == "paused", UIManual: true}
 	running, queued := a.activeSubjectJob("subscription", s.ID)
 	if queued != nil {
 		return *queued, nil

@@ -51,7 +51,7 @@ func NewPluginStore(ctx context.Context, store *Store) (*PluginStore, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, legacyPluginArchiveSchema+siteDisplayVersionSchema()+pluginDataVersionSchema()); err != nil {
+	if _, err = tx.ExecContext(ctx, pluginStoreCoreSchema+siteDisplayVersionSchema()+pluginDataVersionSchema()); err != nil {
 		return nil, err
 	}
 	var count, version int

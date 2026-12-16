@@ -42,6 +42,7 @@ import Schedule from './Schedule.vue';
 import MappingRules from './MappingRules.vue';
 import MultiSeasonSubscribe from './MultiSeasonSubscribe.vue';
 import SubscriptionFilesDialog from './SubscriptionFilesDialog.vue';
+import SubscriptionHistoryDialog from './SubscriptionHistoryDialog.vue';
 import SubscriptionSeasonDialog from './SubscriptionSeasonDialog.vue';
 import SubscriptionFilters from './SubscriptionFilters.vue';
 import { subscriptionFilterValue, setSubscriptionFilter } from '../features/subscription-filters';
@@ -53,6 +54,7 @@ const props = defineProps<{ view: string; editorOnly?: boolean; initialMedia?: a
   editing = ref<any>(null),
   seasonFor = ref<any>(null),
   filesFor = ref<any>(null),
+  historyOpen = ref(false),
   filesSeason = ref(0),
   multiSeason = ref(false),
   multiTemplate = ref<any>(null),
@@ -74,6 +76,7 @@ const props = defineProps<{ view: string; editorOnly?: boolean; initialMedia?: a
   loading = ref(false);
 const calendarView = ref<CalendarView>('month'),
   calendarAnchor = ref(calendarDay(new Date()));
+const historyType = computed(() => (filterKind.value === 'movie' || filterKind.value === 'tv' ? filterKind.value : ''));
 const siteOptions = computed(() => (ui.settings?.sites || []).filter((site: any) => site.enabled));
 const visibleSiteOptions = computed(() =>
   siteOptions.value.filter((site: any) =>
@@ -641,7 +644,6 @@ watch(() => props.view, applyView);
           { title: '全部状态', value: 'all' },
           { title: '订阅中', value: 'active' },
           { title: '已暂停', value: 'paused' },
-          { title: '已完成', value: 'completed' },
         ]"
       />
       <VSelect
@@ -654,7 +656,8 @@ watch(() => props.view, applyView);
           { title: '缺集最多', value: 'missing' },
         ]"
       />
-      <button @click="load">刷新</button
+      <button type="button" @click="historyOpen = true">订阅历史</button
+      ><button @click="load">刷新</button
       ><span class="hint push-right"
         >本次载入 {{ subs.length }} 个 · 筛选 {{ filteredSubs.length }} 个</span
       >
@@ -1347,6 +1350,7 @@ watch(() => props.view, applyView);
     :title="filesFor.media?.title"
     @close="filesFor = null"
   />
+  <SubscriptionHistoryDialog v-if="historyOpen" :type="historyType" @close="historyOpen = false" />
 </template>
 
 <style scoped>

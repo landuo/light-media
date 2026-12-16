@@ -230,9 +230,6 @@ func (a *App) acceptAcquisitionReceiptTx(ctx context.Context, tx *sql.Tx, in Int
 			return acquisitionEvidence()
 		}
 	}
-	if e = a.guardAcceptedDownloadProgressTx(ctx, tx, in); e != nil {
-		return e
-	}
 	if receipt.Phase == "accepted" {
 		if r.Steps[ordinal].Phase != "accepted" {
 			return acquisitionEvidence()
@@ -294,7 +291,7 @@ func (a *App) runAcquisitionReceipt(ctx context.Context, j Job, key string) erro
 		return acquisitionEvidence()
 	}
 	if receipt.Phase == "accepted" {
-		return a.guardAcceptedDownloadProgressTx(ctx, tx, in)
+		return nil
 	}
 	if in.State != "post_add" {
 		return acquisitionEvidence()

@@ -58,12 +58,17 @@ func (a *App) openNotification(record notificationRecord) (Notification, error) 
 	return n, nil
 }
 
+func manualSubscriptionJob(j Job) bool {
+	var payload originalChatPausedSearchPayload
+	return j.Kind == "subscription" && j.ID != "" && json.Unmarshal(j.Payload, &payload) == nil && (payload.Manual || payload.UIManual) && payload.ID != "" && payload.Revision != nil && payload.LatestBatch == ""
+}
+
 func (a *App) notifyFailed(ctx context.Context, j Job, message string) {
 	// A scheduled subscription check retries on its own and records the reason
 	// on the subscription card and in job logs. Turning every provider outage
 	// retry into a task notification produced thousands of identical alerts and
 	// kept the bell unread; leave one-shot jobs as notifications instead.
-	if j.Kind == "subscription" {
+	if j.Kind == "subscription" && !manualSubscriptionJob(j) {
 		return
 	}
 	clean := a.clean(message)

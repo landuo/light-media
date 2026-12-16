@@ -214,7 +214,7 @@ func (a *App) originalHostExtendedSubscriptionPatch(ctx context.Context, tx *sql
 			if err = json.Unmarshal(raw, &other); err != nil {
 				break
 			}
-			if other.State != "cancelled" && mediaKey(other.Media) == mediaKey(s.Media) && other.Season == s.Season {
+			if !subscriptionStateCancelled(other.State) && mediaKey(other.Media) == mediaKey(s.Media) && other.Season == s.Season {
 				duplicate = true
 			}
 		}
