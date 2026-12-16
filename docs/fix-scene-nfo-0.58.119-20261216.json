@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-16",
+  "feature": "压制说明 NFO 不再作为 Kodi 身份证据；发行名支持 2Audio 及点分连字符组名",
+  "authorization": "用户 2026-12-16 报告 God.of.Gamblers.II.1991.BluRay.1080p.x265.10bit.2Audio.MNHD-FRDS 一直整理失败；完成修复并部署到 NAS 验证。",
+  "source_commit": "f14f601a",
+  "previous_deployed_version": "0.58.118",
+  "previous_deployed_commit": "db711e2a",
+  "origin_pushed": false,
+  "changes": {
+    "scene_nfo": "readAssetNFO 识别纯文本压制说明 NFO（含 IMDB URL/RELEASE DATE/SOURCE 等标记）并返回非 Kodi 证据错误；importNFOEvidence 将其视为无 NFO，不再以 invalid_or_conflicting_nfo 阻断文件名识别。真正的畸形 XML NFO 仍按原规则拒绝。",
+    "release_name": "文件名解析支持 2Audio / 多音轨 descriptor，以及点分隔的连字符发行组名（.MNHD-FRDS）；God.of.Gamblers.II.1991.BluRay.1080p.x265.10bit.2Audio.MNHD-FRDS 现在解析为 God of Gamblers II (1991)，不再因 ambiguous_movie_suffix_or_title 阻断。",
+    "tests": "新增场景 NFO 忽略、畸形 XML NFO 仍拒绝、目录身份回退到文件名以及发行名 2Audio/连字符组名解析回归测试。"
+  },
+  "verification": {
+    "go_test_all": "go test ./... 通过（internal/app 由 fixture 单独运行）",
+    "go_vet": "go vet ./... 通过",
+    "targeted_app_tests": "场景 NFO/目录身份/NFO 证据等定向测试通过",
+    "race": "定向 go test -race 通过",
+    "linux_build": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly 通过"
+  },
+  "deployed": {
+    "version": "0.58.119",
+    "build": "nas-manual-f14f601a",
+    "image": "light-media-nas:0.58.110",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.119",
+    "binary_sha256": "a247b7aea0d0ac317c507887ab79bf4dbaf3bde2e61eca43f1a36f60cacff2ed",
+    "binary_size": 78774434,
+    "compose_before_sha256": "9eab5d8362af0f714bcfd812289cf1862a0e5130c7da0627b8dc19cf5de089bb",
+    "compose_after_sha256": "2319731745adfd93f782adacfc36400b6d911fb7f8ec1c3743fbcec358bfea1e",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-perf-0.58.119",
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "32afae9d9fd8d38113f74a35103cd64848a64c9294695898aa19307712ca2fc1",
+    "startup": "容器 StartedAt 2026-12-16T12:12:33Z；索引加载 12:13:01Z；服务已启动 12:13:19Z，约 45 秒"
+  },
+  "post_deploy": {
+    "healthz": {
+      "status": "ok",
+      "version": "0.58.119",
+      "build": "nas-manual-f14f601a",
+      "automation": "running",
+      "plugins_loaded": 19,
+      "plugins_enabled": 14
+    },
+    "remaining_external_block": "部署时容器 HTTPS_PROXY=172.30.0.2:1082 的上游节点 jp.lakwsh.net:9001 连接超时，TMDB 查询持续 5 秒 transport_error；这是外部代理/网络故障，修复 NFO 后自动整理仍需要可用的元数据提供方。",
+    "directory_file": "旧目录观测仍保留原 NFO 错误状态，需文件事件或用户重新整理触发新证据；新代码已通过文件名+缓存/提供方识别测试。"
+  },
+  "pending": [
+    "当前提交 f14f601a 未推送 origin/main。",
+    "TMDB 元数据代理不可用期间，本文件自动整理会从 NFO 身份错误转为元数据提供方不可用；代理恢复后重试即可。"
+  ]
+}
