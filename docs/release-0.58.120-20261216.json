@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-16",
+  "feature": "部署当前 main：压制说明 NFO 修复、2Audio 发行名解析及 TMDB 代理路由恢复验证",
+  "authorization": "用户 2026-12-16 要求推送并部署。",
+  "source_commit": "3359fcc7",
+  "previous_deployed_version": "0.58.119",
+  "previous_deployed_commit": "f14f601a",
+  "origin_pushed": "3359fcc7 已推送；本部署记录随后提交推送",
+  "verification": {
+    "go_test_all": "本次无代码变更；0.58.119 源码已通过 go test ./...、go vet、定向 race 和 Linux ARM64 构建",
+    "mihomo_tmdb": "themoviedb.org/tmdb.org 规则指向 PROXY；PROXY 当前为 Oracle-Tokyo-VLESS；代理侧 TMDB 请求返回 HTTP 401（无 API key）且连接正常",
+    "app_health": "status=ok，version=0.58.120，build=nas-manual-3359fcc7，automation=running，plugins_loaded=19，plugins_enabled=14",
+    "page": "首页返回 HTTP 200",
+    "subscriptions": "健康响应 subscriptions due=0",
+    "deploy_tmdb_errors": "部署后短时验证窗口内未见新的 TMDB transport_error"
+  },
+  "deployed": {
+    "version": "0.58.120",
+    "build": "nas-manual-3359fcc7",
+    "image": "light-media-nas:0.58.110",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.120",
+    "binary_sha256": "28d98fca02c9a3b77b11aadc74dbc0bab77146ded213c22c536bdd3e345ee71a",
+    "binary_size": 78774434,
+    "compose_before_sha256": "2319731745adfd93f782adacfc36400b6d911fb7f8ec1c3743fbcec358bfea1e",
+    "compose_after_sha256": "c63842cd89db310bbed39af0b25047425d037c56e9c1439debbd446b41be4c73",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-0.58.120",
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "7efddb394e517276e6bc7c84bffabab1c36f7dd63f30d0134039e5d7ea688d47",
+    "previous_container_id": "32afae9d9fd8d38113f74a35103cd64848a64c9294695898aa19307712ca2fc1",
+    "startup": "容器 StartedAt 2026-12-16T12:45:15Z；服务已启动 12:45:58Z，约 43 秒"
+  }
+}
