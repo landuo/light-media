@@ -1,0 +1,68 @@
+{
+  "date": "2026-12-16",
+  "feature": "审计修复：显式历史迁移清理、缩小导入锁网络区间、移除死历史SQL、FTS后台重建、外部插件模块缓存、插件校验按调用缓存、拆分路由分发、移除测试专用站点快照与预计算站点缓存键",
+  "authorization": "用户 2026-12-16 要求修复审计问题、部署 NAS 并推送远程 main。",
+  "source_commit": "ed218057",
+  "previous_main": "608e0323",
+  "branch": "main",
+  "origin_pushed": "608e0323..ed218057 main -> main（代码）；随后推送部署记录提交",
+  "changes": {
+    "legacy_migration": "migrateTransferHistoryMP 只清理显式列出的旧 transfer_history 表及其触发器，不再用 name LIKE 'transfer_history_%' 删除未知新表。",
+    "import_lock": "runScrape/runFNOSSync 在插件/TMDB/FNOS/图片下载等网络调用期间释放 importMu，重新加锁后核对资产路径、归属和状态；图片下载拆出独立网络函数。",
+    "dead_history_sql": "删除约 100 行已不再执行的 legacy transferHistoryCTE 常量及 records_sqlcheck 中对应校验项。",
+    "fts_startup": "history_search_fts 已有数据时改为后台重建，服务先提供 LIKE 回退查询；空历史同步建立标记，关闭时取消并等待后台任务。",
+    "plugin_module_cache": "originalPluginModulesForMethod 的模块声明缓存覆盖内置与外部插件，按方法缓存，配置重新应用时清空；相关调用次数测试改为验证缓存语义。",
+    "plugin_validation_cache": "插件每次方法调用内共享一次安装身份校验；Store 记录安装变更 epoch，所有安装/更新/标记变更提交后使旧校验失效；直接宿主回调仍逐次核对。",
+    "api_dispatch": "api() 的 531 行 switch 拆为 apiCoreRoutes、apiSearchDownloadRoutes、apiWorkflowRoutes 三组，保持原匹配顺序和直写响应路径。",
+    "site_cache_keys": "Settings 快照预计算站点集合和单站配置缓存键；移除生产包内仅测试调用的 siteStatisticsSnapshot，移到测试文件。"
+  },
+  "verification": {
+    "go_test_all": "go test ./... 通过；internal/app 仍依赖 OWNED_* fixture 单独运行",
+    "go_vet": "go vet ./... 通过",
+    "targeted_app_tests": "带本机 fixture 运行历史迁移/FTS、站点账户、下载、路由分组、SERP、抓取/FNOS、插件模块缓存、插件校验、设置直写与资源模块测试通过",
+    "race": "定向 go test -race 通过",
+    "frontend": "npm --prefix web test：662 项通过；前端构建通过",
+    "linux_build": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly 通过",
+    "pre_existing": "完整 internal/app suite 仍有基线既有失败（如 settings_app_domain/settings_submission 等），未新增处理"
+  },
+  "deployed": {
+    "version": "0.58.116",
+    "build": "nas-manual-ed218057",
+    "image": "light-media-nas:0.58.110",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.116",
+    "binary_sha256": "675e35a6f9dc8813fa6ec1c532a34d99a1511af76bfe7443260638a268694908",
+    "binary_size": 78708898,
+    "binary_owner": "admin:Users (1000:1001), mode 705",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.116 -X light-media/internal/app.buildID=nas-manual-ed218057\" -o work/deploy-0.58.116/light-media-server-0.58.116 ./cmd/server",
+    "local_artifact": "work/deploy-0.58.116/light-media-server-0.58.116",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_before_sha256": "7923dc7dd25d296b5b2440bdb2733efd8201977d9d3c8b236f25be56ce86f889",
+    "compose_after_sha256": "95a5d8e207c703188d95f32403cf3b91fcb47247a42e6eeea4dd144b0438d918",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-perf-0.58.116",
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "05612423a948bb0bceb50319b235f93111fb88e0fb6fa419a29040c62286a8b8",
+    "recreate": "docker compose up -d light-media（绑定路径变化触发重建）",
+    "startup": "容器 StartedAt 2026-12-16T07:26:11Z，日志 started 2026-12-16T07:29:02Z；首次启动约 171 秒完成一次性索引/迁移准备，之后正常监听"
+  },
+  "post_deploy": {
+    "healthz": {
+      "status": "ok",
+      "version": "0.58.116",
+      "build": "nas-manual-ed218057",
+      "automation": "running",
+      "plugins_loaded": 19,
+      "plugins_enabled": 14
+    },
+    "headers": "首页返回 200，包含 CSP 等安全头",
+    "ui_smoke": "无头 Chrome 加载 http://192.168.8.129:3120/，登录页渲染成功",
+    "history_search": "history_search_fts_meta version=1，FTS 标记存在；后台重建逻辑已通过定向测试",
+    "recent_logs": "部署后仍可见既有的插件 API/命令读取告警和 TMDB 网络失败告警；未发现由本次版本引入的启动错误"
+  },
+  "pending": [
+    "完整 internal/app fixture 测试套件仍有基线既有失败；默认 go test 会跳过该包。",
+    "首次启动一次性索引/迁移准备约 171 秒，后续启动不应重复该成本。",
+    "插件页面仍在管理员会话中执行插件脚本，当前仅保留文档与界面提示。",
+    "站点自身刷新后首次账户读取仍需完整历史，之后使用域名边界缓存。"
+  ]
+}
