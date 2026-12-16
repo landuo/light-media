@@ -111,7 +111,6 @@ var mpTables = map[string]recordTable{
  ` + recordPayloadDDL + `)`,
 		idx: []string{
 			`CREATE INDEX IF NOT EXISTS ix_message_reg_time_id ON message(reg_time,id)`,
-			`CREATE INDEX IF NOT EXISTS ix_message_read ON message(read)`,
 			`CREATE INDEX IF NOT EXISTS notification_unread ON message(read)`,
 			`CREATE INDEX IF NOT EXISTS notification_display_order ON message(updated_at DESC,id)`,
 			// /api/message/web (MoviePilot web history) orders by the payload timestamp
@@ -136,9 +135,7 @@ var mpTables = map[string]recordTable{
  episode_group TEXT, ` + recordPayloadDDL + `)`,
 		idx: []string{
 			`CREATE INDEX IF NOT EXISTS ix_subscribe_doubanid ON subscribe(doubanid)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_state ON subscribe(state)`,
 			`CREATE INDEX IF NOT EXISTS ix_subscribe_tmdbid ON subscribe(tmdbid)`,
-			`CREATE INDEX IF NOT EXISTS ix_subscribe_media_source ON subscribe(media_source)`,
 			`CREATE INDEX IF NOT EXISTS ix_subscribe_type_date ON subscribe(type,date)`,
 			`CREATE INDEX IF NOT EXISTS ix_subscribe_mediaid ON subscribe(mediaid)`,
 			`CREATE INDEX IF NOT EXISTS ix_subscribe_bangumiid ON subscribe(bangumiid)`,
@@ -182,7 +179,6 @@ var mpTables = map[string]recordTable{
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_tmdbid ON downloadhistory(tmdbid)`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_bangumiid ON downloadhistory(bangumiid)`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_anilistid ON downloadhistory(anilistid)`,
-			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_media_source ON downloadhistory(media_source)`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_media_id ON downloadhistory(media_id)`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_media_identity ON downloadhistory(media_source,media_id)`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_download_hash_date ON downloadhistory(download_hash,date)`,
@@ -320,7 +316,7 @@ var nativeTables = []recordTable{
 		idx: []string{`CREATE INDEX IF NOT EXISTS managed_file_asset ON managed_file(asset_id)`, `CREATE INDEX IF NOT EXISTS managed_file_path ON managed_file(path)`, `CREATE INDEX IF NOT EXISTS managed_file_sha ON managed_file(sha256)`,
 			`CREATE INDEX IF NOT EXISTS managed_file_video_inode ON managed_file(json_extract(payload,'$.snapshot.device'),json_extract(payload,'$.snapshot.inode')) WHERE json_extract(payload,'$.kind')='video'`}},
 	{name: "library_asset", cols: []recordColumn{{"path", "$.path", "TEXT", ""}, {"root_id", "$.root_id", "TEXT", ""}, {"state", "$.state", "TEXT", ""}, {"media_key", "$.media_key", "TEXT", ""}, {"fnos_guid", "$.fnos_guid", "TEXT", ""}},
-		idx: []string{`CREATE INDEX IF NOT EXISTS library_asset_path ON library_asset(path)`, `CREATE INDEX IF NOT EXISTS asset_path ON library_asset(path)`, `CREATE INDEX IF NOT EXISTS asset_media_key_status ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state')) WHERE record_kind='asset'`, `CREATE INDEX IF NOT EXISTS asset_media_key ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')))`, `CREATE INDEX IF NOT EXISTS library_asset_root ON library_asset(root_id,state)`, `CREATE INDEX IF NOT EXISTS library_asset_media ON library_asset(media_key)`,
+		idx: []string{`CREATE INDEX IF NOT EXISTS asset_path ON library_asset(path)`, `CREATE INDEX IF NOT EXISTS asset_media_key ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')))`, `CREATE INDEX IF NOT EXISTS asset_media_key_status ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state')) WHERE record_kind='asset'`, `CREATE INDEX IF NOT EXISTS library_asset_root ON library_asset(root_id,state)`,
 			// Same list path as import_plan: the asset list and status counts read
 			// record_kind plus updated_at order, so keep a covering index.
 			`CREATE INDEX IF NOT EXISTS library_asset_list ON library_asset(record_kind,updated_at DESC,id)`}},
@@ -628,6 +624,11 @@ func recordTriggerDDL(t recordTable) string {
 	}
 	key := recordKeyColumn(t)
 	var b strings.Builder
+	// Recreate projection triggers on every open so a future column-set change
+	// updates existing databases too; IF NOT EXISTS would silently keep the old
+	// projection forever.
+	b.WriteString("DROP TRIGGER IF EXISTS " + t.name + "_project_insert;\n")
+	b.WriteString("DROP TRIGGER IF EXISTS " + t.name + "_project_update;\n")
 	b.WriteString("CREATE TRIGGER IF NOT EXISTS " + t.name + "_project_insert AFTER INSERT ON " + t.name +
 		" BEGIN UPDATE " + t.name + " SET " + projection + " WHERE " + key + "=NEW." + key + "; END;\n")
 	b.WriteString("CREATE TRIGGER IF NOT EXISTS " + t.name + "_project_update AFTER UPDATE OF payload ON " + t.name +
