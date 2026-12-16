@@ -59,8 +59,28 @@ func (a *App) openNotification(record notificationRecord) (Notification, error) 
 }
 
 func (a *App) notifyFailed(ctx context.Context, j Job, message string) {
-	n := Notification{ID: "notice_" + j.ID, JobID: j.ID, WorkflowID: j.WorkflowID, Title: a.clean(jobActionLabel(j.Kind) + "失败"), Message: a.clean(message), CreatedAt: now()}
+	clean := a.clean(message)
+	id := "notice_" + j.ID
+	if j.Kind == "subscription" {
+		var payload struct {
+			ID string `json:"id"`
+		}
+		// Scheduled subscription checks can fail repeatedly while a provider is
+		// down. Keep one notification per subscription and failure message
+		// instead of creating a new row for every retry/job.
+		if json.Unmarshal(j.Payload, &payload) == nil && payload.ID != "" {
+			id = "notice_subscription_" + tokenHash(payload.ID+"\x00"+clean)
+		}
+	}
+	n := Notification{ID: id, JobID: j.ID, WorkflowID: j.WorkflowID, Title: a.clean(jobActionLabel(j.Kind) + "失败"), Message: clean, CreatedAt: now()}
 	_ = a.Store.Put(ctx, "notification", n.ID, n)
+}
+
+// cleanupFailedSubscriptionNotifications removes the pre-dedupe backlog of
+// transient failed subscription notices. Job history and logs remain intact.
+func cleanupFailedSubscriptionNotifications(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM message WHERE record_kind='notification' AND json_valid(payload) AND json_extract(payload,'$.title')='检查订阅失败'`)
+	return err
 }
 
 const notificationOrderIndex = `CREATE INDEX IF NOT EXISTS notification_read_time_uid ON message(read,updated_at DESC,uid) WHERE record_kind='notification'`

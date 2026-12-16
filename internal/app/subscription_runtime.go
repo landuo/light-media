@@ -933,6 +933,49 @@ func (a *App) recordSubscriptionCheckLack(ctx context.Context, s Subscription, r
 	return tx.Commit()
 }
 
+// A failed check must not leave next_check due: the scheduler polls every
+// 15 seconds and a provider outage would enqueue the same check forever while
+// also filling notifications. Keep the specific failure record when one was
+// already written; otherwise move only the scheduling fields forward.
+func (a *App) rescheduleFailedSubscriptionCheck(ctx context.Context, s Subscription) {
+	if ctx.Err() != nil {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	a.subMu.Lock()
+	defer a.subMu.Unlock()
+	tx, err := a.Store.DB.BeginTx(writeCtx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	var raw []byte
+	if err = tx.QueryRowContext(writeCtx, "SELECT payload FROM subscribe WHERE uid=?", s.ID).Scan(&raw); err != nil {
+		return
+	}
+	var current Subscription
+	if json.Unmarshal(raw, &current) != nil || current.Revision != s.Revision || current.State != "active" {
+		return
+	}
+	if current.NextCheck != "" {
+		if next, e := time.Parse(time.RFC3339Nano, current.NextCheck); e == nil && next.After(time.Now()) {
+			return
+		}
+	}
+	next := nextScheduleCheck(current.Schedule, time.Now(), nil)
+	if next.IsZero() {
+		return
+	}
+	current.LastCheck = now()
+	current.LastReason = "检查失败，稍后重试"
+	current.NextCheck = next.UTC().Format(time.RFC3339Nano)
+	if txPut(writeCtx, tx, "subscription", s.ID, current) != nil {
+		return
+	}
+	_ = tx.Commit()
+}
+
 func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision int) (err error) {
 	phase := "start"
 	stageAt := time.Now()
@@ -957,6 +1000,11 @@ func (a *App) checkSubscription(ctx context.Context, j Job, key string, revision
 	if e := a.Store.Get(ctx, "subscription", key, &s); e != nil {
 		return e
 	}
+	defer func() {
+		if err != nil {
+			a.rescheduleFailedSubscriptionCheck(ctx, s)
+		}
+	}()
 	ctx, recognitionErr := a.subscriptionRecognitionContext(ctx, key, revision)
 	if recognitionErr != nil {
 		return recognitionErr
