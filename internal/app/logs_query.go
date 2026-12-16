@@ -322,7 +322,7 @@ func (a *App) queryLogs(ctx context.Context, q map[string]string) (logPage, erro
 			return page, bad("INVALID_LOG_LIMIT", "日志每页数量必须为1至500")
 		}
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(800 * time.Millisecond)
 	var cursor logCursor
 	if q["cursor"] != "" {
 		cursor, e = a.parseLogCursor(q["cursor"])
@@ -336,7 +336,7 @@ func (a *App) queryLogs(ctx context.Context, q map[string]string) (logPage, erro
 		}
 		filters = cursor.Filters
 	} else {
-		flushCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		flushCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 		flushed := a.logs.flush(flushCtx)
 		cancel()
 		if !flushed {

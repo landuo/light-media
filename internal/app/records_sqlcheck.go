@@ -14,8 +14,9 @@ func ValidateAssembledSQL(ctx context.Context, db *sql.DB) []error {
 		liveOrganizeGroups,
 		`SELECT 1 FROM organize_queue_member m WHERE ` + activeOrganizeGroup,
 		matchingOrganizeGroups,
-		notificationListSQL,
 		notificationUnreadSQL,
+		notificationUnreadPageSQL,
+		notificationReadPageSQL,
 		originalCurrentSubscriptionAliases,
 	}
 	var errs []error

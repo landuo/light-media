@@ -91,8 +91,8 @@ var mpTables = map[string]recordTable{
  userid TEXT, reg_time TEXT, action INTEGER, note JSON, read INTEGER DEFAULT 0,
  ` + recordPayloadDDL + `)`,
 		idx: []string{
-			`CREATE INDEX IF NOT EXISTS notification_unread ON message(read)`,
 			`CREATE INDEX IF NOT EXISTS notification_display_order ON message(updated_at DESC,id)`,
+			`CREATE INDEX IF NOT EXISTS notification_history_order ON message(updated_at DESC,uid) WHERE record_kind='notification'`,
 			// /api/message/web (MoviePilot web history) orders by the payload timestamp
 			// expression. Without this index every page scanned and sorted all rows (4-6 s).
 			`CREATE INDEX IF NOT EXISTS message_web_order ON message(coalesce(json_extract(payload,'$.source_registered_at'),substr(json_extract(payload,'$.created_at'),1,19)) DESC,id DESC) WHERE record_kind IN ('notification','message')`,

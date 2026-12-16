@@ -117,7 +117,7 @@ func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteC
 	if hit {
 		return cached.rows, nil
 	}
-	scope := siteAccountViewScope{}
+	scope := siteAccountViewScope{latestOnly: true}
 	if len(knownDomains) > 0 {
 		scope.latestDomains = make(map[string]bool, len(knownDomains))
 		for _, domain := range knownDomains {

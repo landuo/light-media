@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"light-media/internal/catalog"
 	"light-media/internal/media"
@@ -150,10 +151,14 @@ func parseManualImportName(file ImportFileRequest, name string) media.ParseResul
 }
 
 func (a *App) scanFiles(ctx context.Context, directory string, recursive bool) (any, error) {
-	return a.scanImportFiles(ctx, directory, recursive, nil, nil)
+	return a.scanImportFilesUntil(ctx, directory, recursive, nil, nil, nil, time.Now().Add(800*time.Millisecond))
 }
 
 func (a *App) scanImportFiles(ctx context.Context, directory string, recursive bool, inspectFailed func(string, error) error, unchanged func(string, importSnapshot) bool, automaticDiscs ...bool) (any, error) {
+	return a.scanImportFilesUntil(ctx, directory, recursive, inspectFailed, unchanged, automaticDiscs, time.Time{})
+}
+
+func (a *App) scanImportFilesUntil(ctx context.Context, directory string, recursive bool, inspectFailed func(string, error) error, unchanged func(string, importSnapshot) bool, automaticDiscs []bool, deadline time.Time) (any, error) {
 	if !a.sourceAllowed(directory) {
 		return nil, bad("INVALID_SOURCE", "请扫描允许目录内的规范绝对路径")
 	}
@@ -171,6 +176,10 @@ func (a *App) scanImportFiles(ctx context.Context, directory string, recursive b
 	walk = func(dir string, depth int) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			truncated = true
+			return nil
 		}
 		if depth > 16 {
 			truncated = true
@@ -207,6 +216,10 @@ func (a *App) scanImportFiles(ctx context.Context, directory string, recursive b
 		for {
 			entries, readErr := opened.ReadDir(100)
 			for _, entry := range entries {
+				if !deadline.IsZero() && time.Now().After(deadline) {
+					truncated = true
+					return nil
+				}
 				visited++
 				if visited > 20000 || len(files) >= 2000 {
 					truncated = true

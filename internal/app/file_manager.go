@@ -320,14 +320,23 @@ func (a *App) browserList(ctx context.Context, rootID, path, sorting, order stri
 	protection := a.fileManagerProtection()
 	entries := []browserEntry{}
 	truncated := false
+	deadline := time.Now().Add(800 * time.Millisecond)
 	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			truncated = true
+			break
 		}
 		items, err := f.ReadDir(100)
 		for _, item := range items {
 			if strings.HasPrefix(item.Name(), ".light-media-") {
 				continue
+			}
+			if time.Now().After(deadline) {
+				truncated = true
+				break
 			}
 			if len(entries) >= 10000 {
 				truncated = true
@@ -407,10 +416,14 @@ func browserListResult(root browserRoot, path, sorting, order string, entries []
 	return map[string]any{"root": root, "path": path, "parent": parent, "items": entries, "truncated": truncated}
 }
 func (a *App) browserScan(ctx context.Context, paths []string, recursive bool) (any, error) {
-	return a.scanBrowserSelection(ctx, paths, recursive, false)
+	return a.scanBrowserSelectionUntil(ctx, paths, recursive, false, time.Now().Add(800*time.Millisecond))
 }
 
 func (a *App) scanBrowserSelection(ctx context.Context, paths []string, recursive, recognizeDisc bool) (any, error) {
+	return a.scanBrowserSelectionUntil(ctx, paths, recursive, recognizeDisc, time.Time{})
+}
+
+func (a *App) scanBrowserSelectionUntil(ctx context.Context, paths []string, recursive, recognizeDisc bool, deadline time.Time) (any, error) {
 	if len(paths) == 0 || len(paths) > 200 {
 		return nil, bad("INVALID_SELECTION", "请选择 1–200 个文件或目录")
 	}
@@ -422,6 +435,10 @@ func (a *App) scanBrowserSelection(ctx context.Context, paths []string, recursiv
 	seen := map[string]bool{}
 	truncated := false
 	for _, path := range paths {
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			truncated = true
+			break
+		}
 		allowed := a.sourceAllowed(path)
 		for _, root := range a.Settings().Roots {
 			allowed = allowed || (importPath(path) && within(root.Path, path))
@@ -434,7 +451,7 @@ func (a *App) scanBrowserSelection(ctx context.Context, paths []string, recursiv
 			return nil, e
 		}
 		if os.FileMode(stamp.Mode).IsDir() {
-			collected, limited, e := a.browserCollectFiles(ctx, path, recursive, recognizeDisc)
+			collected, limited, e := a.browserCollectFilesUntil(ctx, path, recursive, recognizeDisc, deadline)
 			if e != nil {
 				return nil, e
 			}
@@ -462,7 +479,10 @@ func (a *App) scanBrowserSelection(ctx context.Context, paths []string, recursiv
 	return map[string]any{"files": files, "truncated": truncated}, nil
 }
 
-func (a *App) browserCollectFiles(ctx context.Context, path string, recursive, recognizeDisc bool) ([]importScanFile, bool, error) {
+func (a *App) browserCollectFilesUntil(ctx context.Context, path string, recursive, recognizeDisc bool, deadline time.Time) ([]importScanFile, bool, error) {
+	if !deadline.IsZero() && time.Now().After(deadline) {
+		return nil, true, nil
+	}
 	if recognizeDisc {
 		disc, err := a.originalTransferIsBluray(ctx, map[string]any{"storage": "local", "type": "dir", "path": path})
 		if err != nil {
@@ -508,8 +528,16 @@ func (a *App) browserCollectFiles(ctx context.Context, path string, recursive, r
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if !deadline.IsZero() && time.Now().After(deadline) {
+				truncated = true
+				return nil
+			}
 			entries, readErr := f.ReadDir(100)
 			for _, entry := range entries {
+				if !deadline.IsZero() && time.Now().After(deadline) {
+					truncated = true
+					return nil
+				}
 				visited++
 				if visited > 20000 || len(files) >= 2000 {
 					truncated = true

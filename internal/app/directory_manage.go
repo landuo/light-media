@@ -451,13 +451,9 @@ func (a *App) directoryAPI(r *http.Request, path string) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		if rule.MonitorType == "monitor" || rule.LibraryPath != "" && rule.MonitorType == "downloader" {
-			if e = a.pollDirectoryFileRule(ctx, rule); e != nil {
-				return nil, e
-			}
-			return a.managedDirectories(ctx)
-		}
-		if e := a.pollDownloads(ctx); e != nil {
+		// Polling a large directory or downloader is a background job; the
+		// management page only needs the current view back promptly.
+		if _, e = a.enqueue(ctx, "directory_check", map[string]string{"id": rule.ID}, id("wf_")); e != nil {
 			return nil, e
 		}
 		return a.managedDirectories(ctx)
@@ -489,4 +485,15 @@ func mapDownloaderPath(c Settings, d DownloaderConfig, path string) (string, err
 		return "", bad("CONTAINER_PATH_UNAVAILABLE", "下载路径不在容器已挂载的媒体目录内，请检查容器挂载")
 	}
 	return path, nil
+}
+
+func (a *App) runDirectoryCheck(ctx context.Context, id string) error {
+	rule, err := a.enabledDirectory(id)
+	if err != nil {
+		return err
+	}
+	if rule.MonitorType == "monitor" || rule.LibraryPath != "" && rule.MonitorType == "downloader" {
+		return a.pollDirectoryFileRule(ctx, rule)
+	}
+	return a.pollDownloads(ctx)
 }

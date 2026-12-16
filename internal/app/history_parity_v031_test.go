@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"light-media/internal/catalog"
@@ -56,6 +57,14 @@ func historyParityDecode(t *testing.T, value any, out any) {
 
 func historyParityReadPage(t *testing.T, a *App, query string) historyParityPageResult {
 	t.Helper()
+	// These fixtures assert the original per-row capability checks; the HTTP
+	// default defers them for latency and callers opt in with checked.
+	if !strings.Contains(query, "capabilities=") {
+		if query != "" {
+			query += "&"
+		}
+		query += "capabilities=checked"
+	}
 	out, e := a.transferHistoryAPI(httptest.NewRequest("GET", "/history/transfers?"+query, nil), "transfers")
 	if e != nil {
 		t.Fatal(e)

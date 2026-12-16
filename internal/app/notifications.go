@@ -84,60 +84,103 @@ func cleanupFailedSubscriptionNotifications(ctx context.Context, db *sql.DB) err
 }
 
 const notificationOrderIndex = `CREATE INDEX IF NOT EXISTS notification_read_time_uid ON message(read,updated_at DESC,uid) WHERE record_kind='notification'`
-const notificationUnreadSQL = `SELECT COUNT(*) FROM message INDEXED BY notification_read_time_uid WHERE record_kind='notification' AND read=0`
-const notificationListSQL = `SELECT payload,read,(` + notificationUnreadSQL + `) FROM message INDEXED BY notification_read_time_uid
- WHERE record_kind='notification' ORDER BY read ASC NULLS LAST,updated_at DESC,uid LIMIT ?`
+const notificationReadThroughSQL = `COALESCE((SELECT read_through FROM notification_read_state WHERE id=1),0)`
+const notificationUnreadSQL = `SELECT COUNT(*) FROM message INDEXED BY notification_read_time_uid WHERE record_kind='notification' AND read=0 AND id > ` + notificationReadThroughSQL
+const notificationUnreadPageSQL = `SELECT id,payload FROM message INDEXED BY notification_read_time_uid WHERE record_kind='notification' AND read=0 AND id > ? ORDER BY updated_at DESC,uid LIMIT ?`
+const notificationReadPageSQL = `SELECT id,payload FROM message INDEXED BY notification_history_order WHERE record_kind='notification' AND (read=1 OR id <= ?) ORDER BY updated_at DESC,uid LIMIT ?`
 
 func (a *App) notifications(ctx context.Context) (any, error) {
-	// The scalar count and the ordered page share one SQLite snapshot. A
-	// notification arriving during a poll cannot produce a badge without a row.
-	// 50 recent notifications fill the panel; reading 100 payloads from the HDD
-	// took over two seconds on a cold page open.
-	rows, err := a.Store.reader().QueryContext(ctx, notificationListSQL, 50)
+	// One read transaction gives the count and both pages one SQLite snapshot.
+	// The read-all watermark avoids rewriting every row and its indexes.
+	tx, err := a.Store.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	items := []json.RawMessage{}
-	var unread int
-	for rows.Next() {
-		var raw []byte
-		var read int
-		if err := rows.Scan(&raw, &read, &unread); err != nil {
-			return nil, err
-		}
-		var record notificationRecord
-		if err := json.Unmarshal(raw, &record); err != nil {
-			return nil, err
-		}
-		n, err := a.openNotification(record)
-		if err != nil {
-			return nil, err
-		}
-		// The column is the indexed read-state source. The encrypted content
-		// keeps its original snapshot, so bulk read-all only updates this column.
-		n.Read = read != 0
-		content, err := json.Marshal(n)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, content)
+	defer tx.Rollback()
+	var through int64
+	if err := tx.QueryRowContext(ctx, `SELECT `+notificationReadThroughSQL).Scan(&through); err != nil {
+		return nil, err
 	}
-	return map[string]any{"items": items, "unread": unread}, rows.Err()
+	var unread int
+	if err := tx.QueryRowContext(ctx, notificationUnreadSQL).Scan(&unread); err != nil {
+		return nil, err
+	}
+	items := []json.RawMessage{}
+	appendRows := func(query string, through int64, limit int, effectiveRead bool) error {
+		rows, err := tx.QueryContext(ctx, query, through, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var raw []byte
+			if err := rows.Scan(&id, &raw); err != nil {
+				return err
+			}
+			var record notificationRecord
+			if err := json.Unmarshal(raw, &record); err != nil {
+				return err
+			}
+			n, err := a.openNotification(record)
+			if err != nil {
+				return err
+			}
+			// The indexed column is the per-row read flag. Bulk operations
+			// advance the watermark in notification_read_state instead.
+			n.Read = effectiveRead || record.Read
+			content, err := json.Marshal(n)
+			if err != nil {
+				return err
+			}
+			items = append(items, content)
+			if len(items) >= 50 {
+				break
+			}
+		}
+		return rows.Err()
+	}
+	if err := appendRows(notificationUnreadPageSQL, through, 50, false); err != nil {
+		return nil, err
+	}
+	if len(items) < 50 {
+		if err := appendRows(notificationReadPageSQL, through, 50-len(items), true); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"items": items, "unread": unread}, nil
 }
 
 func (a *App) notificationAPI(r *http.Request, p string) (any, error) {
 	if p == "read-all" && r.Method == http.MethodPost {
-		// Keep history order and encrypted content intact. The indexed read column
-		// is the source of truth for list and unread queries; rewriting the payload
-		// for every row also re-fired the projection trigger and took seconds on
-		// a cold HDD with hundreds of unread rows.
-		result, err := a.Store.DB.ExecContext(r.Context(), `UPDATE message SET read=1 WHERE record_kind='notification' AND read=0`)
+		// Advance one watermark instead of updating every notification row and
+		// its indexes on a cold HDD. New rows get ids above the watermark.
+		ctx := r.Context()
+		tx, err := a.Store.DB.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
 		}
-		updated, err := result.RowsAffected()
-		return map[string]int64{"updated": updated}, err
+		defer tx.Rollback()
+		var through, maxID int64
+		if err = tx.QueryRowContext(ctx, `SELECT `+notificationReadThroughSQL).Scan(&through); err != nil {
+			return nil, err
+		}
+		if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM message WHERE record_kind='notification'`).Scan(&maxID); err != nil {
+			return nil, err
+		}
+		updated := int64(0)
+		if maxID > through {
+			if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM message INDEXED BY notification_read_time_uid WHERE record_kind='notification' AND read=0 AND id > ? AND id <= ?`, through, maxID).Scan(&updated); err != nil {
+				return nil, err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE notification_read_state SET read_through=? WHERE id=1`, maxID); err != nil {
+				return nil, err
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+		return map[string]int64{"updated": updated}, nil
 	}
 	key := strings.TrimSuffix(p, "/read")
 	if !strings.HasSuffix(p, "/read") || r.Method != "POST" {

@@ -1000,6 +1000,7 @@ func (a *App) recognizeBrowserFile(ctx context.Context, path string) (any, error
 }
 
 const activeOrganizeStates = `('queued','running')`
+const organizeQueueJobLimit = 200
 
 type organizeQueuePreparation struct {
 	ID           string   `json:"id"`
@@ -1015,7 +1016,7 @@ const organizeQueueJobsSQL = `WITH visible_ids(job_key) AS MATERIALIZED (
  SELECT ` + jobColumns + ` FROM visible_ids CROSS JOIN jobs ON jobs.id=visible_ids.job_key
  WHERE kind IN ('import','organize_prepare','organize_file') AND state!='cancelled'
  AND (kind!='organize_prepare' OR NOT EXISTS(SELECT 1 FROM organize_listing WHERE organize_listing.id=jobs.id))
- ORDER BY created_at DESC, id`
+ ORDER BY created_at DESC, id LIMIT 200`
 
 // Main jobs take precedence over the inbox snapshot, including jobs that
 // already finished and therefore should be absent from the queue.
@@ -1150,7 +1151,7 @@ func (a *App) organizeQueue(ctx context.Context) (any, error) {
 		}
 		groups = append(groups, map[string]any{"id": job.ID, "title": title, "media": plan.Media, "status": job.State, "error": job.ErrorMessage, "files": files})
 	}
-	return map[string]any{"groups": groups, "preparations": preparations}, nil
+	return map[string]any{"groups": groups, "preparations": preparations, "truncated": len(jobs) >= organizeQueueJobLimit}, nil
 }
 
 func historySearchPattern(value string) string {

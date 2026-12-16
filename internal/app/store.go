@@ -149,6 +149,8 @@ func OpenStore(dir string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS quota(site_id TEXT NOT NULL,day TEXT NOT NULL,used INTEGER NOT NULL,PRIMARY KEY(site_id,day));
  CREATE TABLE IF NOT EXISTS subscription_pack_misses(subscription_id TEXT NOT NULL,scope TEXT NOT NULL,site_id TEXT NOT NULL,resource_id TEXT NOT NULL,checked_at TEXT NOT NULL,PRIMARY KEY(subscription_id,scope,site_id,resource_id));
  CREATE INDEX IF NOT EXISTS subscription_pack_misses_checked ON subscription_pack_misses(checked_at);
+ CREATE TABLE IF NOT EXISTS notification_read_state(id INTEGER PRIMARY KEY CHECK(id=1),read_through INTEGER NOT NULL DEFAULT 0);
+ INSERT OR IGNORE INTO notification_read_state(id,read_through) VALUES(1,0);
  INSERT OR IGNORE INTO migrations VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
  `
 	// One-time index builds and migrations sort large tables. Use a larger
@@ -158,7 +160,7 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("migration pragmas: %w", err))
 	}
-	if _, err = db.Exec(schema + recordDDL() + nativeSiteIdentitySchema + sourceAccountSchema + originalSubscriptionAliasSchema + originalTransferAliasSchema + transferHistoryMPSchema() + `DROP INDEX IF EXISTS library_asset_path; DROP INDEX IF EXISTS ix_message_read; DROP INDEX IF EXISTS library_asset_media; DROP INDEX IF EXISTS ix_subscribe_state; DROP INDEX IF EXISTS ix_subscribe_media_source; DROP INDEX IF EXISTS ix_downloadhistory_media_source; DROP INDEX IF EXISTS cache_entry_namespace;`); err != nil {
+	if _, err = db.Exec(schema + recordDDL() + nativeSiteIdentitySchema + sourceAccountSchema + originalSubscriptionAliasSchema + originalTransferAliasSchema + transferHistoryMPSchema() + `DROP INDEX IF EXISTS library_asset_path; DROP INDEX IF EXISTS ix_message_read; DROP INDEX IF EXISTS notification_unread; DROP INDEX IF EXISTS library_asset_media; DROP INDEX IF EXISTS ix_subscribe_state; DROP INDEX IF EXISTS ix_subscribe_media_source; DROP INDEX IF EXISTS ix_downloadhistory_media_source; DROP INDEX IF EXISTS cache_entry_namespace;`); err != nil {
 		db.Close()
 		return fail(fmt.Errorf("schema: %w", err))
 	}

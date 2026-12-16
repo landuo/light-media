@@ -266,7 +266,7 @@ func TestHotQueriesUseFeatureIndexes(t *testing.T) {
 		{`SELECT payload FROM managed_file WHERE asset_id=?`, "managed_file_asset"},
 		{`SELECT payload FROM organize_queue_member WHERE group_id=?`, "organize_queue_group"},
 		{`SELECT payload FROM downloadhistory WHERE download_hash=?`, "ix_downloadhistory_download_hash_date"},
-		{`SELECT payload FROM message WHERE read=0`, "notification_unread"},
+		{`SELECT payload FROM message INDEXED BY notification_read_time_uid WHERE record_kind='notification' AND read=0`, "notification_read_time_uid"},
 		{`SELECT payload FROM import_plan WHERE state=?`, "import_plan_state"},
 		{`SELECT payload FROM directory_file WHERE directory_id=? ORDER BY last_seen DESC`, "directory_file_dir"},
 		{`SELECT payload FROM cache_entry WHERE expires_at<?`, "cache_entry_expires"},

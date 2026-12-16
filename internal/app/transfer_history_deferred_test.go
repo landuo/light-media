@@ -142,3 +142,19 @@ func BenchmarkHistoryDirectoryPageCapabilities(b *testing.B) {
 		})
 	}
 }
+
+func TestHistoryHTTPDefaultCapabilitiesAreDeferred(t *testing.T) {
+	a, source, target := importTestApp(t)
+	historyParityPlan(t, a, source, target, "default-deferred", "Offline default", "failed", "error", "one.mkv")
+	out, err := a.transferHistoryAPI(httptest.NewRequest("GET", "/history/transfers?page_size=50", nil), "transfers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Items []transferHistoryItem `json:"items"`
+	}
+	historyParityDecode(t, out, &got)
+	if len(got.Items) != 1 || !got.Items[0].CapabilitiesDeferred || got.Items[0].CanRetry || got.Items[0].CanRecognize {
+		t.Fatalf("default history page did not defer capabilities: %+v", got.Items)
+	}
+}

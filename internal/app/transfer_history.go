@@ -82,12 +82,21 @@ func (a *App) transferHistoryAPI(r *http.Request, p string) (any, error) {
 			}
 			return a.deleteTransferHistory(r.Context(), item, in)
 		}
+		if len(parts) == 2 && r.Method == "GET" {
+			item, e := a.transferHistoryResolveID(r.Context(), parts[1])
+			if e != nil {
+				return nil, e
+			}
+			if r.URL.Query().Get("capabilities") == "checked" {
+				a.transferHistoryCapabilities(r.Context(), &item)
+			} else {
+				item.CanRetry, item.CanRecognize, item.CapabilitiesDeferred = false, false, true
+			}
+			return item, nil
+		}
 		item, e := a.transferHistoryItem(r.Context(), parts[1])
 		if e != nil {
 			return nil, e
-		}
-		if len(parts) == 2 && r.Method == "GET" {
-			return item, nil
 		}
 		if len(parts) == 3 && parts[2] == "retry" && r.Method == "POST" {
 			var in struct {
@@ -155,13 +164,13 @@ func (a *App) transferHistory(ctx context.Context, r *http.Request) (any, error)
 		if mpErr != nil {
 			return nil, mpErr
 		}
-		if q.Get("capabilities") == "deferred" {
+		if q.Get("capabilities") == "checked" {
 			for i := range mpItems {
-				mpItems[i].CanRetry, mpItems[i].CanRecognize, mpItems[i].CapabilitiesDeferred = false, false, true
+				a.transferHistoryCapabilities(ctx, &mpItems[i])
 			}
 		} else {
 			for i := range mpItems {
-				a.transferHistoryCapabilities(ctx, &mpItems[i])
+				mpItems[i].CanRetry, mpItems[i].CanRecognize, mpItems[i].CapabilitiesDeferred = false, false, true
 			}
 		}
 		return map[string]any{"items": mpItems, "total": mpTotal, "page": page, "page_size": size}, nil

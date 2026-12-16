@@ -217,3 +217,19 @@ func TestOriginalWebMessageActualSDKInputBeforeIncomingHistory(t *testing.T) {
 		t.Fatal("incoming history polluted sent-notification center", incoming, notifications)
 	}
 }
+
+func TestOriginalWebMessageHistoryCapsPageSize(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	if _, err := a.Store.DB.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<150)
+ INSERT INTO message(record_kind,uid,payload,updated_at) SELECT 'message','m'||x,json_object('id','m'||x,'title','m'||x,'created_at',printf('2026-01-01T00:00:%02dZ',x%60)),printf('%020d',x) FROM n`); err != nil {
+		t.Fatal(err)
+	}
+	out, err := a.originalWebMessageHistory(httptest.NewRequest("GET", "/api/message/web?count=1000", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := out.([]map[string]any); len(items) != 100 {
+		t.Fatalf("message web page size = %d, want cap 100", len(items))
+	}
+}

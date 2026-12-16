@@ -15,8 +15,9 @@ func assertNotificationQueryPlans(t *testing.T, s *Store) {
 		query, index string
 		args         []any
 	}{
-		{notificationListSQL, "notification_read_time_uid", []any{100}},
 		{notificationUnreadSQL, "notification_read_time_uid", nil},
+		{notificationUnreadPageSQL, "notification_read_time_uid", []any{int64(0), 100}},
+		{notificationReadPageSQL, "notification_history_order", []any{int64(0), 100}},
 	} {
 		rows, err := s.reader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
 		if err != nil {
@@ -51,7 +52,7 @@ func TestNotificationIndexesUpgradeEncryptedStoreAndReadState(t *testing.T) {
 	ctx := context.Background()
 	if _, err = s.DB.ExecContext(ctx, `DROP INDEX notification_read_time_uid;
  CREATE INDEX notification_time_uid ON message(updated_at DESC,uid) WHERE record_kind='notification';
- DROP INDEX notification_unread; INSERT INTO plugin_record VALUES('encrypted-fixture','main',x'FFFEFD','2020')`); err != nil {
+ DROP INDEX IF EXISTS notification_unread; INSERT INTO plugin_record VALUES('encrypted-fixture','main',x'FFFEFD','2020')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"b", "a"} {
@@ -117,18 +118,18 @@ func TestNotificationListIncludesOldUnreadBeforeRecentReadHistory(t *testing.T) 
 				Unread int
 			}
 		}
-		if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || res.Code != 200 || page.Data.Unread != wantUnread || len(page.Data.Items) != 100 {
+		if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || res.Code != 200 || page.Data.Unread != wantUnread || len(page.Data.Items) != 50 {
 			t.Fatalf("unexpected notifications response: status=%d unread=%d len=%d err=%v", res.Code, page.Data.Unread, len(page.Data.Items), err)
 		}
 		items := page.Data.Items
 		if wantUnread == 1 {
-			if items[0].Read || items[0].ID != "n1" || items[1].ID != "n104" || items[99].ID != "n6" {
+			if items[0].Read || items[0].ID != "n1" || items[1].ID != "n104" || items[49].ID != "n56" {
 				t.Fatal("old unread notification missing or read history out of order")
 			}
 			if ack := callTest(t, a.Handler(), "POST", "/api/notifications/read-all", "{}", cookie, ""); ack.Code != 200 {
 				t.Fatal(ack.Code)
 			}
-		} else if !items[0].Read || items[0].ID != "n104" || items[99].ID != "n5" {
+		} else if !items[0].Read || items[0].ID != "n104" || items[49].ID != "n55" {
 			t.Fatal("all-read history no longer in chronological order")
 		}
 	}
@@ -159,17 +160,27 @@ func TestNotificationReadAllAcrossPages(t *testing.T) {
 	if err := a.Store.Get(ctx, "notification", "protected", &record); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := a.openNotification(record); err != nil || !n.Read || n.Title != "任务完成" || len(record.ProtectedContent) == 0 {
-		t.Fatalf("protected content or read state changed: %+v %v", n, err)
+	if n, err := a.openNotification(record); err != nil || n.Title != "任务完成" || len(record.ProtectedContent) == 0 {
+		t.Fatalf("protected content changed: %+v %v", n, err)
 	}
-	var same int
-	if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM message WHERE (read=1 AND updated_at='original') OR (uid='other' AND read=0)`).Scan(&same); err != nil || same != 102 {
-		t.Fatalf("history ordering or unrelated message was changed: %d %v", same, err)
+	var original, otherUnread, through int64
+	if err := a.Store.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM message WHERE updated_at='original'),(SELECT COUNT(*) FROM message WHERE uid='other' AND read=0),(SELECT read_through FROM notification_read_state WHERE id=1)`).Scan(&original, &otherUnread, &through); err != nil || original != 101 || otherUnread != 1 || through == 0 {
+		t.Fatalf("bulk read changed history or unrelated message: %d/%d/%d %v", original, otherUnread, through, err)
+	}
+	page, err := a.notifications(ctx)
+	if err != nil || page.(map[string]any)["unread"] != 0 {
+		t.Fatalf("watermark did not mark notifications read: %v", err)
+	}
+	for _, raw := range page.(map[string]any)["items"].([]json.RawMessage) {
+		var n Notification
+		if json.Unmarshal(raw, &n) != nil || !n.Read {
+			t.Fatalf("watermarked notification not read: %s", raw)
+		}
 	}
 	if err := a.Store.Put(ctx, "notification", "new", Notification{ID: "new"}); err != nil {
 		t.Fatal(err)
 	}
-	page, err := a.notifications(ctx)
+	page, err = a.notifications(ctx)
 	if err != nil || page.(map[string]any)["unread"] != 1 {
 		t.Fatalf("new notification must start unread: %v", err)
 	}
@@ -183,7 +194,7 @@ func TestNotificationPollIndexedLargeHistory(t *testing.T) {
 	ctx := t.Context()
 	// Populate a previously deployed database before adding the indexes, so
 	// startup migration cost is measured separately from the indexed poll.
-	if _, err := a.Store.DB.ExecContext(ctx, `DROP INDEX notification_read_time_uid; DROP INDEX notification_unread;
+	if _, err := a.Store.DB.ExecContext(ctx, `DROP INDEX notification_read_time_uid; DROP INDEX IF EXISTS notification_unread;
  WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100000)
  INSERT INTO message(record_kind,uid,payload,updated_at) SELECT 'notification','notice-'||x,json_object('id','notice-'||x,'read',json('false'),'message',printf('%0500d',0)),printf('%020d',x) FROM n`); err != nil {
 		t.Fatal(err)
@@ -210,7 +221,7 @@ func TestNotificationPollIndexedLargeHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := out.(map[string]any)
-		if m["unread"] != 100000 || len(m["items"].([]json.RawMessage)) != 100 {
+		if m["unread"] != 100000 || len(m["items"].([]json.RawMessage)) != 50 {
 			t.Fatal("notification content/count changed")
 		}
 	}

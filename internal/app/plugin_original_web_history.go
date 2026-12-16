@@ -115,6 +115,12 @@ func (a *App) originalWebMessageHistory(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if count.Cmp(big.NewInt(100)) > 0 {
+		count = big.NewInt(100)
+	}
+	if page.Cmp(big.NewInt(100000)) > 0 {
+		page = big.NewInt(100000)
+	}
 	offset := new(big.Int).Mul(new(big.Int).Sub(page, big.NewInt(1)), count)
 	if !count.IsInt64() || !offset.IsInt64() {
 		return nil, &APIError{"MESSAGE_PAGE_UNAVAILABLE", "消息分页超出本地存储范围", 500}

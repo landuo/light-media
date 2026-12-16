@@ -493,6 +493,8 @@ func (a *App) safeRun(ctx context.Context, j Job) (err error) {
 		return a.runSubscriptionCompletion(ctx, j, p.ID)
 	case "subscription":
 		return a.checkSubscription(ctx, j, p.ID, p.Revision)
+	case "directory_check":
+		return a.runDirectoryCheck(ctx, p.ID)
 	case "library_scan":
 		return a.scanLibrary(ctx, j, p.RootID)
 	case "asset_check":

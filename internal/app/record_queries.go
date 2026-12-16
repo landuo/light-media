@@ -55,7 +55,7 @@ func (a *App) importPlanRecords(ctx context.Context, limit, offset int) ([]json.
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := a.Store.reader().QueryContext(ctx, importPlanListSQL, boundedListLimit(limit, 100), offset)
+	rows, err := a.Store.reader().QueryContext(ctx, importPlanListSQL, min(boundedListLimit(limit, 100), 100), offset)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (a *App) libraryAssetRecords(ctx context.Context, limit, offset int) ([]jso
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := a.Store.reader().QueryContext(ctx, libraryAssetListSQL, boundedListLimit(limit, 500), offset)
+	rows, err := a.Store.reader().QueryContext(ctx, libraryAssetListSQL, min(boundedListLimit(limit, 100), 100), offset)
 	if err != nil {
 		return nil, err
 	}

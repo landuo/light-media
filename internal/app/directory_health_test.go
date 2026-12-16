@@ -109,3 +109,29 @@ func TestDirectoryHeartbeatUpdatesOnlyExistingOlderObservations(t *testing.T) {
 		t.Fatalf("heartbeat advanced=%d newer=%d changed=%d resurrected=%d: %v", advanced, newer, changed, resurrected, err)
 	}
 }
+
+func TestHealthDefaultOmitsHeavyDiagnostics(t *testing.T) {
+	a := newTestApp(t)
+	for _, tc := range []struct {
+		path string
+		full bool
+	}{
+		{"/healthz", false},
+		{"/healthz?view=full", true},
+	} {
+		w := callTest(t, a.Handler(), "GET", tc.path, "", nil, "")
+		var response struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 {
+			t.Fatalf("%s: %d %v", tc.path, w.Code, err)
+		}
+		_, hasSub := response.Data["subscriptions"]
+		if hasSub != tc.full {
+			t.Fatalf("%s: subscriptions=%v, want %v", tc.path, hasSub, tc.full)
+		}
+		if _, ok := response.Data["plugins_loaded"]; !ok {
+			t.Fatalf("%s: missing cheap plugin fields", tc.path)
+		}
+	}
+}

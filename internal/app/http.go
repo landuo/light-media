@@ -207,39 +207,44 @@ func (a *App) handler() http.Handler {
 		if stats := a.startupReconcileSnapshot(); stats != nil {
 			payload["startup_reconcile"] = stats
 		}
-		// Per-rule observation states: the difference between "still observing",
-		// "needs review" and "error" is what tells an operator whether the
-		// pipeline is stuck on time, identity or a hard failure.
-		stuck := map[string]any{}
-		for _, rule := range a.Settings().Directories {
-			if !rule.Enabled {
-				continue
-			}
-			summary, err := a.directoryHealth(r.Context(), rule.ID)
-			if err == nil {
-				stuck[rule.Name] = summary
-			}
-		}
-		if len(stuck) > 0 {
-			payload["directory_states"] = stuck
-		}
-		// Recent import/organize jobs: their stored error text is what the
-		// observation reason is copied from, so it reveals the real verdict.
-		jobRows := []map[string]any{}
-		if rows, err := a.Store.DB.QueryContext(r.Context(), `SELECT id,kind,state,COALESCE(error_message,''),created_at FROM jobs WHERE kind IN ('import','organize_file') ORDER BY created_at DESC LIMIT 12`); err == nil {
-			for rows.Next() {
-				var id, kind, state, msg, created string
-				if rows.Scan(&id, &kind, &state, &msg, &created) == nil {
-					if len([]rune(msg)) > 100 {
-						msg = string([]rune(msg)[:100])
-					}
-					jobRows = append(jobRows, map[string]any{"id": id, "kind": kind, "state": state, "error": msg, "created": created})
+		// Directory/recent-job/subscription diagnostics can open several
+		// historical tables on a cold HDD. Keep the default probe fast and make
+		// the full diagnosis opt-in.
+		if r.URL.Query().Get("view") == "full" {
+			// Per-rule observation states: the difference between "still
+			// observing", "needs review" and "error" tells an operator whether
+			// the pipeline is stuck on time, identity or a hard failure.
+			stuck := map[string]any{}
+			for _, rule := range a.Settings().Directories {
+				if !rule.Enabled {
+					continue
+				}
+				summary, err := a.directoryHealth(r.Context(), rule.ID)
+				if err == nil {
+					stuck[rule.Name] = summary
 				}
 			}
-			rows.Close()
-		}
-		if len(jobRows) > 0 {
-			payload["recent_jobs"] = jobRows
+			if len(stuck) > 0 {
+				payload["directory_states"] = stuck
+			}
+			// Recent import/organize jobs: their stored error text is what the
+			// observation reason is copied from, so it reveals the real verdict.
+			jobRows := []map[string]any{}
+			if rows, err := a.Store.DB.QueryContext(r.Context(), `SELECT id,kind,state,COALESCE(error_message,''),created_at FROM jobs WHERE kind IN ('import','organize_file') ORDER BY created_at DESC LIMIT 12`); err == nil {
+				for rows.Next() {
+					var id, kind, state, msg, created string
+					if rows.Scan(&id, &kind, &state, &msg, &created) == nil {
+						if len([]rune(msg)) > 100 {
+							msg = string([]rune(msg)[:100])
+						}
+						jobRows = append(jobRows, map[string]any{"id": id, "kind": kind, "state": state, "error": msg, "created": created})
+					}
+				}
+				rows.Close()
+			}
+			if len(jobRows) > 0 {
+				payload["recent_jobs"] = jobRows
+			}
 		}
 		// enabled counts objects whose event state is on: a plugin that is
 		// builtin and loaded but disabled still does nothing, which looks like
@@ -261,41 +266,43 @@ func (a *App) handler() http.Handler {
 		automation := a.control
 		a.controlMu.Unlock()
 		payload["automation"] = automation
-		if raw, err := a.activeSubscriptionRecords(r.Context(), 500); err == nil {
-			active, due := 0, 0
-			earliest := ""
-			now := time.Now()
-			reasons := []map[string]any{}
-			for _, item := range raw {
-				var sub struct {
-					ID         string `json:"id"`
-					State      string `json:"state"`
-					NextCheck  string `json:"next_check"`
-					LastReason string `json:"last_reason"`
-				}
-				if json.Unmarshal(item, &sub) != nil || sub.State != "active" {
-					continue
-				}
-				active++
-				next, err := time.Parse(time.RFC3339Nano, sub.NextCheck)
-				if err != nil || !next.After(now) {
-					due++
-				} else if formatted := next.Format(time.RFC3339); earliest == "" || formatted < earliest {
-					earliest = formatted
-				}
-				if sub.LastReason != "" {
-					reason := []rune(sub.LastReason)
-					if len(reason) > 90 {
-						reason = reason[:90]
+		if r.URL.Query().Get("view") == "full" {
+			if raw, err := a.activeSubscriptionRecords(r.Context(), 500); err == nil {
+				active, due := 0, 0
+				earliest := ""
+				now := time.Now()
+				reasons := []map[string]any{}
+				for _, item := range raw {
+					var sub struct {
+						ID         string `json:"id"`
+						State      string `json:"state"`
+						NextCheck  string `json:"next_check"`
+						LastReason string `json:"last_reason"`
 					}
-					id := sub.ID
-					if len(id) > 8 {
-						id = id[:8]
+					if json.Unmarshal(item, &sub) != nil || sub.State != "active" {
+						continue
 					}
-					reasons = append(reasons, map[string]any{"id": id, "reason": string(reason)})
+					active++
+					next, err := time.Parse(time.RFC3339Nano, sub.NextCheck)
+					if err != nil || !next.After(now) {
+						due++
+					} else if formatted := next.Format(time.RFC3339); earliest == "" || formatted < earliest {
+						earliest = formatted
+					}
+					if sub.LastReason != "" {
+						reason := []rune(sub.LastReason)
+						if len(reason) > 90 {
+							reason = reason[:90]
+						}
+						id := sub.ID
+						if len(id) > 8 {
+							id = id[:8]
+						}
+						reasons = append(reasons, map[string]any{"id": id, "reason": string(reason)})
+					}
 				}
+				payload["subscriptions"] = map[string]any{"active": active, "due": due, "next_check": earliest, "reasons": reasons}
 			}
-			payload["subscriptions"] = map[string]any{"active": active, "due": due, "next_check": earliest, "reasons": reasons}
 		}
 		if update := a.updateStatus(); update != nil {
 			payload["update"] = update
@@ -945,7 +952,7 @@ func (a *App) navigationStatus(ctx context.Context) (map[string]any, error) {
 	var hasUnread bool
 	err := a.Store.reader().QueryRowContext(ctx, `SELECT
  (SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')),
- EXISTS(SELECT 1 FROM message WHERE record_kind='notification' AND read=0)`).Scan(&active, &hasUnread)
+ EXISTS(SELECT 1 FROM message INDEXED BY notification_read_time_uid WHERE record_kind='notification' AND read=0 AND id > `+notificationReadThroughSQL+`)`).Scan(&active, &hasUnread)
 	if err != nil {
 		return nil, err
 	}

@@ -466,7 +466,7 @@ onUnmounted(() => {
           ></template>
         </div>
         <p v-if="error" class="file-error" role="alert">{{ error }}</p>
-        <p v-if="truncated" class="file-warning">当前目录超过 10000 项，请按子目录浏览。</p>
+        <p v-if="truncated" class="file-warning">当前目录过大或读取超时，请按子目录浏览。</p>
         <div v-if="loading" class="file-loading" role="status">正在读取目录…</div>
         <div v-else-if="detailFile" class="file-detail">
           <img

@@ -337,7 +337,7 @@ func (a *App) pendingOrganizeJob(ctx context.Context, id string) (Job, error) {
 	return scanInboxJob(a.organizeInbox.db.QueryRowContext(ctx, "SELECT job,state FROM request WHERE id=?", id))
 }
 func (a *App) pendingOrganizeJobs(ctx context.Context) ([]Job, error) {
-	rows, err := a.organizeInbox.db.QueryContext(ctx, "SELECT job,state FROM request WHERE state='queued' ORDER BY rowid DESC")
+	rows, err := a.organizeInbox.db.QueryContext(ctx, "SELECT job,state FROM request WHERE state='queued' ORDER BY rowid DESC LIMIT 200")
 	if err != nil {
 		return nil, err
 	}
