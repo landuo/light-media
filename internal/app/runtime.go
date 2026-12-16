@@ -546,6 +546,11 @@ func (a *App) settingsSnapshot() *Settings {
 	c.redactions = settingsRedactions(c)
 	c.redactionReplacer = newSettingsRedactionReplacer(c.redactions)
 	c.redactionsBuilt = true
+	c.accountCacheKey = siteAccountCacheKey(c.Sites)
+	c.siteAccountKeys = make(map[string]string, len(c.Sites))
+	for _, site := range c.Sites {
+		c.siteAccountKeys[site.ID] = tokenHash(string(mustCleanSeedJSON(site)))
+	}
 	a.settingsCache.Store(&c)
 	return &c
 }

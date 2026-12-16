@@ -140,6 +140,8 @@ type Settings struct {
 	redactions        []string
 	redactionReplacer *strings.Replacer
 	redactionsBuilt   bool
+	accountCacheKey   string
+	siteAccountKeys   map[string]string
 }
 type Policy struct {
 	FilterParams         *torrentfilter.Parameters `json:"filter_params,omitempty"`

@@ -145,6 +145,7 @@ ON CONFLICT(instance_id) DO UPDATE SET version=excluded.version,manifest_schema=
 	if err != nil {
 		return err
 	}
+	p.store.invalidatePluginInstallations()
 	return p.updateOriginalInstalledOrderTx(ctx, tx, in.InstanceID, true, previouslyInstalled)
 }
 
@@ -161,7 +162,11 @@ func (p *PluginStore) Install(ctx context.Context, in PluginInstallation) error 
 	if err = p.installTx(ctx, tx, in); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	p.store.invalidatePluginInstallations()
+	return nil
 }
 
 type PluginInstallationIdentity struct {

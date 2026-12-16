@@ -53,7 +53,10 @@ func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteC
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT stamp FROM native_account_stamps WHERE site=?),'')", site.ID).Scan(&stamp); err != nil {
 		return nil, err
 	}
-	siteKey := tokenHash(string(mustCleanSeedJSON(site)))
+	siteKey := a.settingsSnapshot().siteAccountKeys[site.ID]
+	if siteKey == "" {
+		siteKey = tokenHash(string(mustCleanSeedJSON(site)))
+	}
 	c := &a.nativeAccountCache
 	c.mu.Lock()
 	cached, ok := c.entries[site.ID]

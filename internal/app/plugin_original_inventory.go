@@ -94,5 +94,9 @@ func (a *App) setOriginalPluginInstalled(ctx context.Context, instance string, i
 	if err = a.pluginStore.updateOriginalInstalledOrderTx(ctx, tx, instance, installed, previous); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	a.Store.invalidatePluginInstallations()
+	return nil
 }

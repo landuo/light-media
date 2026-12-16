@@ -231,6 +231,7 @@ func (a *App) installOriginalCloneArtifact(ctx context.Context, in, previous Plu
 	if count, err := result.RowsAffected(); err != nil || count != 1 {
 		return bad("PLUGIN_INSTANCE_CONFLICT", "分身安装记录已发生变化")
 	}
+	a.Store.invalidatePluginInstallations()
 	if err = a.pluginStore.installTx(ctx, tx, in); err != nil {
 		return err
 	}
@@ -265,5 +266,9 @@ func (a *App) installOriginalCloneArtifact(ctx context.Context, in, previous Plu
 	if _, err = tx.ExecContext(ctx, `INSERT INTO plugin_record(kind,id,payload,updated_at) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`, originalPluginAliasKind, in.InstanceID, aliasSealed, now()); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	a.Store.invalidatePluginInstallations()
+	return nil
 }

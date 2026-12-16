@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestHistorySearchPatternJiebaAndLiteralEscapes(t *testing.T) {
@@ -92,5 +93,39 @@ func TestHistorySearchFTSReadySurvivesLegacyHistoryMigration(t *testing.T) {
 	var name string
 	if err := a.Store.DB.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='history_search_fts_meta'`).Scan(&name); err != nil || name != "history_search_fts_meta" {
 		t.Fatalf("history search metadata missing: %q %v", name, err)
+	}
+}
+
+func TestHistorySearchFTSRebuildRunsWithoutBlockingStoreOpen(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.DB.Exec(`INSERT INTO transferhistory(src,date,status,title) VALUES('/legacy.mkv','2026-01-01',1,'Legacy title')`); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if _, err = store.DB.Exec(`DELETE FROM history_search_fts_meta WHERE id=1`); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !store.transferSearchReady.Load() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !store.transferSearchReady.Load() {
+		store.Close()
+		t.Fatal("background history search rebuild did not finish")
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

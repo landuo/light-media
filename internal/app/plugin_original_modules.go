@@ -73,20 +73,18 @@ func (a *App) originalPluginModulesForMethod(ctx context.Context, pid, method st
 		if pid != "" && pid != id || !slices.Contains(object.manifest.Methods, "get_module") || !object.mayDeclareModule(method) {
 			continue
 		}
-		cacheable := object.builtin.Load()
-		if cacheable {
-			if group, present, ok := object.cachedOriginalModuleGroup(method); ok {
-				if present {
-					groups = append(groups, group)
-				}
-				continue
+		// Both compiled-in and separately loaded workers can declare modules
+		// based on their applied configuration. The cache is cleared when that
+		// configuration is applied again; per-call discovery is pure overhead.
+		if group, present, ok := object.cachedOriginalModuleGroup(method); ok {
+			if present {
+				groups = append(groups, group)
 			}
+			continue
 		}
 		enabled, err := object.getState(ctx)
 		if err == nil && !enabled {
-			if cacheable {
-				object.cacheOriginalModuleGroup(method, nil)
-			}
+			object.cacheOriginalModuleGroup(method, nil)
 			continue
 		}
 		var raw json.RawMessage
@@ -107,9 +105,7 @@ func (a *App) originalPluginModulesForMethod(ctx context.Context, pid, method st
 			raw = json.RawMessage(`[]`)
 		}
 		group := originalPluginModuleGroup{PluginID: id, PluginName: name, Modules: append(json.RawMessage(nil), raw...), object: object}
-		if cacheable {
-			object.cacheOriginalModuleGroup(method, &group)
-		}
+		object.cacheOriginalModuleGroup(method, &group)
 		groups = append(groups, group)
 	}
 	return groups, ctx.Err()

@@ -212,7 +212,11 @@ func (a *App) initializeBuiltinSiteMessageAutoRead(ctx context.Context, manifest
 	if err = a.pluginStore.installTx(ctx, tx, in); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	a.Store.invalidatePluginInstallations()
+	return nil
 }
 
 // An already loaded object survives an unsuccessful force acquisition, just as

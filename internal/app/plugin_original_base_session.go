@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"light-media/internal/plugins"
 	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -12,6 +13,14 @@ import (
 // close/stop_service differs from the final transport stop. A worker method
 // name or an old ordinary callback cannot create either authority.
 type originalBaseStopKey struct{}
+type originalValidationMemoKey struct{}
+type originalValidationMemo struct {
+	object *originalPluginInstance
+	mu     sync.Mutex
+	epoch  uint64
+	done   bool
+	err    error
+}
 type originalBaseStopCall struct {
 	object       *originalPluginInstance
 	client       plugins.Session
@@ -87,16 +96,32 @@ func (p *originalPluginInstance) originalBaseSessionHostBound(callCtx context.Co
 		if p.originalPublicServiceScopeAllowed(callCtx) {
 			return nil
 		}
-		current, err := p.app.pluginStore.InstallationIdentity(ctx, p.installation.InstanceID)
-		if err != nil {
-			return err
-		}
-		if current.PluginID != p.installation.PluginID || current.Version != p.installation.Version || current.Generation != p.installation.Generation {
-			if !p.originalPrivateSchedulerSnapshotAllowed(callCtx, current) {
-				return bad("PLUGIN_SNAPSHOT_STALE", "插件实例已被替换")
+		checkInstallation := func() error {
+			current, err := p.app.pluginStore.InstallationIdentity(ctx, p.installation.InstanceID)
+			if err != nil {
+				return err
 			}
+			if current.PluginID != p.installation.PluginID || current.Version != p.installation.Version || current.Generation != p.installation.Generation {
+				if !p.originalPrivateSchedulerSnapshotAllowed(callCtx, current) {
+					return bad("PLUGIN_SNAPSHOT_STALE", "插件实例已被替换")
+				}
+			}
+			return nil
 		}
-		return nil
+		// One plugin method invocation can call the host many times. Keep one
+		// installation check for that invocation, but never reuse it across a
+		// later invocation (a replacement must be visible after any SQL write).
+		if memo, ok := ctx.Value(originalValidationMemoKey{}).(*originalValidationMemo); ok && memo != nil && memo.object == p {
+			memo.mu.Lock()
+			defer memo.mu.Unlock()
+			epoch := p.app.Store.pluginInstallationEpoch.Load()
+			if memo.done && memo.epoch == epoch {
+				return memo.err
+			}
+			memo.epoch, memo.err, memo.done = epoch, checkInstallation(), true
+			return memo.err
+		}
+		return checkInstallation()
 	}
 	return func(ctx context.Context, identity plugins.Identity, method string, raw json.RawMessage) (json.RawMessage, error) {
 			if !originalStandardCapabilityAllowed(p.hostContract, method) || !slices.Contains(p.manifest.Capabilities, method) {

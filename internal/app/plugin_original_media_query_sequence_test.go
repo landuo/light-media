@@ -104,8 +104,15 @@ func TestOriginalMediaQuerySequenceActualSDKSource(t *testing.T) {
 			if after.Calls["module_page_size"]-before.Calls["module_page_size"] != recognitionCount {
 				t.Fatal("source missing-name fill repeated or omitted")
 			}
-			if after.Calls["get_module"]-before.Calls["get_module"] != 2*len(want)+recognitionCount || after.Calls["get_state"]-before.Calls["get_state"] != 2*len(want)+recognitionCount {
-				t.Fatal("source initial recognition/batch frame was queried twice")
+			// Module declarations are cached per discovered method; repeated
+			// source queries must not call get_module/get_state again. A raw
+			// first result stops before the third method is discovered.
+			expectedDiscovery := 3
+			if len(want) == 1 {
+				expectedDiscovery = 2
+			}
+			if after.Calls["get_module"]-before.Calls["get_module"] != expectedDiscovery || after.Calls["get_state"]-before.Calls["get_state"] != expectedDiscovery {
+				t.Fatal("source module discovery was not cached per method")
 			}
 			if recognitionCount != 0 {
 				var input struct{ Kwargs map[string]json.RawMessage }

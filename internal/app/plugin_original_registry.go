@@ -64,6 +64,7 @@ func (a *App) originalDirectoryInstallation(ctx context.Context, instance string
 	if err = tx.Commit(); err != nil {
 		return in, err
 	}
+	a.Store.invalidatePluginInstallations()
 	return a.pluginStore.Installation(ctx, instance)
 }
 

@@ -5,7 +5,32 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 )
+
+// Only these explicit pre-refactor tables are cleanup candidates. A prefix
+// match is dangerous: it also removes new tables such as history search
+// indexes that happen to share the old name prefix.
+var legacyTransferHistoryTables = []string{
+	"transfer_history",
+	"transfer_history_current",
+	"transfer_history_attempts",
+	"transfer_history_dirty",
+	"transfer_history_dirty_sources",
+	"transfer_history_index_version",
+	"transfer_history_hidden",
+	"transfer_history_files",
+	"transfer_history_callback_plan",
+	"transfer_history_retransfer",
+}
+
+func legacyTransferHistoryTableArgs() []any {
+	args := make([]any, len(legacyTransferHistoryTables))
+	for i, name := range legacyTransferHistoryTables {
+		args[i] = name
+	}
+	return args
+}
 
 // migrateTransferHistoryMP copies the latest legacy projection into the
 // MoviePilot-shaped single table, then removes the obsolete projection tables.
@@ -62,7 +87,9 @@ func migrateTransferHistoryMP(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	triggerRows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'transfer_history_%'`)
+	inClause := strings.TrimSuffix(strings.Repeat("?,", len(legacyTransferHistoryTables)), ",")
+	tableArgs := legacyTransferHistoryTableArgs()
+	triggerRows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name IN (`+inClause+`)`, tableArgs...)
 	if err != nil {
 		return err
 	}
@@ -85,7 +112,7 @@ func migrateTransferHistoryMP(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	tableRows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND (name='transfer_history' OR name LIKE 'transfer_history_%')`)
+	tableRows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name IN (`+inClause+`)`, tableArgs...)
 	if err != nil {
 		return err
 	}

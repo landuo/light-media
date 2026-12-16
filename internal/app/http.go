@@ -368,6 +368,34 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method := r.Method
+	res := a.apiCoreRoutes(w, r, ctx, p, method)
+	if !res.handled {
+		res = a.apiSearchDownloadRoutes(w, r, ctx, p, method)
+	}
+	if !res.handled {
+		res = a.apiWorkflowRoutes(w, r, ctx, p, method)
+	}
+	if !res.handled {
+		res = apiRouteResult{err: &APIError{"NOT_FOUND", "接口不存在", 404}, handled: true}
+	}
+	if res.written {
+		return
+	}
+	if res.err != nil {
+		a.writeError(w, r, res.err)
+		return
+	}
+	writeJSON(w, r, res.out)
+}
+
+type apiRouteResult struct {
+	out     any
+	err     error
+	handled bool
+	written bool
+}
+
+func (a *App) apiCoreRoutes(w http.ResponseWriter, r *http.Request, ctx context.Context, p, method string) apiRouteResult {
 	var out any
 	var e error
 	switch {
@@ -455,18 +483,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case p == "files/content" && method == "GET":
 		e = a.serveBrowserContent(w, r)
 		if e == nil {
-			return
+			return apiRouteResult{handled: true, written: true}
 		}
 	case p == "files/organize" && method == "POST" && strings.Contains(r.Header.Get("Accept"), "text/event-stream"):
 		a.streamOrganize(w, r)
-		return
+		return apiRouteResult{handled: true, written: true}
 	case strings.HasPrefix(p, "files/"):
 		out, e = a.fileManagerAPI(r, strings.TrimPrefix(p, "files/"))
 	case strings.HasPrefix(p, "history/"):
 		out, e = a.transferHistoryAPI(r, strings.TrimPrefix(p, "history/"))
 	case p == "sites/export" && method == "GET":
 		a.exportManagedSites(w, r)
-		return
+		return apiRouteResult{handled: true, written: true}
 	case p == "sites/import" && method == "POST":
 		var in json.RawMessage
 		if e = decodeBody(w, r, &in); e == nil {
@@ -494,7 +522,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			out, e = a.refreshManagedSite(ctx, parts[0])
 		} else if len(parts) == 2 && parts[1] == "icon" && method == "GET" {
 			a.serveManagedSiteIcon(w, r, parts[0])
-			return
+			return apiRouteResult{handled: true, written: true}
 		} else if len(parts) == 2 && parts[1] == "history" && method == "GET" {
 			out, e = a.managedSiteHistory(ctx, parts[0])
 		} else if len(parts) == 2 && parts[1] == "resources" && method == "POST" {
@@ -553,19 +581,29 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			if err := a.catalogExploreImage(w, r); err != nil {
 				a.writeError(w, r, err)
 			}
-			return
+			return apiRouteResult{handled: true, written: true}
 		}
 		if p == "catalog/image" {
 			if err := a.catalogImage(w, r); err != nil {
 				a.writeError(w, r, err)
 			}
-			return
+			return apiRouteResult{handled: true, written: true}
 		}
 		if p == "catalog/explore" || p == "catalog/explore/detail" || p == "catalog/explore/resolve" {
 			out, e = a.catalogExploreAPI(r, strings.TrimPrefix(p, "catalog/"))
 		} else {
 			out, e = a.catalogAPI(r, strings.TrimPrefix(p, "catalog/"))
 		}
+	default:
+		return apiRouteResult{}
+	}
+	return apiRouteResult{out: out, err: e, handled: true}
+}
+
+func (a *App) apiSearchDownloadRoutes(w http.ResponseWriter, r *http.Request, ctx context.Context, p, method string) apiRouteResult {
+	var out any
+	var e error
+	switch {
 	case p == "debug/heap" && method == "GET":
 		// The container maps no port for the standalone pprof listener, so expose
 		// one read-only heap snapshot through the authenticated API instead: a
@@ -584,7 +622,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Disposition", `attachment; filename="heap.pb.gz"`)
 			_ = pprof.Lookup("heap").WriteTo(w, 0)
-			return
+			return apiRouteResult{handled: true, written: true}
 		}
 		previous := runtime.MemProfileRate
 		if raw := r.URL.Query().Get("rate"); raw != "" {
@@ -603,7 +641,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case p == "search/resources" && method == "POST":
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			a.streamSearch(w, r)
-			return
+			return apiRouteResult{handled: true, written: true}
 		}
 		var in SearchRequest
 		if e = decodeBody(w, r, &in); e == nil {
@@ -612,7 +650,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case p == "search" && method == "POST":
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			a.streamSearch(w, r)
-			return
+			return apiRouteResult{handled: true, written: true}
 		}
 		var in SearchRequest
 		e = decodeBody(w, r, &in)
@@ -770,6 +808,16 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		} else {
 			e = &APIError{"NOT_FOUND", "接口不存在", 404}
 		}
+	default:
+		return apiRouteResult{}
+	}
+	return apiRouteResult{out: out, err: e, handled: true}
+}
+
+func (a *App) apiWorkflowRoutes(w http.ResponseWriter, r *http.Request, ctx context.Context, p, method string) apiRouteResult {
+	var out any
+	var e error
+	switch {
 	case p == "calendar" && method == "GET":
 		out, e = a.calendar(ctx, r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	case p == "schedule/preview" && method == "POST":
@@ -859,10 +907,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		out, e = a.frontendErrorAPI(w, r)
 	case p == "logs/stream" && method == "GET":
 		a.streamLogs(w, r)
-		return
+		return apiRouteResult{handled: true, written: true}
 	case p == "logs/export" && method == "GET":
 		a.exportLogs(w, r)
-		return
+		return apiRouteResult{handled: true, written: true}
 	case p == "fnos/libraries" && method == "GET":
 		c := a.Settings().FNOS
 		var client *fnos.Service
@@ -871,14 +919,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			out, e = client.Libraries(ctx)
 		}
 	default:
-		e = &APIError{"NOT_FOUND", "接口不存在", 404}
+		return apiRouteResult{}
 	}
-	if e != nil {
-		a.writeError(w, r, e)
-		return
-	}
-	writeJSON(w, r, out)
+	return apiRouteResult{out: out, err: e, handled: true}
 }
+
 func atoi(s string) int { v, _ := strconv.Atoi(s); return v }
 
 // listLimit bounds a paged list request. An absent or invalid value keeps the

@@ -120,6 +120,7 @@ func (p *PluginStore) sourceSetOriginalInstalled(ctx context.Context, raw json.R
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
+	p.store.invalidatePluginInstallations()
 	_, nextObserved, err := p.readOriginalInstalledObservation(ctx, p.store.DB)
 	if err == nil {
 		state.mu.Lock()

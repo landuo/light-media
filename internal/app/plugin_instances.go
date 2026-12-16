@@ -256,6 +256,7 @@ func (p *PluginStore) cloneOriginalClass(ctx context.Context, source string, req
 	if err = tx.Commit(); err != nil {
 		return out, err
 	}
+	p.store.invalidatePluginInstallations()
 	return out, nil
 }
 
@@ -296,8 +297,11 @@ func (p *PluginStore) rebindOriginalDeletedCloneTx(ctx context.Context, tx *sql.
 	if json.Unmarshal(raw, &alias) != nil || alias.Instance != next.InstanceID || alias.Plugin != previous || alias.Present {
 		return conflict
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE plugin_installations SET plugin_id=? WHERE instance_id=? AND plugin_id=? AND installed=0`, next.PluginID, next.InstanceID, previous)
-	return err
+	if _, err = tx.ExecContext(ctx, `UPDATE plugin_installations SET plugin_id=? WHERE instance_id=? AND plugin_id=? AND installed=0`, next.PluginID, next.InstanceID, previous); err != nil {
+		return err
+	}
+	p.store.invalidatePluginInstallations()
+	return nil
 }
 
 func (p *PluginStore) cloneOrganizationMemberTx(ctx context.Context, tx *sql.Tx, source, target string) error {

@@ -29,6 +29,7 @@ func TestMigrateLegacyProjectionIntoMPTableAndDropOldTables(t *testing.T) {
 		`CREATE TABLE transfer_history_dirty(id TEXT)`,
 		`CREATE TABLE transfer_history_dirty_sources(id TEXT)`,
 		`CREATE TABLE transfer_history_index_version(version INTEGER)`,
+		`CREATE TABLE transfer_history_future(id TEXT)`,
 	} {
 		if _, err = db.Exec(stmt); err != nil {
 			t.Fatal(err)
@@ -57,6 +58,12 @@ func TestMigrateLegacyProjectionIntoMPTableAndDropOldTables(t *testing.T) {
 		var exists int
 		if err = app.Store.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&exists); err != nil || exists != 0 {
 			t.Fatal("legacy table retained", table, exists, err)
+		}
+	}
+	for _, table := range []string{"transfer_history_future"} {
+		var exists int
+		if err = app.Store.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&exists); err != nil || exists != 1 {
+			t.Fatalf("unrelated prefixed table was removed: %s %d %v", table, exists, err)
 		}
 	}
 	var tables int

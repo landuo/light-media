@@ -397,11 +397,11 @@ func (a *App) siteAccountProjection(ctx context.Context, in plugins.SiteAccountH
 	var version int64
 	cacheable := source && in.ID == "" && (in.Latest || in.Date != "")
 	if cacheable {
-		cacheKey = siteAccountCacheKey(configured)
 		version, err = siteDisplayVersion(ctx, tx)
 		if err != nil {
 			return nil, err
 		}
+		cacheKey = settings.accountCacheKey
 		if cached := a.latestSourceAccounts.Load(); in.Latest && cached != nil && cached.key == cacheKey && cached.version == version {
 			return append(json.RawMessage(nil), cached.data...), nil
 		}

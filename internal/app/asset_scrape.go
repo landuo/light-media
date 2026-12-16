@@ -110,6 +110,29 @@ func assetNFO(identity catalog.Media, episode *catalog.Episode) ([]byte, error) 
 var assetImagePattern = regexp.MustCompile(`^/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$`)
 var assetImageClient = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// withoutImportLock releases the global file/import lock only for a remote
+// call. The caller revalidates the asset after reacquiring the lock before
+// changing local files or rows.
+func (a *App) withoutImportLock(fn func() error) error {
+	a.importMu.Unlock()
+	defer a.importMu.Lock()
+	return fn()
+}
+
+func (a *App) revalidateAssetOperation(ctx context.Context, asset Asset) error {
+	var current Asset
+	if err := a.Store.Get(ctx, "asset", asset.ID, &current); err != nil {
+		return err
+	}
+	if current.State == "removed" || current.State == "missing_confirmed" || current.State == "superseded" {
+		return bad("REVIEW_ASSET", "资产已移除或确认缺失，不能继续操作")
+	}
+	if current.RootID != asset.RootID || current.Path != asset.Path || mediaKey(current.Media) != mediaKey(asset.Media) {
+		return bad("REVIEW_ASSET_CHANGED", "资产路径或归属已变化，请重试")
+	}
+	return nil
+}
+
 func (a *App) runScrape(ctx context.Context, job Job, assetID string) (returnErr error) {
 	a.importMu.Lock()
 	defer a.importMu.Unlock()
@@ -169,8 +192,14 @@ func (a *App) runScrape(ctx context.Context, job Job, assetID string) (returnErr
 		}
 	}
 	if providerNativeMedia(asset.Media) && !originalModuleResultTruthy(inherited.Event) {
-		inherited.Event, err = a.providerAssetScrapeEvent(ctx, asset, root, stamp)
-		if err != nil {
+		if err = a.withoutImportLock(func() error {
+			var callErr error
+			inherited.Event, callErr = a.providerAssetScrapeEvent(ctx, asset, root, stamp)
+			return callErr
+		}); err != nil {
+			return err
+		}
+		if err = a.revalidateAssetOperation(ctx, asset); err != nil {
 			return err
 		}
 	}
@@ -233,8 +262,15 @@ func (a *App) runScrape(ctx context.Context, job Job, assetID string) (returnErr
 		}
 		return nil
 	}
-	identity, err := a.media(ctx, asset.Media.MediaType, asset.Media.ID)
-	if err != nil {
+	var identity catalog.Media
+	if err = a.withoutImportLock(func() error {
+		var callErr error
+		identity, callErr = a.media(ctx, asset.Media.MediaType, asset.Media.ID)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if err = a.revalidateAssetOperation(ctx, asset); err != nil {
 		return err
 	}
 	asset.Media = identity
@@ -244,8 +280,14 @@ func (a *App) runScrape(ctx context.Context, job Job, assetID string) (returnErr
 		if len(asset.Episodes) != 1 || asset.Season < 0 {
 			return bad("REVIEW_NFO", "需要已确认的单个标准季集")
 		}
-		season, err = a.season(ctx, identity.ID, asset.Season)
-		if err != nil {
+		if err = a.withoutImportLock(func() error {
+			var callErr error
+			season, callErr = a.season(ctx, identity.ID, asset.Season)
+			return callErr
+		}); err != nil {
+			return err
+		}
+		if err = a.revalidateAssetOperation(ctx, asset); err != nil {
 			return err
 		}
 		if asset.Season == 0 && (season.ID <= 0 || season.SeriesID != identity.ID || season.SeasonNumber != 0) {
@@ -263,8 +305,15 @@ func (a *App) runScrape(ctx context.Context, job Job, assetID string) (returnErr
 		}
 	}
 	check := a.importCheck(ctx, job)
-	nfo, err := a.assetOriginalNFO(ctx, asset.Path, identity, episode)
-	if err != nil {
+	var nfo []byte
+	if err = a.withoutImportLock(func() error {
+		var callErr error
+		nfo, callErr = a.assetOriginalNFO(ctx, asset.Path, identity, episode)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if err = a.revalidateAssetOperation(ctx, asset); err != nil {
 		return err
 	}
 	videoStem := strings.TrimSuffix(asset.Path, filepath.Ext(asset.Path))
@@ -280,8 +329,15 @@ func (a *App) runScrape(ctx context.Context, job Job, assetID string) (returnErr
 			showDir = filepath.Dir(showDir)
 		}
 		sharedOwner = ""
-		showNFO, err := a.assetOriginalNFO(ctx, showDir, identity, nil)
-		if err != nil {
+		var showNFO []byte
+		if err = a.withoutImportLock(func() error {
+			var callErr error
+			showNFO, callErr = a.assetOriginalNFO(ctx, showDir, identity, nil)
+			return callErr
+		}); err != nil {
+			return err
+		}
+		if err = a.revalidateAssetOperation(ctx, asset); err != nil {
 			return err
 		}
 		if len(showNFO) != 0 {
@@ -306,7 +362,7 @@ func (a *App) runScrape(ctx context.Context, job Job, assetID string) (returnErr
 		if err = check(); err != nil {
 			return err
 		}
-		if err = a.fetchAssetImage(ctx, job, asset, image.source, image.target, image.owner, check); err != nil {
+		if err = a.fetchAssetImageLocked(ctx, job, asset, image.source, image.target, image.owner, check); err != nil {
 			return err
 		}
 	}
@@ -432,7 +488,86 @@ func assetCacheBytes(target string, data []byte) error {
 	return closeErr
 }
 
+func (a *App) downloadAssetImage(ctx context.Context, cache, relative string, check func() error) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	u := url.URL{Scheme: "https", Host: "image.tmdb.org", Path: "/t/p/original" + relative}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return bad("INVALID_IMAGE", "无法建立图片请求")
+	}
+	request.Header.Set("User-Agent", "light-media/0.1")
+	request.Header.Set("Accept", "image/jpeg,image/png,image/webp")
+	response, err := a.metadataImageRequest(request)
+	if err != nil {
+		return bad("IMAGE_UNAVAILABLE", "TMDB 图片暂时不可用")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return bad("IMAGE_UNAVAILABLE", "TMDB 图片未返回成功结果")
+	}
+	if response.ContentLength > 20<<20 {
+		return bad("REVIEW_IMAGE_SIZE", "图片超过 20 MiB 限制")
+	}
+	output, err := os.OpenFile(cache, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		output.Close()
+		if !ok {
+			_ = os.Remove(cache)
+		}
+	}()
+	limited := io.LimitReader(response.Body, 20<<20+1)
+	_, err = importCopy(ctx, limited, output, check)
+	if err != nil {
+		return err
+	}
+	info, err := output.Stat()
+	if err != nil || info.Size() <= 0 || info.Size() > 20<<20 {
+		return bad("REVIEW_IMAGE_SIZE", "图片大小无效")
+	}
+	if err = output.Sync(); err != nil {
+		return err
+	}
+	output.Close()
+	inspect, err := importOpen(cache)
+	if err != nil {
+		return err
+	}
+	header := make([]byte, 512)
+	count, _ := inspect.Read(header)
+	inspect.Close()
+	mime := http.DetectContentType(header[:count])
+	if mime != "image/jpeg" && mime != "image/png" && mime != "image/webp" {
+		return bad("REVIEW_IMAGE_FORMAT", "图片服务返回了非图片内容")
+	}
+	if mime != "image/webp" {
+		verify, err := importOpen(cache)
+		if err != nil {
+			return err
+		}
+		configuration, _, err := image.DecodeConfig(verify)
+		verify.Close()
+		if err != nil || configuration.Width < 1 || configuration.Height < 1 || configuration.Width > 16384 || configuration.Height > 16384 {
+			return bad("REVIEW_IMAGE_FORMAT", "图片尺寸或编码无效")
+		}
+	}
+	ok = true
+	return nil
+}
+
 func (a *App) fetchAssetImage(ctx context.Context, job Job, asset Asset, relative, target, owner string, check func() error) error {
+	return a.fetchAssetImageMode(ctx, job, asset, relative, target, owner, check, false)
+}
+
+func (a *App) fetchAssetImageLocked(ctx context.Context, job Job, asset Asset, relative, target, owner string, check func() error) error {
+	return a.fetchAssetImageMode(ctx, job, asset, relative, target, owner, check, true)
+}
+
+func (a *App) fetchAssetImageMode(ctx context.Context, job Job, asset Asset, relative, target, owner string, check func() error, releaseImportLock bool) error {
 	if !assetImagePattern.MatchString(relative) || len(relative) > 128 {
 		return bad("REVIEW_IMAGE_PATH", "TMDB 图片路径无效")
 	}
@@ -463,75 +598,22 @@ func (a *App) fetchAssetImage(ctx context.Context, job Job, asset Asset, relativ
 	dir.Close()
 	cache := filepath.Join(stageDir, "image-"+tokenHash(job.ID+target+relative)+".bin")
 	if _, err = snapshotPath(cache); os.IsNotExist(err) {
-		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		u := url.URL{Scheme: "https", Host: "image.tmdb.org", Path: "/t/p/original" + relative}
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-		if err != nil {
-			return bad("INVALID_IMAGE", "无法建立图片请求")
+		download := func() error { return a.downloadAssetImage(ctx, cache, relative, check) }
+		if releaseImportLock {
+			err = a.withoutImportLock(download)
+		} else {
+			err = download()
 		}
-		request.Header.Set("User-Agent", "light-media/0.1")
-		request.Header.Set("Accept", "image/jpeg,image/png,image/webp")
-		response, err := a.metadataImageRequest(request)
-		if err != nil {
-			return bad("IMAGE_UNAVAILABLE", "TMDB 图片暂时不可用")
-		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			return bad("IMAGE_UNAVAILABLE", "TMDB 图片未返回成功结果")
-		}
-		if response.ContentLength > 20<<20 {
-			return bad("REVIEW_IMAGE_SIZE", "图片超过 20 MiB 限制")
-		}
-		output, err := os.OpenFile(cache, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			return err
 		}
-		ok := false
-		defer func() {
-			output.Close()
-			if !ok {
-				_ = os.Remove(cache)
-			}
-		}()
-		limited := io.LimitReader(response.Body, 20<<20+1)
-		_, err = importCopy(ctx, limited, output, check)
-		if err != nil {
-			return err
-		}
-		info, err := output.Stat()
-		if err != nil || info.Size() <= 0 || info.Size() > 20<<20 {
-			return bad("REVIEW_IMAGE_SIZE", "图片大小无效")
-		}
-		if err = output.Sync(); err != nil {
-			return err
-		}
-		output.Close()
-		inspect, err := importOpen(cache)
-		if err != nil {
-			return err
-		}
-		header := make([]byte, 512)
-		count, _ := inspect.Read(header)
-		inspect.Close()
-		mime := http.DetectContentType(header[:count])
-		if mime != "image/jpeg" && mime != "image/png" && mime != "image/webp" {
-			return bad("REVIEW_IMAGE_FORMAT", "图片服务返回了非图片内容")
-		}
-		if mime != "image/webp" {
-			verify, err := importOpen(cache)
-			if err != nil {
-				return err
-			}
-			configuration, _, err := image.DecodeConfig(verify)
-			verify.Close()
-			if err != nil || configuration.Width < 1 || configuration.Height < 1 || configuration.Width > 16384 || configuration.Height > 16384 {
-				return bad("REVIEW_IMAGE_FORMAT", "图片尺寸或编码无效")
-			}
-		}
-		ok = true
 	} else if err != nil {
 		return err
+	}
+	if releaseImportLock {
+		if err = a.revalidateAssetOperation(ctx, asset); err != nil {
+			return err
+		}
 	}
 	locked, err := snapshotPath(cache)
 	if err != nil {
@@ -644,8 +726,15 @@ func (a *App) runFNOSSync(ctx context.Context, job Job, assetID string) (returnE
 	if err != nil {
 		return err
 	}
-	libraries, err := service.Libraries(ctx)
-	if err != nil {
+	var libraries []fnos.ServiceLibrary
+	if err = a.withoutImportLock(func() error {
+		var callErr error
+		libraries, callErr = service.Libraries(ctx)
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if err = a.revalidateAssetOperation(ctx, asset); err != nil {
 		return err
 	}
 	libraryGUID, actual, err := matchFNOSDirectory(asset.Path, actual, libraries)
@@ -681,7 +770,12 @@ func (a *App) runFNOSSync(ctx context.Context, job Job, assetID string) (returnE
 	scope := libraryGUID + ":" + filepath.ToSlash(scanDirectory)
 	lastScan, _ := time.Parse(time.RFC3339Nano, asset.FNOSScanAt)
 	if !pluginOwnsScan && (asset.FNOSScanScope != scope || lastScan.IsZero() || time.Since(lastScan) >= 2*time.Minute) {
-		if err = service.Scan(ctx, libraryGUID, filepath.ToSlash(scanDirectory)); err != nil {
+		if err = a.withoutImportLock(func() error {
+			return service.Scan(ctx, libraryGUID, filepath.ToSlash(scanDirectory))
+		}); err != nil {
+			return err
+		}
+		if err = a.revalidateAssetOperation(ctx, asset); err != nil {
 			return err
 		}
 		asset.FNOSScanAt, asset.FNOSScanScope = now(), scope
@@ -696,8 +790,15 @@ func (a *App) runFNOSSync(ctx context.Context, job Job, assetID string) (returnE
 	if asset.Media.MediaType == "tv" {
 		kind = "Episode"
 	}
-	guid, err := service.Verify(ctx, libraryGUID, asset.Media.Title, kind, filepath.ToSlash(actual))
-	if err != nil {
+	var guid string
+	if err = a.withoutImportLock(func() error {
+		var callErr error
+		guid, callErr = service.Verify(ctx, libraryGUID, asset.Media.Title, kind, filepath.ToSlash(actual))
+		return callErr
+	}); err != nil {
+		return err
+	}
+	if err = a.revalidateAssetOperation(ctx, asset); err != nil {
 		return err
 	}
 	asset.FNOSState = "visible"

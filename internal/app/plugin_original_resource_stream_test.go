@@ -175,8 +175,10 @@ func TestOriginalResourceStreamPageCapacityActualSDKSource(t *testing.T) {
 				t.Fatal("source page continuation/short stop differs", pages, wantPages)
 			}
 			after := ownedModuleRead(t, object)
-			if after.Calls[handler]-before.Calls[handler] != len(wantPages) || after.Calls["get_state"]-before.Calls["get_state"] != len(wantPages)*2 {
-				t.Fatal("actual source worker/capacity getters not per-page")
+			// Handler calls still happen per page. Declaration discovery is
+			// cached for the two module methods and must not repeat per page.
+			if after.Calls[handler]-before.Calls[handler] != len(wantPages) || after.Calls["get_state"]-before.Calls["get_state"] != 2 {
+				t.Fatal("actual source worker/capacity getters not per-page with cached discovery")
 			}
 			var input struct{ Args, Kwargs json.RawMessage }
 			if json.Unmarshal(after.Inputs[handler], &input) != nil || string(input.Args) != "[]" || !originalBaseJSONEqual(input.Kwargs, wantInput) {
@@ -287,8 +289,8 @@ func TestOriginalResourceStreamActualHTTPHostSDK(t *testing.T) {
 		t.Fatal("actual worker privacy or unique resource count differs")
 	}
 	after := ownedModuleRead(t, object)
-	if after.Calls["module_execute"]-before.Calls["module_execute"] != wantPages || after.Calls["module_page_size"]-before.Calls["module_page_size"] != wantPages || after.Calls["get_state"]-before.Calls["get_state"] != wantPages*2 {
-		t.Fatal("actual SSE did not invoke independent worker/capacity wrappers each page")
+	if after.Calls["module_execute"]-before.Calls["module_execute"] != wantPages || after.Calls["module_page_size"]-before.Calls["module_page_size"] != wantPages || after.Calls["get_state"]-before.Calls["get_state"] != 2 {
+		t.Fatal("actual SSE did not invoke worker calls per page with cached discovery")
 	}
 }
 
