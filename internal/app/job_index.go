@@ -1,6 +1,7 @@
 package app
 
 import (
+	"container/heap"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -24,7 +25,6 @@ import (
 type jobIndex struct {
 	mu      sync.Mutex
 	entries map[string]Job
-	order   []string
 }
 
 func (a *App) index() *jobIndex {
@@ -43,9 +43,6 @@ func (a *App) indexEnqueue(j Job) {
 	ix := a.index()
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	if _, exists := ix.entries[j.ID]; !exists {
-		ix.order = append(ix.order, j.ID)
-	}
 	ix.entries[j.ID] = j
 }
 
@@ -55,12 +52,6 @@ func (a *App) indexRemove(id string) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	delete(ix.entries, id)
-	for i, candidate := range ix.order {
-		if candidate == id {
-			ix.order = append(ix.order[:i], ix.order[i+1:]...)
-			break
-		}
-	}
 }
 
 // indexRefresh replaces a tracked job's copy without changing its position.
@@ -75,9 +66,6 @@ func (a *App) indexRefresh(j Job) {
 	ix := a.index()
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	if _, exists := ix.entries[j.ID]; !exists {
-		ix.order = append(ix.order, j.ID)
-	}
 	ix.entries[j.ID] = j
 }
 
@@ -91,29 +79,52 @@ func (a *App) indexDepth() int {
 
 // indexDue returns claimable jobs for a lane in the order the SQL claim used:
 // run_at then creation, with the two subscription-download priorities preserved.
+func jobCandidateBefore(left, right Job) bool {
+	if left.RunAt != right.RunAt {
+		return left.RunAt < right.RunAt
+	}
+	return left.CreatedAt < right.CreatedAt
+}
+
+type jobCandidateMaxHeap []Job
+
+func (h jobCandidateMaxHeap) Len() int { return len(h) }
+func (h jobCandidateMaxHeap) Less(i, j int) bool {
+	return jobCandidateBefore(h[j], h[i])
+}
+func (h jobCandidateMaxHeap) Swap(i, j int)   { h[i], h[j] = h[j], h[i] }
+func (h *jobCandidateMaxHeap) Push(value any) { *h = append(*h, value.(Job)) }
+func (h *jobCandidateMaxHeap) Pop() any {
+	old := *h
+	last := len(old) - 1
+	item := old[last]
+	*h = old[:last]
+	return item
+}
+
 func (a *App) indexDue(lane jobLane, at time.Time, limit int) []Job {
+	if limit <= 0 {
+		return nil
+	}
 	ix := a.index()
 	ix.mu.Lock()
-	candidates := make([]Job, 0, len(ix.entries))
+	best := make(jobCandidateMaxHeap, 0, min(limit, 32))
 	for _, j := range ix.entries {
-		if j.State != "queued" || j.RunAt > at.Unix() {
+		if j.State != "queued" || j.RunAt > at.Unix() || !laneAllows(lane, j.Kind) {
 			continue
 		}
-		if laneAllows(lane, j.Kind) {
-			candidates = append(candidates, j)
+		if len(best) < limit {
+			heap.Push(&best, j)
+			continue
+		}
+		if jobCandidateBefore(j, best[0]) {
+			best[0] = j
+			heap.Fix(&best, 0)
 		}
 	}
 	ix.mu.Unlock()
-	sort.SliceStable(candidates, func(i, k int) bool {
-		if candidates[i].RunAt != candidates[k].RunAt {
-			return candidates[i].RunAt < candidates[k].RunAt
-		}
-		return candidates[i].CreatedAt < candidates[k].CreatedAt
-	})
-	if len(candidates) > limit {
-		candidates = candidates[:limit]
-	}
-	return candidates
+	sort.Slice(best, func(i, j int) bool { return jobCandidateBefore(best[i], best[j]) })
+	return best
 }
 
 // laneAllows mirrors the kind filter the SQL claim applied per lane.
@@ -256,14 +267,18 @@ func (a *App) preferSubscriptionDownload(ctx context.Context) (Job, bool) {
 	ix.mu.Unlock()
 	for _, j := range candidates {
 		var payload struct {
-			ID string `json:"id"`
+			ID             string `json:"id"`
+			SubscriptionID string `json:"subscription_id"`
 		}
 		if json.Unmarshal(j.Payload, &payload) != nil || payload.ID == "" {
 			continue
 		}
+		if payload.SubscriptionID != "" {
+			return j, true
+		}
 		var found string
 		err := a.Store.DB.QueryRowContext(ctx,
-			`SELECT payload FROM downloadhistory WHERE record_kind='intent' AND id=? LIMIT 1`, payload.ID).Scan(&found)
+			`SELECT payload FROM downloadhistory WHERE record_kind='intent' AND uid=? LIMIT 1`, payload.ID).Scan(&found)
 		if err != nil {
 			continue
 		}

@@ -296,6 +296,39 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 	}
 	observedStamp := observedAt.Format(time.RFC3339Nano)
 	var heartbeatIDs []string
+	type pendingDirectoryObservation struct {
+		key   string
+		value DirectoryObservedFile
+	}
+	var pending []pendingDirectoryObservation
+	flushPending := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		tx, e := a.Store.DB.BeginTx(ctx, nil)
+		if e != nil {
+			return e
+		}
+		defer tx.Rollback()
+		for _, item := range pending {
+			if e = txPut(ctx, tx, "directory_file", item.key, item.value); e != nil {
+				return e
+			}
+		}
+		if e = tx.Commit(); e != nil {
+			return e
+		}
+		pending = pending[:0]
+		return nil
+	}
+	storeObservation := func(key string, value DirectoryObservedFile) error {
+		pending = append(pending, pendingDirectoryObservation{key: key, value: value})
+		if len(pending) >= 128 {
+			return flushPending()
+		}
+		return nil
+	}
+	defer func() { _ = flushPending() }()
 	for _, file := range files {
 		// A Blu-ray is organized as one unit: promote a STREAM member to the disc
 		// root so it is recognized by the disc's name instead of an m2ts fragment.
@@ -345,7 +378,7 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 					continue
 				}
 				baseline := DirectoryObservedFile{ID: key, DirectoryID: rule.ID, Path: file.Path, State: "baseline", Reason: "由列表中更靠前的目录规则处理", Snapshot: stamp, StableSince: time.Now().UnixNano(), RuleFingerprint: fingerprint, LastSeen: now()}
-				if err := a.Store.Put(ctx, "directory_file", key, baseline); err != nil {
+				if err := storeObservation(key, baseline); err != nil {
 					return err
 				}
 			}
@@ -546,10 +579,13 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 				f.PlanID, f.JobID = live.PlanID, live.JobID
 				f.StableSince = live.StableSince
 			}
-			if e = a.Store.Put(ctx, "directory_file", f.ID, f); e != nil {
+			if e = storeObservation(f.ID, f); e != nil {
 				return e
 			}
 		}
+	}
+	if err := flushPending(); err != nil {
+		return err
 	}
 	if err := a.touchDirectoryObservations(ctx, heartbeatIDs, observedStamp); err != nil {
 		return err

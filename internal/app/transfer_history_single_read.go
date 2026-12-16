@@ -116,6 +116,11 @@ func (a *App) scanTransferHistoryMP(row interface{ Scan(...any) error }) (transf
 }
 
 // Read the count and page from the same SQLite snapshot.
+type historyCountDisplay struct {
+	version int64
+	total   int
+}
+
 func (a *App) transferHistoryMPPage(ctx context.Context, page, size int) ([]transferHistoryItem, int, error) {
 	if page < 1 {
 		page = 1
@@ -130,17 +135,22 @@ func (a *App) transferHistoryMPPage(ctx context.Context, page, size int) ([]tran
 	defer tx.Rollback()
 	var version int64
 	common := page == 1 && size == 50
+	if err = tx.QueryRowContext(ctx, "SELECT version FROM navigation_list_versions WHERE name='history'").Scan(&version); err != nil {
+		return nil, 0, err
+	}
 	if common {
-		if err = tx.QueryRowContext(ctx, "SELECT version FROM navigation_list_versions WHERE name='history'").Scan(&version); err != nil {
-			return nil, 0, err
-		}
 		if cached := a.historyPageCache.Load(); cached != nil && cached.version == version {
 			return append([]transferHistoryItem{}, cached.rows...), cached.total, nil
 		}
 	}
 	var total int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`).Scan(&total); err != nil {
-		return nil, 0, err
+	if cached := a.historyCountCache.Load(); cached != nil && cached.version == version {
+		total = cached.total
+	} else {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		a.historyCountCache.Store(&historyCountDisplay{version: version, total: total})
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT `+transferHistoryMPColumns+` FROM transferhistory ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, size, (page-1)*size)
 	if err != nil {
@@ -182,16 +192,26 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 	} else if status == "failed" {
 		predicates = append(predicates, "status=0")
 	}
+	ftsJoin := ""
 	if query != "" {
 		predicates = append(predicates, `(lower(COALESCE(title,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(src,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(dest,'')) LIKE lower(?) ESCAPE '\')`)
 		args = append(args, pattern, pattern, pattern)
+		// Trigram LIKE is a safe prefilter for plain queries. The original
+		// lower()/ESCAPE predicate above still makes the final decision.
+		if a.Store.transferSearchReady.Load() && historyFTSQuerySafe(query) {
+			lowerPattern := strings.ToLower(pattern)
+			ftsJoin = " JOIN transfer_history_fts f ON f.rowid=transferhistory.id"
+			predicates = append(predicates, `(f.title LIKE ? OR f.src LIKE ? OR f.dest LIKE ?)`)
+			args = append(args, lowerPattern, lowerPattern, lowerPattern)
+		}
 	}
 	where := ""
 	if len(predicates) > 0 {
 		where = " WHERE " + strings.Join(predicates, " AND ")
 	}
+	from := " FROM transferhistory" + ftsJoin
 	var total int
-	if err := a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`+where, args...).Scan(&total); err != nil {
+	if err := a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	if total == 0 {
@@ -199,7 +219,7 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		// the history view rejects a non-iterable items field.
 		return []transferHistoryItem{}, 0, nil
 	}
-	rows, err := a.Store.reader().QueryContext(ctx, `SELECT `+transferHistoryMPColumns+` FROM transferhistory`+where+` ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
+	rows, err := a.Store.reader().QueryContext(ctx, `SELECT `+transferHistoryMPColumns+from+where+` ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -213,6 +233,13 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		items = append(items, item)
 	}
 	return items, total, rows.Err()
+}
+
+func historyFTSQuerySafe(query string) bool {
+	if len([]rune(query)) < 3 {
+		return false
+	}
+	return !strings.ContainsAny(query, "%_*?\\")
 }
 
 func (a *App) transferHistoryMPByID(ctx context.Context, id string) (transferHistoryItem, bool, error) {

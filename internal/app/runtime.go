@@ -98,6 +98,7 @@ type App struct {
 	directoryFileMu                 [32]sync.Mutex
 	jobDisplayCache                 atomic.Pointer[jobQueueDisplay]
 	historyPageCache                atomic.Pointer[historyPageDisplay]
+	historyCountCache               atomic.Pointer[historyCountDisplay]
 	brushInventoryCache             atomic.Pointer[brushSiteDisplay]
 	sourceSiteDisplayCache          atomic.Pointer[sourceSiteDisplay]
 	managedSitesCache               atomic.Pointer[managedSiteDisplay]

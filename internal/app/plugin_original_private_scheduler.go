@@ -120,7 +120,7 @@ func (a *App) beginOriginalPrivateSchedulerDrain() bool {
 // already-accepted private callback still belongs to this loaded old object and
 // its actual Client until the existing manager replaces/revokes them. No ordinary,
 // returned, foreign-object or replacement-client scope gains snapshot authority.
-func (p *originalPluginInstance) originalPrivateSchedulerSnapshotAllowed(ctx context.Context, current PluginInstallation) bool {
+func (p *originalPluginInstance) originalPrivateSchedulerSnapshotAllowed(ctx context.Context, current PluginInstallationIdentity) bool {
 	if !p.manifest.ManagedPrivateScheduler || current.InstanceID != p.installation.InstanceID || current.PluginID != p.installation.PluginID || !current.Installed || current.Generation <= p.installation.Generation || !originalObjectStillLoaded(p) {
 		return false
 	}

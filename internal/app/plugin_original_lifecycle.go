@@ -40,6 +40,8 @@ type originalPluginInstance struct {
 	// sessionNeedsInit gates the replay-on-wake: the first business call after
 	// a retire re-runs the initializer before the method itself.
 	sessionNeedsInit atomic.Bool
+	moduleCacheMu    sync.Mutex
+	moduleCache      map[string]originalPluginModuleCacheEntry
 	// wakeMu serializes retire and wake so the old worker fully stops before
 	// a new one starts; it is a leaf lock never taken above sessionMu.
 	wakeMu      sync.Mutex
@@ -144,6 +146,7 @@ func (p *originalPluginInstance) recordOriginalAppliedConfig(config json.RawMess
 		return // These warm initializers retain their previous fields.
 	}
 	p.appliedConfig = copyOriginalBaseJSON(config)
+	p.clearOriginalModuleCache()
 }
 
 func (p *originalPluginInstance) callOriginalInitializer(ctx context.Context, config json.RawMessage) error {

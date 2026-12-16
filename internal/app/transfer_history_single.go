@@ -59,6 +59,18 @@ CREATE INDEX IF NOT EXISTS ix_transfer_history_download_hash ON transferhistory(
 CREATE INDEX IF NOT EXISTS ix_transfer_history_status_date ON transferhistory(status,date);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_date_id ON transferhistory(date,id);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_media_identity ON transferhistory(media_source,media_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS transfer_history_fts USING fts5(title,src,dest,content='transferhistory',content_rowid='id',tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS transfer_history_fts_ai AFTER INSERT ON transferhistory BEGIN
+ INSERT INTO transfer_history_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
+END;
+CREATE TRIGGER IF NOT EXISTS transfer_history_fts_ad AFTER DELETE ON transferhistory BEGIN
+ INSERT INTO transfer_history_fts(transfer_history_fts,rowid,title,src,dest) VALUES ('delete',old.id,COALESCE(old.title,''),old.src,COALESCE(old.dest,''));
+END;
+CREATE TRIGGER IF NOT EXISTS transfer_history_fts_au AFTER UPDATE ON transferhistory BEGIN
+ INSERT INTO transfer_history_fts(transfer_history_fts,rowid,title,src,dest) VALUES ('delete',old.id,COALESCE(old.title,''),old.src,COALESCE(old.dest,''));
+ INSERT INTO transfer_history_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
+END;
+CREATE TABLE IF NOT EXISTS transfer_history_fts_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
 `
 }
 

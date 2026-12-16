@@ -462,3 +462,35 @@ func TestLoggingRestartClearsAllTemporaryDebug(t *testing.T) {
 		t.Fatal("DEBUG scope survived restart")
 	}
 }
+
+func TestHistoricalCleanupPrunesExpiredAuditRowsAndJobs(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	old := time.Now().Add(-400 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO decision_log(id,payload,updated_at) VALUES('old-decision',json_object('workflow_id','wf-old'),?)`, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO import_meta(id,payload,updated_at) VALUES('old-meta',json_object('root_path','/old'),?)`, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO jobs(id,workflow_id,kind,state,payload,run_at,created_at,updated_at) VALUES('old-succeeded','wf-old','scrape','succeeded',? ,0,?,?)`, []byte(`{}`), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO jobs(id,workflow_id,kind,state,payload,run_at,created_at,updated_at) VALUES('old-running','wf-old','scrape','running',? ,0,?,?)`, []byte(`{}`), old, old); err != nil {
+		t.Fatal(err)
+	}
+	a.logs.cleanupHistory()
+	for _, table := range []string{"decision_log", "import_meta"} {
+		var count int
+		if err := a.Store.DB.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("%s retained %d expired rows: %v", table, count, err)
+		}
+	}
+	var succeeded, running int
+	if err := a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE id='old-succeeded'`).Scan(&succeeded); err != nil || succeeded != 0 {
+		t.Fatalf("expired finished job remains: %d, %v", succeeded, err)
+	}
+	if err := a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE id='old-running'`).Scan(&running); err != nil || running != 1 {
+		t.Fatalf("active job was removed: %d, %v", running, err)
+	}
+}

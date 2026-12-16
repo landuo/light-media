@@ -1063,6 +1063,9 @@ func (a *App) confirmDownload(ctx context.Context, key string, acceptExtra bool)
 	}
 	defer tx.Rollback()
 	childPayload := map[string]string{"id": intent.ID}
+	if p.SubscriptionID != "" {
+		childPayload["subscription_id"] = p.SubscriptionID
+	}
 	if scope, _ := ctx.Value(ordinarySearchDownloadKey{}).(ordinarySearchDownloadScope); scope.app != nil && p.SubscriptionID == "" {
 		return intent, ordinarySearchDownloadReview()
 	}
@@ -1752,6 +1755,41 @@ func (a *App) downloadList(ctx context.Context, selector string, limit, offset i
 	return map[string]any{"intents": intents, "instances": instances, "native_downloads": native}, nil
 }
 
+// downloadListCompact returns only the fields used by the operations table and
+// omits the large plugin source_torrent documents. The legacy full listing
+// remains for callers that need the complete intent and native records.
+func (a *App) downloadListCompact(ctx context.Context, selector string, limit, offset int) (any, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	rows, e := a.Store.reader().QueryContext(ctx, `SELECT json_object(
+		'id',uid,
+		'hash',json_extract(payload,'$.hash'),
+		'downloader_id',json_extract(payload,'$.downloader_id'),
+		'state',json_extract(payload,'$.state'),
+		'progress',json_extract(payload,'$.progress'),
+		'resource_title',json_extract(payload,'$.resource_title'),
+		'download_path',json_extract(payload,'$.download_path'),
+		'error',json_extract(payload,'$.error'),
+		'material_state',json_extract(payload,'$.material_state'),
+		'material_ref',json_extract(payload,'$.material_ref'),
+		'media',json_object('title',json_extract(payload,'$.media.title'))
+	) FROM downloadhistory INDEXED BY download_list
+	WHERE record_kind='intent' ORDER BY updated_at DESC,uid LIMIT ? OFFSET ?`, boundedListLimit(limit, 200), offset)
+	if e != nil {
+		return nil, e
+	}
+	intents, e := scanPayloadRows(rows)
+	if e != nil {
+		return nil, e
+	}
+	instances, e := a.downloadInstancesMode(ctx, selector, true)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"intents": intents, "instances": instances}, nil
+}
+
 // The cards describe only visible downloading tasks. The legacy listing still
 // exposes complete intents for callers that use its download review workflow.
 func (a *App) downloadCards(ctx context.Context, selector string) (any, error) {
@@ -1778,6 +1816,10 @@ func (a *App) downloadCards(ctx context.Context, selector string) (any, error) {
 }
 
 func (a *App) downloadInstances(ctx context.Context, selector string) ([]map[string]any, error) {
+	return a.downloadInstancesMode(ctx, selector, false)
+}
+
+func (a *App) downloadInstancesMode(ctx context.Context, selector string, compact bool) ([]map[string]any, error) {
 	moduleRows, useCore, e := a.originalDownloadingTorrents(ctx, selector)
 	if e != nil {
 		return nil, e
@@ -1816,6 +1858,11 @@ func (a *App) downloadInstances(ctx context.Context, selector string) ([]map[str
 							visible = append(visible, task)
 						}
 					}
+				}
+			}
+			if compact {
+				for i := range visible {
+					visible[i].SourceTorrent = nil
 				}
 			}
 			entry["tasks"] = visible

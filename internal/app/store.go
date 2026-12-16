@@ -28,6 +28,7 @@ type Store struct {
 	catalogPageCache         catalogPageCache
 	subscriptionDisplayCache atomic.Pointer[subscriptionDisplay]
 	fileReferencesCache      atomic.Pointer[fileReferenceSnapshot]
+	transferSearchReady      atomic.Bool
 	RecoveredJobs            int64
 	DB                       *sql.DB
 	readDB                   *sql.DB
@@ -186,6 +187,7 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(err)
 	}
+	searchReady := prepareTransferHistorySearch(db)
 	if _, err = db.Exec(fileReferenceVersionSchema() + subscriptionWordsSchema + subscriptionDisplayVersionSchema() + navigationListVersionSchema()); err != nil {
 		db.Close()
 		return fail(err)
@@ -232,7 +234,9 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(err)
 	}
-	return &Store{DB: db, readDB: readDB, bootstrapDB: bootstrapDB, key: key, lock: lock, RecoveredJobs: recovered}, nil
+	s := &Store{DB: db, readDB: readDB, bootstrapDB: bootstrapDB, key: key, lock: lock, RecoveredJobs: recovered}
+	s.transferSearchReady.Store(searchReady)
+	return s, nil
 }
 func (s *Store) bootstrapReader() *sql.DB {
 	if s.bootstrapDB != nil {

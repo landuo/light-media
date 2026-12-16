@@ -154,3 +154,40 @@ func TestDownloadPageDeleteIncludesFilesOnlyForOwnedDownloadingTask(t *testing.T
 		t.Fatalf("unexpected real mutation count=%d", mutations)
 	}
 }
+
+func TestDownloadListCompactOmitsSourceTorrentAndNativeRecords(t *testing.T) {
+	a, _, _ := importTestApp(t)
+	hash := strings.Repeat("c", 40)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/torrents/info" {
+			http.NotFound(w, r)
+			return
+		}
+		task := workflowTask(hash, .5)
+		task["state"], task["tags"] = "downloading", "light-media"
+		workflowJSON(w, []any{task})
+	}))
+	defer server.Close()
+	a.config.Downloaders = []DownloaderConfig{{Config: download.Config{ID: "qb", Kind: "qb", BaseURL: server.URL}}}
+	ctx := context.Background()
+	if err := a.Store.Put(ctx, "intent", "compact-intent", Intent{ID: "compact-intent", DownloaderID: "qb", Hash: hash, State: "downloading", ResourceTitle: "Compact resource"}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := a.downloadListCompact(ctx, "qb", 200, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := result.(map[string]any)
+	if _, present := out["native_downloads"]; present {
+		t.Fatal("compact response kept native downloads")
+	}
+	intents, _ := out["intents"].([]json.RawMessage)
+	if len(intents) != 1 || !strings.Contains(string(intents[0]), `"resource_title":"Compact resource"`) {
+		t.Fatalf("compact intents: %v", intents)
+	}
+	instances := out["instances"].([]map[string]any)
+	tasks := instances[0]["tasks"].([]download.Task)
+	if len(tasks) != 1 || len(tasks[0].SourceTorrent) != 0 {
+		t.Fatalf("compact tasks: %+v", tasks)
+	}
+}

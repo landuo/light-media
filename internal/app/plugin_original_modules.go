@@ -24,6 +24,45 @@ func (a *App) originalPluginModules(ctx context.Context, pid string) ([]original
 	return a.originalPluginModulesForMethod(ctx, pid, "")
 }
 
+type originalPluginModuleCacheEntry struct {
+	group   originalPluginModuleGroup
+	present bool
+}
+
+func (p *originalPluginInstance) clearOriginalModuleCache() {
+	p.moduleCacheMu.Lock()
+	p.moduleCache = nil
+	p.moduleCacheMu.Unlock()
+}
+
+func (p *originalPluginInstance) cachedOriginalModuleGroup(method string) (originalPluginModuleGroup, bool, bool) {
+	p.moduleCacheMu.Lock()
+	defer p.moduleCacheMu.Unlock()
+	entry, ok := p.moduleCache[method]
+	if !ok {
+		return originalPluginModuleGroup{}, false, false
+	}
+	if !entry.present {
+		return originalPluginModuleGroup{}, false, true
+	}
+	group := entry.group
+	group.Modules = append(json.RawMessage(nil), group.Modules...)
+	return group, true, true
+}
+
+func (p *originalPluginInstance) cacheOriginalModuleGroup(method string, group *originalPluginModuleGroup) {
+	p.moduleCacheMu.Lock()
+	if p.moduleCache == nil {
+		p.moduleCache = map[string]originalPluginModuleCacheEntry{}
+	}
+	if group == nil {
+		p.moduleCache[method] = originalPluginModuleCacheEntry{}
+	} else {
+		p.moduleCache[method] = originalPluginModuleCacheEntry{group: *group, present: true}
+	}
+	p.moduleCacheMu.Unlock()
+}
+
 func (a *App) originalPluginModulesForMethod(ctx context.Context, pid, method string) ([]originalPluginModuleGroup, error) {
 	groups := []originalPluginModuleGroup{}
 	for _, object := range a.originalLoadedPluginSnapshot() {
@@ -34,8 +73,20 @@ func (a *App) originalPluginModulesForMethod(ctx context.Context, pid, method st
 		if pid != "" && pid != id || !slices.Contains(object.manifest.Methods, "get_module") || !object.mayDeclareModule(method) {
 			continue
 		}
+		cacheable := object.builtin.Load()
+		if cacheable {
+			if group, present, ok := object.cachedOriginalModuleGroup(method); ok {
+				if present {
+					groups = append(groups, group)
+				}
+				continue
+			}
+		}
 		enabled, err := object.getState(ctx)
 		if err == nil && !enabled {
+			if cacheable {
+				object.cacheOriginalModuleGroup(method, nil)
+			}
 			continue
 		}
 		var raw json.RawMessage
@@ -55,7 +106,11 @@ func (a *App) originalPluginModulesForMethod(ctx context.Context, pid, method st
 		if !originalViewJSONTruth(raw) {
 			raw = json.RawMessage(`[]`)
 		}
-		groups = append(groups, originalPluginModuleGroup{PluginID: id, PluginName: name, Modules: append(json.RawMessage(nil), raw...), object: object})
+		group := originalPluginModuleGroup{PluginID: id, PluginName: name, Modules: append(json.RawMessage(nil), raw...), object: object}
+		if cacheable {
+			object.cacheOriginalModuleGroup(method, &group)
+		}
+		groups = append(groups, group)
 	}
 	return groups, ctx.Err()
 }

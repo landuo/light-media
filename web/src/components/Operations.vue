@@ -131,7 +131,7 @@ async function load(silent = false) {
       // The download page renders every intent payload; 40 rows keep the cold
       // read inside a second and the rest is appended on demand.
       downloadExhausted.value = false;
-      data.value = await api('/downloads?limit=' + downloadPageSize);
+      data.value = await api('/downloads?view=compact&limit=' + downloadPageSize);
       downloadExhausted.value = (data.value?.intents?.length || 0) < downloadPageSize;
     } else if (props.view === 'library') {
       // Read only the first screen. The remaining assets are appended on demand;
@@ -157,7 +157,7 @@ async function loadMoreDownloads() {
   error.value = '';
   try {
     const next = await api(
-      '/downloads?limit=' + downloadPageSize + '&offset=' + (data.value.intents?.length || 0),
+      '/downloads?view=compact&limit=' + downloadPageSize + '&offset=' + (data.value.intents?.length || 0),
     );
     data.value = {
       ...data.value,

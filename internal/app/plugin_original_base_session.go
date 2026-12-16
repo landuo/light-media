@@ -87,7 +87,7 @@ func (p *originalPluginInstance) originalBaseSessionHostBound(callCtx context.Co
 		if p.originalPublicServiceScopeAllowed(callCtx) {
 			return nil
 		}
-		current, err := p.app.pluginStore.Installation(ctx, p.installation.InstanceID)
+		current, err := p.app.pluginStore.InstallationIdentity(ctx, p.installation.InstanceID)
 		if err != nil {
 			return err
 		}

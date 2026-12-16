@@ -585,12 +585,34 @@ func (l *runtimeLogger) cleanupHistory() {
 	defer cancel()
 	// Only final successful/cancelled tasks are eligible. Failed/review/running tasks
 	// retain their diagnostic events until explicitly resolved; recovery state is never deleted.
-	_, e := l.app.Store.DB.ExecContext(ctx, `DELETE FROM events WHERE seq IN (SELECT e.seq FROM events e JOIN jobs j ON j.id=e.job_id WHERE j.state IN ('succeeded','cancelled') AND j.updated_at<? AND e.time<? ORDER BY e.seq LIMIT 500)`, time.Now().Add(-90*24*time.Hour).UTC().Format(time.RFC3339Nano), time.Now().Add(-90*24*time.Hour).UTC().Format(time.RFC3339Nano))
-	if e == nil {
-		_, e = l.app.Store.DB.ExecContext(ctx, `DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, time.Now().Add(-180*24*time.Hour).UTC().Format(time.RFC3339Nano))
+	var cleanupErr error
+	deleteBatches := func(query string, args ...any) {
+		if cleanupErr != nil {
+			return
+		}
+		for ctx.Err() == nil {
+			result, err := l.app.Store.DB.ExecContext(ctx, query, args...)
+			if err != nil {
+				cleanupErr = err
+				return
+			}
+			if n, _ := result.RowsAffected(); n < 500 {
+				return
+			}
+		}
+		if cleanupErr == nil {
+			cleanupErr = ctx.Err()
+		}
 	}
+	now := time.Now().UTC()
+	eventCutoff := now.Add(-90 * 24 * time.Hour).Format(time.RFC3339Nano)
+	deleteBatches(`DELETE FROM events WHERE seq IN (SELECT e.seq FROM events e JOIN jobs j ON j.id=e.job_id WHERE j.state IN ('succeeded','cancelled') AND j.updated_at<? AND e.time<? ORDER BY e.seq LIMIT 500)`, eventCutoff, eventCutoff)
+	deleteBatches(`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-180*24*time.Hour).Format(time.RFC3339Nano))
+	deleteBatches(`DELETE FROM decision_log WHERE id IN (SELECT id FROM decision_log WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-90*24*time.Hour).Format(time.RFC3339Nano))
+	deleteBatches(`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE state IN ('succeeded','cancelled') AND updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-365*24*time.Hour).Format(time.RFC3339Nano))
+	deleteBatches(`DELETE FROM import_meta WHERE id IN (SELECT id FROM import_meta WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-365*24*time.Hour).Format(time.RFC3339Nano))
 	l.mu.Lock()
-	if e != nil {
+	if cleanupErr != nil {
 		l.cleanupError = "历史任务或操作记录清理尚未完成"
 	} else {
 		l.cleanupError = ""

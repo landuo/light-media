@@ -164,6 +164,24 @@ func (p *PluginStore) Install(ctx context.Context, in PluginInstallation) error 
 	return tx.Commit()
 }
 
+type PluginInstallationIdentity struct {
+	InstanceID string
+	PluginID   string
+	Version    string
+	Generation int64
+	Installed  bool
+}
+
+// InstallationIdentity validates a live host call without reading or
+// decrypting the manifest. Callers that only compare identity fields should
+// not pay for the encrypted manifest on every host method.
+func (p *PluginStore) InstallationIdentity(ctx context.Context, instanceID string) (PluginInstallationIdentity, error) {
+	var in PluginInstallationIdentity
+	err := p.store.reader().QueryRowContext(ctx, `SELECT instance_id,plugin_id,version,generation,installed FROM plugin_installations WHERE instance_id=?`, instanceID).
+		Scan(&in.InstanceID, &in.PluginID, &in.Version, &in.Generation, &in.Installed)
+	return in, err
+}
+
 func (p *PluginStore) Installation(ctx context.Context, instanceID string) (PluginInstallation, error) {
 	var in PluginInstallation
 	var sealed []byte
