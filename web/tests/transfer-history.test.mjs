@@ -9,6 +9,8 @@ import {
   sortHistory,
   historyGroups,
   historyPageButtons,
+  historyOrganizeSources,
+  reconcileHistoryRows,
   transferQueueState,
   groupTransferQueue,
 } from '../src/features/transfer-history.ts';
@@ -163,4 +165,40 @@ test('every history page query defers execution capability checks', () => {
       assert.equal(query.get('page'), '2');
     }
   }
+});
+
+test('failed history redo rebinds a replaced record ID by its organize source', () => {
+  const failedOld = {
+    id: '10',
+    source: '/downloads/Show.mkv',
+    target: '',
+    mode: 'copy',
+    status: 'failed',
+  };
+  const failedNew = { ...failedOld, id: '11' };
+  assert.deepEqual(historyOrganizeSources(failedOld), ['/downloads/Show.mkv']);
+  assert.equal(reconcileHistoryRows([failedOld], [failedNew])[0].id, '11');
+
+  const movedOld = {
+    id: '20',
+    source: '/downloads/Show.mkv',
+    target: '/library/old/Show.mkv',
+    mode: 'move',
+    status: 'success',
+  };
+  const movedNew = {
+    ...movedOld,
+    id: '21',
+    source: '/library/old/Show.mkv',
+    target: '/library/new/Show.mkv',
+  };
+  assert.deepEqual(historyOrganizeSources(movedOld), [
+    '/library/old/Show.mkv',
+    '/downloads/Show.mkv',
+  ]);
+  assert.equal(reconcileHistoryRows([movedOld], [movedOld, movedNew])[0].id, '21');
+  assert.equal(
+    reconcileHistoryRows([failedOld], [{ ...failedNew, source: '/other.mkv' }])[0].id,
+    '10',
+  );
 });

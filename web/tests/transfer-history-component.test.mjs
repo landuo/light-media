@@ -587,6 +587,27 @@ test('batch reorganization directly opens the shared form for exactly the chosen
   assert.equal(h.requests.length, 1, 'opening the form does not submit organization');
 });
 
+test('failed reorganize refresh rebinds selected history IDs without clearing the dialog', async (t) => {
+  const h = mount(t);
+  const old = {
+    ...row('10', 'failed'),
+    source: '/downloads/Show.mkv',
+    target: '',
+    mode: 'copy',
+  };
+  await initial(h, [old]);
+  h.app.reorganize([old]);
+  const pending = h.app.refreshReorganizedHistory();
+  assert.equal(h.requests.length, 2);
+  h.requests[1].resolve({ items: [{ ...old, id: '11' }], total: 1 });
+  await pending;
+  await settle();
+  assert.deepEqual(
+    h.app.reorganizeItems.value.map((item) => item.id),
+    ['11'],
+  );
+});
+
 const componentNodes = (h, name) => h.nodes().filter((node) => node.type?.name === name);
 const buttonWithText = (h, title) =>
   componentNodes(h, 'VBtn').find((node) => text(node).trim() === title);

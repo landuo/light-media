@@ -301,6 +301,22 @@ test('pinned per-task failure keeps successful siblings and updates the rendered
   );
 });
 
+test('a failed history submission requests a replacement ID refresh without closing the form', async (t) => {
+  const dialog = openDialog(
+    t,
+    {},
+    {
+      historyIds: ['10'],
+      stream: async () => {
+        throw new Error('整理记录不存在');
+      },
+    },
+  );
+  await dialog.organize();
+  assert.deepEqual(dialog.events, [['historyChanged']]);
+  assert.equal(dialog.requests.length, 1, 'failed history attempt never resubmits by itself');
+});
+
 test('history queue confirmation requires each selected job', async (t) => {
   for (const valid of [false, true]) {
     const items = ['first', 'second'].map((id) => ({ source: id, status: 'queued', job_id: id }));

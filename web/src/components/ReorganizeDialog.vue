@@ -441,8 +441,10 @@ async function organize(background: boolean) {
   totalJobs.value = 0;
   progress.value = '正在读取所选文件…';
   organizeRead = new AbortController();
+  let submitted = false;
   try {
     const form = payload(false, background);
+    submitted = true;
     const response: OrganizeResponse = background
       ? await api('/files/organize', form)
       : await organizeStream(form, showOrganizeProgress, organizeRead.signal);
@@ -495,7 +497,12 @@ async function organize(background: boolean) {
     organizeRead = undefined;
     busy.value = false;
     progress.value = '';
-    if (alive && (totalJobs.value || result.value?.submitted) && error.value)
+    if (
+      alive &&
+      submitted &&
+      error.value &&
+      ((!background && props.historyIds?.length) || totalJobs.value || result.value?.submitted)
+    )
       emit('historyChanged');
   }
 }
@@ -810,7 +817,9 @@ onUnmounted(() => {
                 整理后 <span>{{ row.target }}</span>
               </p>
               <p v-if="resultIsPreview && row.temporary_files">
-                盘内有 {{ row.temporary_files }} 个带下载临时后缀的文件，手动整理会一并处理。如果仍在下载，可等下载完成后再整理。
+                盘内有
+                {{ row.temporary_files }}
+                个带下载临时后缀的文件，手动整理会一并处理。如果仍在下载，可等下载完成后再整理。
               </p>
               <small v-if="row.mode">{{ label(row.mode) }}</small>
               <p v-if="row.error || row.reason" class="preview-failure">

@@ -28,6 +28,8 @@ import {
   historyQuery,
   historyViewHash,
   historyViewState,
+  historyOrganizeSources,
+  reconcileHistoryRows,
   sortHistory,
   transferQueueState,
   groupTransferQueue,
@@ -241,6 +243,39 @@ async function reorganized(preparationJobID?: string) {
     return;
   }
   await load();
+}
+async function refreshReorganizedHistory() {
+  await load();
+  if (!reorganizeItems.value.length) return;
+  const rows = result.value?.items || [];
+  const previous = reorganizeItems.value;
+  if (reorganizeItems.value !== previous) return;
+  const next = reconcileHistoryRows(previous, rows);
+  // The active status/search filter or pagination can hide the replacement
+  // row. Resolve just those history sources without clearing the failed form.
+  for (let index = 0; index < next.length; index++) {
+    if (next[index].id !== previous[index].id) continue;
+    if (rows.some((row) => row.id === previous[index].id)) continue;
+    let replacement: (typeof next)[number] | undefined;
+    for (const source of historyOrganizeSources(previous[index])) {
+      try {
+        const found = await api<{ items: typeof previous }>(
+          '/history/transfers?' + new URLSearchParams({ q: source, page_size: '100' }),
+        );
+        if (reorganizeItems.value !== previous) return;
+        const candidate = reconcileHistoryRows([previous[index]], found.items || [])[0];
+        if (candidate?.id && candidate.id !== previous[index].id) {
+          replacement = candidate;
+          break;
+        }
+      } catch {
+        // The failed form stays usable; the next submit will show a concrete
+        // lookup error if the replacement still cannot be resolved.
+      }
+    }
+    if (replacement) next[index] = replacement;
+  }
+  if (reorganizeItems.value === previous) reorganizeItems.value = next;
 }
 function openDelete(rows: HistoryRow[]) {
   if (deleting.value || !rows.length) return;
@@ -789,7 +824,7 @@ onUnmounted(() => {
       :history-ids="reorganizeItems.map((item) => item.id)"
       @close="reorganizeItems = []"
       @done="reorganized"
-      @history-changed="load(true)"
+      @history-changed="refreshReorganizedHistory"
     />
     <VBottomSheet
       v-if="deleteItems.length"

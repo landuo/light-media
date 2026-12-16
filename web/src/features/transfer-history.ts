@@ -177,3 +177,38 @@ export function groupTransferQueue(input: TransferQueueGroup[]): TransferQueueGr
   }
   return [...groups.values()];
 }
+
+// A history redo follows MoviePilot's add_force semantics: the old row for
+// the source is replaced by a new auto-increment ID. A failed immediate redo
+// keeps the form open, so its selected history IDs must be rebound to the
+// replacement rows before the next submit or backend lookup says "not found".
+export function historyOrganizeSources(row: HistoryRow): string[] {
+  const values: string[] = [];
+  if (row.status === 'success' && row.mode === 'move' && row.target) values.push(row.target);
+  if (row.source) values.push(row.source);
+  return [...new Set(values)];
+}
+
+function newerHistoryRow(left: HistoryRow, right: HistoryRow): HistoryRow {
+  const leftID = Number(left.id),
+    rightID = Number(right.id);
+  if (Number.isFinite(leftID) && Number.isFinite(rightID)) return rightID > leftID ? right : left;
+  return left;
+}
+
+export function reconcileHistoryRows(
+  selected: HistoryRow[],
+  refreshed: HistoryRow[],
+): HistoryRow[] {
+  const byID = new Map(refreshed.map((row) => [row.id, row]));
+  return selected.map((old) => {
+    const keys = historyOrganizeSources(old);
+    if (!keys.length) return byID.get(old.id) || old;
+    // Prefer the replacement (different ID) for this source lineage. A move
+    // redo can leave the previous row visible while its target becomes the
+    // new row's source, so matching only the old ID is not enough.
+    const matches = refreshed.filter((row) => row.id !== old.id && keys.includes(row.source));
+    if (matches.length) return matches.reduce((best, row) => newerHistoryRow(best, row));
+    return byID.get(old.id) || old;
+  });
+}
