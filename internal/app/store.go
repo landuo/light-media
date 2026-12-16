@@ -123,6 +123,7 @@ func OpenStore(dir string) (*Store, error) {
 	}
 	schema := `PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;
  CREATE TABLE IF NOT EXISTS migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS runtime_maintenance(key TEXT PRIMARY KEY,applied_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS priority_rule_revisions(section TEXT PRIMARY KEY,revision INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS admin(id INTEGER PRIMARY KEY CHECK(id=1),username TEXT NOT NULL,password_hash BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,expires_at INTEGER NOT NULL);
@@ -150,6 +151,13 @@ func OpenStore(dir string) (*Store, error) {
  CREATE INDEX IF NOT EXISTS subscription_pack_misses_checked ON subscription_pack_misses(checked_at);
  INSERT OR IGNORE INTO migrations VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
  `
+	// One-time index builds and migrations sort large tables. Use a larger
+	// temporary cache only while opening; the steady-state writer stays at the
+	// small memory budget configured above.
+	if _, err = db.Exec(`PRAGMA temp_store=MEMORY; PRAGMA cache_size(-8192)`); err != nil {
+		db.Close()
+		return fail(fmt.Errorf("migration pragmas: %w", err))
+	}
 	if _, err = db.Exec(schema + recordDDL() + nativeSiteIdentitySchema + sourceAccountSchema + originalSubscriptionAliasSchema + originalTransferAliasSchema + transferHistoryMPSchema()); err != nil {
 		db.Close()
 		return fail(fmt.Errorf("schema: %w", err))
@@ -162,7 +170,9 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("download receipt migration: %w", err))
 	}
-	if err = migrateDeletedDirectorySources(context.Background(), db); err != nil {
+	if _, err = runMaintenanceOnce(context.Background(), db, "deleted_directory_sources_v1", func() error {
+		return migrateDeletedDirectorySources(context.Background(), db)
+	}); err != nil {
 		db.Close()
 		return fail(fmt.Errorf("deleted directory source migration: %w", err))
 	}
@@ -174,13 +184,22 @@ func OpenStore(dir string) (*Store, error) {
 		return fail(fmt.Errorf("subscription alias backfill: %w", err))
 	}
 	// Best effort: a slot backfill must never keep the service from starting.
-	if err = backfillAssetSlots(context.Background(), db); err != nil {
+	// Both cleanups are one-time data migrations; keep them out of every later
+	// startup because they scan the full asset and directory-file tables.
+	if _, err = runMaintenanceOnce(context.Background(), db, "asset_slots_backfill_v1", func() error {
+		return backfillAssetSlots(context.Background(), db)
+	}); err != nil {
 		fmt.Fprintf(os.Stderr, "{\"level\":\"WARN\",\"event\":\"asset_slot_backfill_failed\",\"reason\":%q}\n", err.Error())
 	}
-	if dropped, dropErr := dropBlurayStreamObservations(context.Background(), db); dropErr != nil {
-		fmt.Fprintf(os.Stderr, "{\"level\":\"WARN\",\"event\":\"bluray_observation_drop_failed\",\"reason\":%q}\n", dropErr.Error())
-	} else if dropped > 0 {
-		fmt.Fprintf(os.Stderr, "{\"level\":\"INFO\",\"event\":\"bluray_observations_dropped\",\"count\":%d}\n", dropped)
+	var blurayDropped int
+	if _, err = runMaintenanceOnce(context.Background(), db, "bluray_stream_observations_v1", func() error {
+		var dropErr error
+		blurayDropped, dropErr = dropBlurayStreamObservations(context.Background(), db)
+		return dropErr
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "{\"level\":\"WARN\",\"event\":\"bluray_observation_drop_failed\",\"reason\":%q}\n", err.Error())
+	} else if blurayDropped > 0 {
+		fmt.Fprintf(os.Stderr, "{\"level\":\"INFO\",\"event\":\"bluray_observations_dropped\",\"count\":%d}\n", blurayDropped)
 	}
 	if dropped, dropErr := dropDeadReservations(context.Background(), db); dropErr != nil {
 		fmt.Fprintf(os.Stderr, "{\"level\":\"WARN\",\"event\":\"dead_reservation_drop_failed\",\"reason\":%q}\n", dropErr.Error())
@@ -190,6 +209,10 @@ func OpenStore(dir string) (*Store, error) {
 	if err = migrateTransferHistoryMP(context.Background(), db); err != nil {
 		db.Close()
 		return fail(err)
+	}
+	if _, err = db.Exec(`PRAGMA temp_store=FILE; PRAGMA cache_size(-1024)`); err != nil {
+		db.Close()
+		return fail(fmt.Errorf("restore sqlite pragmas: %w", err))
 	}
 	searchReady := transferHistorySearchPrepared(db)
 	if _, err = db.Exec(fileReferenceVersionSchema() + subscriptionWordsSchema + subscriptionDisplayVersionSchema() + navigationListVersionSchema()); err != nil {

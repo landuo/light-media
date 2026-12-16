@@ -217,3 +217,20 @@ func TestDownloadAnnotationsReturnOnlyStateKeys(t *testing.T) {
 		t.Fatalf("annotation states: %v", states)
 	}
 }
+
+func TestCompactDownloadSourceTorrentKeepsOnlyCardFields(t *testing.T) {
+	raw := json.RawMessage(`{"name":"n","title":"t","media":{"title":"m"},"season_episode":"S01E01","left_time":"1分","size":12,"upspeed":"1MB/s","dlspeed":"2MB/s","huge":"drop","description":"drop"}`)
+	out := compactDownloadSourceTorrent(raw)
+	var got map[string]any
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"name", "title", "media", "season_episode", "left_time", "size", "upspeed", "dlspeed"} {
+		if _, ok := got[key]; !ok {
+			t.Fatalf("card source field %s dropped: %s", key, out)
+		}
+	}
+	if _, ok := got["huge"]; ok || len(out) >= len(raw) {
+		t.Fatalf("card source payload was not reduced: %s", out)
+	}
+}

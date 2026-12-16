@@ -96,6 +96,9 @@ func TestOpenStoreDropsOnlyLegacyBlurayStreamObservations(t *testing.T) {
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO transferhistory(src,status,date) VALUES(?,1,?)`, member, now()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.DB.ExecContext(ctx, `DELETE FROM runtime_maintenance WHERE key='bluray_stream_observations_v1'`); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}

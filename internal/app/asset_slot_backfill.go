@@ -103,7 +103,7 @@ func dropDeadReservations(ctx context.Context, db *sql.DB) (int, error) {
 	res, err := db.ExecContext(ctx, `DELETE FROM reservations WHERE intent_id=''
  OR NOT EXISTS(SELECT 1 FROM downloadhistory i WHERE i.uid=reservations.intent_id)
  OR EXISTS(SELECT 1 FROM downloadhistory i WHERE i.uid=reservations.intent_id
-    AND json_extract(i.payload,'$.state') IN ('cancelled','failed'))`)
+    AND i.state IN ('cancelled','failed'))`)
 	if err != nil {
 		return 0, err
 	}

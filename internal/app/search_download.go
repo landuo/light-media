@@ -1829,6 +1829,28 @@ func (a *App) downloadListCompact(ctx context.Context, selector string, limit, o
 
 // The cards describe only visible downloading tasks. The legacy listing still
 // exposes complete intents for callers that use its download review workflow.
+func compactDownloadSourceTorrent(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" {
+		return raw
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return raw
+	}
+	keep := map[string]bool{"name": true, "title": true, "media": true, "season_episode": true, "left_time": true, "size": true, "upspeed": true, "dlspeed": true}
+	out := make(map[string]json.RawMessage, len(keep))
+	for key, value := range fields {
+		if keep[key] {
+			out[key] = value
+		}
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return raw
+	}
+	return encoded
+}
+
 func (a *App) downloadCards(ctx context.Context, selector string) (any, error) {
 	instances, err := a.downloadInstances(ctx, selector)
 	if err != nil {
@@ -1837,9 +1859,13 @@ func (a *App) downloadCards(ctx context.Context, selector string) (any, error) {
 	hashes := []string{}
 	for _, instance := range instances {
 		tasks, _ := instance["tasks"].([]download.Task)
-		for _, task := range tasks {
-			hashes = append(hashes, strings.ToLower(task.Hash))
+		for i := range tasks {
+			// The card view only reads these source fields. Do not ship the full
+			// plugin torrent document for every task on every page poll.
+			tasks[i].SourceTorrent = compactDownloadSourceTorrent(tasks[i].SourceTorrent)
+			hashes = append(hashes, strings.ToLower(tasks[i].Hash))
 		}
+		instance["tasks"] = tasks
 	}
 	records := []json.RawMessage{}
 	if len(hashes) > 0 {
@@ -2489,6 +2515,6 @@ func (a *App) saveIntentProgress(ctx context.Context, key string, t download.Tas
 }
 
 func (a *App) saveIntentError(ctx context.Context, key, message string) error {
-	_, e := a.Store.DB.ExecContext(ctx, `UPDATE downloadhistory SET payload=json_set(payload,'$.error',?,'$.updated_at',?),updated_at=? WHERE uid=? AND json_extract(payload,'$.state') NOT IN ('imported','cancelled')`, message, now(), now(), key)
+	_, e := a.Store.DB.ExecContext(ctx, `UPDATE downloadhistory SET payload=json_set(payload,'$.error',?,'$.updated_at',?),updated_at=? WHERE uid=? AND state NOT IN ('imported','cancelled')`, message, now(), now(), key)
 	return e
 }

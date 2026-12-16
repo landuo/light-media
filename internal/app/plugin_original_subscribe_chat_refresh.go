@@ -176,7 +176,7 @@ func (a *App) originalChatRefreshSubscriptions(ctx context.Context) error {
 
 func (a *App) originalChatLatestSubscriptions(ctx context.Context) ([]Subscription, error) {
 	rows, err := a.Store.DB.QueryContext(ctx, `SELECT payload FROM subscribe WHERE 1=1
-		AND json_extract(payload,'$.state') IN ('active','paused') ORDER BY uid`)
+		AND state IN ('active','paused') ORDER BY uid`)
 	if err != nil {
 		return nil, err
 	}

@@ -40,11 +40,16 @@ func migrateTransferHistoryMP(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='transfer_history_current'`).Scan(&exists); err != nil {
 		return err
 	}
-	var count int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`).Scan(&count); err != nil {
-		return err
+	if exists > 0 {
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`).Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			exists = 0
+		}
 	}
-	if exists > 0 && count == 0 {
+	if exists > 0 {
 		rows, err := db.QueryContext(ctx, `SELECT plan_id,file_id,plan_json,file_json,status,updated_at,source_path,target_path FROM transfer_history_current WHERE status!='pending' ORDER BY updated_at`)
 		if err != nil {
 			return err
