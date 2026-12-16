@@ -63,7 +63,7 @@ func (a *App) sourceRemoveOriginalPlugin(ctx context.Context, instance string) e
 			revoke()
 			cancel()
 			if err != nil {
-				a.log("ERROR", "plugins", "stop_method_failed", "插件停止方法失败", "", "")
+				a.logStructured("ERROR", "plugins", "stop_method_failed", "停止插件", pluginLogTarget(p.manifest.Name, p.manifest.PluginID, p.installation.InstanceID), logResultFailed, a.clean(err.Error()), "", "")
 				break
 			}
 		}

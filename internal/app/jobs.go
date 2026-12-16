@@ -388,7 +388,9 @@ func (a *App) runClaimedJob(ctx context.Context, j Job) {
 	if j.importRun != nil {
 		defer j.importRun.release()
 	}
-	a.event(ctx, j, "INFO", j.Kind, "started", jobActionLabel(j.Kind)+"：开始执行")
+	meta := a.jobLogMeta(ctx, j)
+	ctx = withJobLogMeta(ctx, meta)
+	a.eventResult(ctx, j, "INFO", j.Kind, "started", logResultStarted, "")
 	e := a.safeRun(a.traceContext(ctx, j.WorkflowID, j.ID, j.RequestID), j)
 	if ctx.Err() != nil {
 		return
@@ -433,8 +435,9 @@ func (a *App) runClaimedJob(ctx context.Context, j Job) {
 		a.notifyFailed(ctx, j, message)
 	}
 	if changed {
-		level, event, description := jobCompletionLog(j, state, code, message)
-		a.log(level, j.Kind, event, description, j.WorkflowID, j.ID)
+		level, event, result, detail := jobCompletionFields(j, state, code, message)
+		description := composeLogMessage(meta.Action, meta.Target, result, detail)
+		a.writeLog(a.logEntry(level, j.Kind, event, description, meta.Action, meta.Target, result, detail, j.WorkflowID, j.ID, nil))
 	}
 }
 

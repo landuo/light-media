@@ -434,7 +434,7 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 				e = nil
 				probeElapsed = elapsed
 				fallbackResult, _ = json.Marshal(sourceUserDataFromStats(s, stats))
-				a.log("INFO", "site", "userdata_native_fallback", "站点 "+s.Name+" 的原版登录判定失败，已使用内置解析读取账户数据", "", "")
+				a.logStructured("INFO", "site", "userdata_native_fallback", "读取站点账户数据", logTargetName(s.Name), logResultSuccess, "原版登录判定失败，已使用内置解析读取账户数据", "", "")
 			}
 		}
 	} else {
@@ -558,7 +558,13 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	if newStandardRefresh {
 		a.emitStandardSiteRefreshed(ctx, key)
 	}
-	a.log("INFO", "site", "userdata_refreshed", "站点用户数据刷新完成："+snapshot.Connection.Status, "", "")
+	level, result, detail := "INFO", logResultSuccess, ""
+	if snapshot.Connection.Status == "failed" {
+		level, result, detail = "WARN", logResultFailed, snapshot.Connection.Error
+	} else if snapshot.Connection.Status != "" && snapshot.Connection.Status != "ok" {
+		result = snapshot.Connection.Status
+	}
+	a.logStructuredExtra(level, "site", "userdata_refreshed", "刷新站点用户数据", logTargetName(s.Name), result, detail, "", "", map[string]any{"duration_ms": snapshot.Connection.DurationMS})
 	return snapshot, nil
 }
 

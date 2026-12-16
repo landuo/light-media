@@ -36,6 +36,31 @@ function logDetails(entry: Record<string, any>) {
   if (entry.request_id) parts.push(`请求 ${entry.request_id}`);
   return parts.join(' · ');
 }
+function logLevelLabel(level: any) {
+  return (
+    {
+      DEBUG: '调试',
+      INFO: '信息',
+      WARN: '警告',
+      WARNING: '警告',
+      ERROR: '错误',
+      CRITICAL: '严重',
+    }[String(level || '').toUpperCase()] || String(level || '')
+  );
+}
+function logFacts(entry: Record<string, any>) {
+  const message = String(entry.message || '');
+  const facts: { label: string; value: string }[] = [];
+  const add = (label: string, value: any) => {
+    const text = String(value ?? '').trim();
+    if (text && !message.includes(text)) facts.push({ label, value: text });
+  };
+  add('操作', entry.action);
+  add('对象', entry.target);
+  add('结果', entry.result);
+  add('详情', entry.detail);
+  return facts;
+}
 const props = defineProps<{ view: string; initialJob?: string }>(),
   data = ref<any>(null),
   loading = ref(false),
@@ -1090,7 +1115,7 @@ onUnmounted(() => {
           label="模块"
         /><VTextField v-model="logJob" placeholder="精确关联任务" label="任务 ID" /><VTextField
           v-model="logQuery"
-          placeholder="日志内容、请求或流程 ID"
+          placeholder="日志内容、操作、对象、结果、请求或流程 ID"
           label="关键词 / 请求 ID"
         /><VTextField v-model="logFrom" type="datetime-local" label="开始时间" /><VTextField
           v-model="logTo"
@@ -1139,10 +1164,15 @@ onUnmounted(() => {
         :class="['log-line', String(entry.level).toLowerCase()]"
       >
         <time>{{ date(entry.time) }}</time
-        ><b>{{ entry.level }}</b
-        ><span class="log-module">{{ entry.module }}</span>
-        <span>
-          {{ entry.message || entry.event }}
+        ><b :title="entry.level">{{ logLevelLabel(entry.level) }}</b
+        ><span class="log-module">{{ entry.module_label || entry.module }}</span>
+        <span class="log-body">
+          <span class="log-message">{{ entry.message || entry.event }}</span>
+          <small v-if="logFacts(entry).length" class="log-facts">
+            <span v-for="fact in logFacts(entry)" :key="fact.label"
+              >{{ fact.label }}：{{ fact.value }}</span
+            ></small
+          >
           <small>{{ logDetails(entry) }}</small>
         </span>
       </div>
@@ -1546,6 +1576,12 @@ onUnmounted(() => {
   font-size: 12px;
   margin-top: 3px;
   line-height: 1.8;
+}
+.log-line .log-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  color: var(--accent);
 }
 .log-line.warn > b {
   color: var(--warning);

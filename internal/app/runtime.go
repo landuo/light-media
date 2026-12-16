@@ -701,7 +701,7 @@ func (a *App) persistSettingsWithEffect(ctx context.Context, c Settings, effect 
 	a.reloadInitializedOriginalSourceConnections(ctx, previous.Downloaders, c.Downloaders)
 	a.emitStandardSiteDeletions(ctx, previous, c)
 	a.emitStandardPluginSettingsChanged(ctx, previous, a.Settings())
-	a.log("INFO", "settings", "updated", "连接和路径设置已更新", "", "")
+	a.logStructured("INFO", "settings", "updated", "保存系统设置", "", logResultSuccess, "连接和路径设置已更新", "", "")
 	return nil
 }
 
@@ -816,15 +816,67 @@ func (a *App) log(level, module, event, message, workflow, job string) {
 	entry := map[string]any{"time": now(), "id": id("log_"), "level": level, "module": module, "event": event, "message": message, "app_version": appVersion, "workflow_id": workflow, "job_id": job}
 	a.writeLog(entry)
 }
+func (a *App) logEntry(level, module, event, message, action, target, result, detail, workflow, job string, extra map[string]any) map[string]any {
+	entry := map[string]any{"time": now(), "id": id("log_"), "level": level, "module": module, "event": event, "message": message, "app_version": appVersion, "workflow_id": workflow, "job_id": job}
+	if action != "" {
+		entry["action"] = action
+	}
+	if target != "" {
+		entry["target"] = target
+	}
+	if result != "" {
+		entry["result"] = result
+	}
+	if detail != "" {
+		entry["detail"] = detail
+	}
+	for k, v := range extra {
+		entry[k] = v
+	}
+	return entry
+}
+func (a *App) logStructuredExtra(level, module, event, action, target, result, detail, workflow, job string, extra map[string]any) {
+	message := composeLogMessage(action, target, result, detail)
+	a.writeLog(a.logEntry(level, module, event, message, action, target, result, detail, workflow, job, extra))
+}
+func (a *App) logStructured(level, module, event, action, target, result, detail, workflow, job string) {
+	a.logStructuredExtra(level, module, event, action, target, result, detail, workflow, job, nil)
+}
 func (a *App) writeLog(entry map[string]any) {
 	if a.logs != nil {
 		a.logs.enqueue(entry)
 	}
 }
-func (a *App) event(ctx context.Context, j Job, level, module, event, message string) {
-	message = a.clean(message)
+func (a *App) recordJobEvent(ctx context.Context, j Job, level, module, event, message, action, target, result, detail string) {
 	_, _ = a.Store.DB.ExecContext(ctx, `INSERT INTO events(time,workflow_id,job_id,level,module,event,message) VALUES(?,?,?,?,?,?,?)`, now(), j.WorkflowID, j.ID, level, module, event, message)
-	a.log(level, module, event, message, j.WorkflowID, j.ID)
+	a.writeLog(a.logEntry(level, module, event, message, action, target, result, detail, j.WorkflowID, j.ID, nil))
+}
+func (a *App) event(ctx context.Context, j Job, level, module, event, message string) {
+	meta := jobLogMetaFromContext(ctx)
+	action := logEventAction(module, event, meta.Action)
+	if action == "" {
+		action = jobActionLabel(j.Kind)
+	}
+	target := meta.Target
+	message = logHumanizeMessage(message)
+	if target != "" && !strings.Contains(message, target) {
+		message = prefixLogTarget(action, target, message)
+	}
+	message = a.clean(message)
+	a.recordJobEvent(ctx, j, level, module, event, message, action, target, "", "")
+}
+
+// eventResult writes a job event whose operation/outcome is known by the
+// caller. The event message and the structured application log share the
+// exact same sentence.
+func (a *App) eventResult(ctx context.Context, j Job, level, module, event, result, detail string) {
+	meta := jobLogMetaFromContext(ctx)
+	action := logEventAction(module, event, meta.Action)
+	if action == "" {
+		action = jobActionLabel(j.Kind)
+	}
+	message := a.clean(composeLogMessage(action, meta.Target, result, detail))
+	a.recordJobEvent(ctx, j, level, module, event, message, action, meta.Target, result, detail)
 }
 
 // Kept for internal callers; HTTP uses the explicit cursor/coverage response.

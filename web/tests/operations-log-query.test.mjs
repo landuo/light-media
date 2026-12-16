@@ -139,3 +139,27 @@ test('old page returning after new query completion cannot corrupt rows cursor o
   assert.equal(h.app.logGap.value, '');
   assert.equal(h.app.loading.value, false);
 });
+test('structured log facts only supplement parts missing from the message', (t) => {
+  const { app } = mount(t);
+  assert.deepEqual(
+    app.logFacts({
+      message: '检查订阅「测试剧」：成功',
+      action: '检查订阅',
+      target: '测试剧',
+      result: '成功',
+    }),
+    [],
+  );
+  assert.deepEqual(
+    app.logFacts({
+      message: '站点协议或页面结构已变化',
+      action: '搜索站点资源',
+      result: '失败',
+    }),
+    [
+      { label: '操作', value: '搜索站点资源' },
+      { label: '结果', value: '失败' },
+    ],
+  );
+  assert.match(String(app.logLevelLabel('WARN')), /警告/);
+});

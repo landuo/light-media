@@ -76,7 +76,7 @@ func (a *App) searchResources(ctx context.Context, in SearchRequest) (SearchOutp
 	if err != nil {
 		return out, err
 	}
-	a.log("INFO", "sites", "keyword_search_completed", "关键词搜索完成，按 MoviePilot 资源搜索语义返回全部站点结果；影视身份由下载与整理流程单独识别", out.WorkflowID, "")
+	a.logStructured("INFO", "sites", "keyword_search_completed", "按关键词搜索资源", "", logResultSuccess, "返回全部已配置站点结果；影视身份由下载与整理流程单独识别", out.WorkflowID, "")
 	return out, nil
 }
 

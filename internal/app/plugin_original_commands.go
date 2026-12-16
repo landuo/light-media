@@ -53,9 +53,10 @@ func (a *App) initOriginalPluginCommands(requested ...string) {
 			if !slices.Contains(object.manifest.Methods, "get_command") {
 				continue
 			}
+			target := pluginLogTarget(object.manifest.Name, object.manifest.PluginID, instance)
 			enabled, err := object.getState(context.Background())
 			if err != nil {
-				a.log("ERROR", "plugins", "commands_failed", "读取插件状态失败", "", "")
+				a.logStructured("ERROR", "plugins", "commands_failed", "加载插件命令", target, logResultFailed, "读取插件状态失败："+a.clean(err.Error()), "", "")
 				continue
 			}
 			if !enabled {
@@ -63,7 +64,7 @@ func (a *App) initOriginalPluginCommands(requested ...string) {
 			}
 			rows, err := object.getCommands(context.Background())
 			if err != nil {
-				a.log("ERROR", "plugins", "commands_failed", "读取插件命令失败", "", "")
+				a.logStructured("ERROR", "plugins", "commands_failed", "加载插件命令", target, logResultFailed, "读取插件命令失败："+a.clean(err.Error()), "", "")
 				continue
 			}
 			for _, row := range rows {

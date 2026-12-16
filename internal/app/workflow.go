@@ -36,15 +36,15 @@ func (a *App) logSite(s SiteStatus, wf string) {
 			break
 		}
 	}
-	result := map[string]string{"ok": "完成", "empty": "未找到资源", "failed": "失败", "timeout": "超时", "cancelled": "已停止", "partial": "返回部分结果"}[s.Status]
+	result := map[string]string{"ok": logResultSuccess, "empty": "无结果", "failed": logResultFailed, "timeout": logResultTimeout, "cancelled": logResultCancelled, "partial": logResultPartial}[s.Status]
 	if result == "" {
 		result = s.Status
 	}
-	message := fmt.Sprintf("搜索站点「%s」%s，找到 %d 个候选资源", name, result, s.Count)
+	detail := fmt.Sprintf("找到 %d 个候选资源", s.Count)
 	if s.Message != "" {
-		message += "。" + s.Message
+		detail += "，" + logHumanizeMessage(s.Message)
 	}
-	a.writeLog(map[string]any{"id": id("log_"), "time": now(), "level": level, "module": "sites", "event": "search_result", "message": message, "duration_ms": s.ElapsedMS, "site_id": s.ID, "workflow_id": wf})
+	a.logStructuredExtra(level, "sites", "search_result", "搜索站点资源", logTargetName(name), result, detail, wf, "", map[string]any{"duration_ms": s.ElapsedMS, "site_id": s.ID})
 }
 
 type decisionCandidate struct {
@@ -82,5 +82,5 @@ func (a *App) saveDecision(ctx context.Context, out SearchOutput, m catalog.Medi
 			accepted++
 		}
 	}
-	a.log("INFO", "decision", "evaluated", fmt.Sprintf("筛选%d个候选，%d个可选；逐项原因已保存", len(candidates), accepted), out.WorkflowID, "")
+	a.logStructured("INFO", "decision", "evaluated", "筛选资源候选", logTargetName(m.Title), logResultSuccess, fmt.Sprintf("筛选 %d 个候选，%d 个可选；逐项原因已保存", len(candidates), accepted), out.WorkflowID, "")
 }

@@ -6,6 +6,35 @@ import (
 	"fmt"
 )
 
+// jobCompletionFields is the structured form of jobCompletionLog. Keeping the
+// operation/outcome separate from the sentence lets the event and log writer
+// share the same wording and lets callers attach the job target.
+func jobCompletionFields(j Job, state, code, reason string) (level, event, result, detail string) {
+	level, event = "INFO", "completed"
+	result, detail = logResultSuccess, ""
+	switch state {
+	case "cancelled":
+		event = code
+		result, detail = logResultCancelled, reason
+	case "waiting_paused":
+		event = code
+		result, detail = "等待自动化恢复", reason
+	case "queued", "retry_wait":
+		level = "WARN"
+		if code == "PLUGIN_REFRESH_PENDING" {
+			level = "DEBUG"
+		}
+		event = code
+		result, detail = "重新排队", reason
+	case "succeeded":
+	default:
+		level = "ERROR"
+		event = code
+		result, detail = logResultFailed, reason
+	}
+	return
+}
+
 func jobCompletionLog(j Job, state, code, reason string) (level, event, message string) {
 	action := jobActionLabel(j.Kind)
 	switch state {
@@ -50,8 +79,14 @@ func (a *App) finishJob(ctx context.Context, j Job, state, code, message string,
 			return false, e
 		}
 	}
-	level, event, description := jobCompletionLog(j, state, code, message)
-	if _, e = tx.ExecContext(ctx, `INSERT INTO events(time,workflow_id,job_id,level,module,event,message) VALUES(?,?,?,?,?,?,?)`, now(), j.WorkflowID, j.ID, level, j.Kind, event, description); e != nil {
+	meta := jobLogMetaFromContext(ctx)
+	action := meta.Action
+	if action == "" {
+		action = jobActionLabel(j.Kind)
+	}
+	logLevel, logEvent, logResult, logDetail := jobCompletionFields(j, state, code, message)
+	description := composeLogMessage(action, meta.Target, logResult, logDetail)
+	if _, e = tx.ExecContext(ctx, `INSERT INTO events(time,workflow_id,job_id,level,module,event,message) VALUES(?,?,?,?,?,?,?)`, now(), j.WorkflowID, j.ID, logLevel, j.Kind, logEvent, description); e != nil {
 		return false, e
 	}
 	if state == "failed" {

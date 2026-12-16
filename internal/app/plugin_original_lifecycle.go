@@ -323,10 +323,10 @@ func (a *App) stopOriginalPluginObject(ctx context.Context, instance string) err
 		}
 	} else {
 		if err := object.stopOriginalMethods(stopCtx); err != nil {
-			a.log("ERROR", "plugins", "stop_method_failed", "插件停止方法失败", "", "")
+			a.logStructured("ERROR", "plugins", "stop_method_failed", "停止插件", pluginLogTarget(object.manifest.Name, object.manifest.PluginID, instance), logResultFailed, a.clean(err.Error()), "", "")
 		}
 		if err := object.stopSession(stopCtx); err != nil {
-			a.log("ERROR", "plugins", "stop_failed", "插件停止方法失败", "", "")
+			a.logStructured("ERROR", "plugins", "stop_failed", "停止插件", pluginLogTarget(object.manifest.Name, object.manifest.PluginID, instance), logResultFailed, a.clean(err.Error()), "", "")
 		}
 	}
 	a.pluginOriginalRunningMu.Lock()
@@ -351,9 +351,10 @@ func (a *App) registerOriginalPluginAPIs(instance string) {
 	a.pluginRegisteredAPIs.Delete(instance)
 	if loaded, ok := a.pluginRunningInstances.Load(instance); ok {
 		object := loaded.(*originalPluginInstance)
+		target := pluginLogTarget(object.manifest.Name, object.manifest.PluginID, instance)
 		apis, err := object.getAPIs(context.Background())
 		if err != nil {
-			a.log("ERROR", "plugins", "register_apis_failed", "读取插件API失败", "", "")
+			a.logStructured("ERROR", "plugins", "register_apis_failed", "加载插件 API", target, logResultFailed, "读取插件 API 失败："+a.clean(err.Error()), "", "")
 			return
 		}
 		// Route declarations are data, not a grant of native host capabilities.
@@ -369,7 +370,7 @@ func (a *App) registerOriginalPluginAPIs(instance string) {
 			candidate := declaration
 			candidate.APIs = append(append([]plugins.HTTPAPI(nil), declaration.APIs...), api)
 			if err := candidate.Validate(); err != nil {
-				a.log("ERROR", "plugins", "register_apis_failed", "插件API声明无效，已跳过该接口", "", "")
+				a.logStructured("ERROR", "plugins", "register_apis_failed", "加载插件 API", target, logResultFailed, "API 声明无效，已跳过该接口", "", "")
 				continue
 			}
 			declaration.APIs = candidate.APIs

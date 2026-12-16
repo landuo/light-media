@@ -74,7 +74,7 @@ func (a *App) requestLogged(next http.Handler) http.Handler {
 		if r.Method != "GET" && status < 400 && module != "auth" && module != "logs" && module != "frontend-errors" {
 			a.auditRequest(r.Context(), method+"."+module, capture.Header().Get("X-Request-ID"), status)
 		}
-		entry := map[string]any{"id": id("log_"), "time": now(), "level": level, "module": "http." + module, "event": "request_completed", "message": requestLogOutcome(action, status), "request_id": capture.Header().Get("X-Request-ID"), "method": method, "http_status": status, "duration_ms": time.Since(start).Milliseconds(), "app_version": appVersion}
+		entry := map[string]any{"id": id("log_"), "time": now(), "level": level, "module": "http." + module, "event": "request_completed", "message": requestLogOutcome(action, status), "action": action, "result": logHTTPResult(status), "request_id": capture.Header().Get("X-Request-ID"), "method": method, "http_status": status, "duration_ms": time.Since(start).Milliseconds(), "app_version": appVersion}
 		if capture.errorCode != "" {
 			entry["error_code"] = capture.errorCode
 		}

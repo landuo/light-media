@@ -200,13 +200,15 @@ func requestLogOutcome(action string, status int) string {
 	case status == 403:
 		return action + "：请求被拒绝"
 	case status == 404:
-		return action + "：未找到请求的资源"
+		return action + "：未找到资源"
 	case status >= 400:
 		return action + "：请求失败"
-	case status >= 300 && status != http.StatusNotModified:
-		return action + "：服务器返回重定向"
+	case status == http.StatusNotModified:
+		return action + "：内容未修改"
+	case status >= 300:
+		return action + "：已重定向"
 	default:
-		return action + "：已响应"
+		return action + "：成功"
 	}
 }
 
@@ -254,6 +256,7 @@ func describeApplicationLog(entry map[string]any) {
 		}
 		entry["message"] = jobActionLabel(module) + stage
 	}
+	decorateApplicationLog(entry)
 }
 
 var externalActionLabels = map[string]string{

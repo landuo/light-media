@@ -192,7 +192,7 @@ func logMatches(v map[string]any, q map[string]string) bool {
 	if q["q"] != "" {
 		found := false
 		needle := strings.ToLower(q["q"])
-		for _, key := range []string{"message", "request_id", "workflow_id", "job_id", "error_code"} {
+		for _, key := range []string{"message", "action", "target", "result", "detail", "module_label", "request_id", "workflow_id", "job_id", "error_code"} {
 			if strings.Contains(strings.ToLower(fmt.Sprint(v[key])), needle) {
 				found = true
 				break

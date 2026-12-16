@@ -315,7 +315,7 @@ func (a *App) originalSubmitResource(ctx context.Context, scope originalBaseCall
 		_, err := pending.Wait()
 		revoke()
 		if err != nil {
-			a.log("ERROR", "plugins", "submitted_method_failed", "插件后台方法执行失败", "", "")
+			a.logStructured("ERROR", "plugins", "submitted_method_failed", "执行插件后台方法", pluginLogTarget(p.manifest.Name, p.manifest.PluginID, p.installation.InstanceID), logResultFailed, a.clean(err.Error()), "", "")
 		}
 		p.releaseOriginalSubmission(lease)
 	}()

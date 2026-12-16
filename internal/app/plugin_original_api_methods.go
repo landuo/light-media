@@ -19,8 +19,9 @@ func (p *originalPluginInstance) getAPIs(ctx context.Context) ([]plugins.HTTPAPI
 	if err := p.readSession(ctx, "get_api", &raw); err != nil {
 		return nil, err
 	}
+	target := pluginLogTarget(p.manifest.Name, p.manifest.PluginID, p.installation.InstanceID)
 	return decodeOriginalPluginAPIs(raw, func() {
-		p.app.log("ERROR", "plugins", "register_apis_failed", "插件API字段类型无效，已跳过该接口", "", "")
+		p.app.logStructured("ERROR", "plugins", "register_apis_failed", "加载插件 API", target, logResultFailed, "API 字段类型无效，已跳过该接口", "", "")
 	})
 }
 

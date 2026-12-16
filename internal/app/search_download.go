@@ -375,7 +375,12 @@ func (a *App) search(ctx context.Context, in SearchRequest, auto bool) (SearchOu
 		status := a.searchStatus(siteCtx, s.ID, len(result.Resources), err, successfulQueries)
 		found := siteSearchOutput{status: status, candidates: []Candidate{}}
 		if err != nil {
-			a.log("WARN", "sites", "search_failed", status.Message, out.WorkflowID, "")
+			result := logResultFailed
+			if status.Status == "timeout" || strings.Contains(status.Message, "超时") {
+				result = logResultTimeout
+			}
+			detail := logHumanizeMessage(status.Message)
+			a.logStructured("WARN", "sites", "search_failed", "搜索站点资源", logTargetName(s.Name), result, detail, out.WorkflowID, "")
 		}
 		if successfulQueries > 0 || len(result.Resources) > 0 {
 			for _, r := range result.Resources {
@@ -386,9 +391,9 @@ func (a *App) search(ctx context.Context, in SearchRequest, auto bool) (SearchOu
 				found.candidates = append(found.candidates, Candidate{Resource: r, Accepted: d.Accepted, Reasons: d.Reasons, Season: d.Season, Episodes: d.Episodes, NeedsConfirmation: d.NeedsConfirmation})
 			}
 			if err := a.cacheSearchResources(ctx, result.Resources, queries, in.Page, mediaKey(t.Media)); err != nil && ctx.Err() == nil {
-				a.log("WARN", "sites", "search_cache_failed", "搜索结果已返回，但预览检索记录保存失败", out.WorkflowID, "")
+				a.logStructured("WARN", "sites", "search_cache_failed", "保存搜索缓存", logTargetName(s.Name), logResultFailed, "搜索结果已返回，但预览检索记录保存失败", out.WorkflowID, "")
 			}
-			a.log("INFO", "sites", "search_completed", fmt.Sprintf("站点 %s 返回 %d 个资源，耗时 %dms", s.Name, len(result.Resources), time.Since(start).Milliseconds()), out.WorkflowID, "")
+			a.logStructuredExtra("INFO", "sites", "search_completed", "搜索站点资源", logTargetName(s.Name), logResultSuccess, fmt.Sprintf("返回 %d 个资源", len(result.Resources)), out.WorkflowID, "", map[string]any{"duration_ms": time.Since(start).Milliseconds()})
 		}
 		return found
 	})

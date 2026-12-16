@@ -556,7 +556,7 @@ func (a *App) saveSubscription(ctx context.Context, key string, in SubscriptionR
 			a.log("ERROR", "plugins", "subscription_event_snapshot_failed", "订阅已保存，但插件事件快照无法核对", "", "")
 		}
 	}
-	a.log("INFO", "subscriptions", "saved", "订阅与更新周期已保存", "", "")
+	a.logStructured("INFO", "subscriptions", "saved", "保存订阅", logTargetName(jobMediaSubject(s.Media, s.Season, nil)), logResultSuccess, "订阅与更新周期已保存", "", "")
 	return s, nil
 }
 
