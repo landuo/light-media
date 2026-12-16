@@ -36,10 +36,11 @@ func nativeAccountStampSchema() string {
 }
 
 type nativeAccountEntry struct {
-	key   string
-	stamp string
-	rows  []accountObservation
-	size  int
+	key     string
+	stamp   string
+	rows    []accountObservation
+	domains []string
+	size    int
 }
 type nativeAccountCache struct {
 	mu      sync.Mutex
@@ -57,11 +58,22 @@ func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteC
 	c.mu.Lock()
 	cached, ok := c.entries[site.ID]
 	hit := ok && cached.key == siteKey && cached.stamp == stamp
+	var knownDomains []string
+	if ok && cached.key == siteKey && len(cached.domains) > 0 {
+		knownDomains = cached.domains
+	}
 	c.mu.Unlock()
 	if hit {
 		return cached.rows, nil
 	}
-	view, err := a.readSiteAccountViewTx(ctx, tx, []SiteConfig{site}, siteAccountViewScope{})
+	scope := siteAccountViewScope{}
+	if len(knownDomains) > 0 {
+		scope.latestDomains = make(map[string]bool, len(knownDomains))
+		for _, domain := range knownDomains {
+			scope.latestDomains[domain] = true
+		}
+	}
+	view, err := a.readSiteAccountViewTx(ctx, tx, []SiteConfig{site}, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -90,8 +102,21 @@ func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteC
 		c.entries = make(map[string]nativeAccountEntry)
 		c.bytes = 0
 	}
+	domainsSet := map[string]bool{}
+	for _, domain := range knownDomains {
+		domainsSet[domain] = true
+	}
+	for _, row := range view.Rows {
+		if row.Header.Domain != "" {
+			domainsSet[row.Header.Domain] = true
+		}
+	}
+	domains := make([]string, 0, len(domainsSet))
+	for domain := range domainsSet {
+		domains = append(domains, domain)
+	}
 	c.bytes += len(encoded) - c.entries[site.ID].size
-	c.entries[site.ID] = nativeAccountEntry{key: siteKey, stamp: stamp, rows: rows, size: len(encoded)}
+	c.entries[site.ID] = nativeAccountEntry{key: siteKey, stamp: stamp, rows: rows, domains: domains, size: len(encoded)}
 	return rows, nil
 }
 

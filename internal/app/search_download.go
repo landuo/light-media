@@ -1758,6 +1758,43 @@ func (a *App) downloadList(ctx context.Context, selector string, limit, offset i
 // downloadListCompact returns only the fields used by the operations table and
 // omits the large plugin source_torrent documents. The legacy full listing
 // remains for callers that need the complete intent and native records.
+// downloadAnnotations returns the minimal fields the resource pages use to
+// mark an already requested resource. It avoids sending full intents and
+// plugin task documents just to build a site/resource state map.
+func (a *App) downloadAnnotations(ctx context.Context) (any, error) {
+	items := []map[string]any{}
+	for _, kind := range []string{"intent", "native_download"} {
+		rows, err := a.Store.reader().QueryContext(ctx, `SELECT json_object(
+			'site_id',json_extract(payload,'$.site_id'),
+			'resource_id',json_extract(payload,'$.resource_id'),
+			'state',json_extract(payload,'$.state')
+		) FROM downloadhistory INDEXED BY download_list
+		WHERE record_kind=? ORDER BY updated_at DESC,uid LIMIT 200`, kind)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var raw []byte
+			var item map[string]any
+			if err = rows.Scan(&raw); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if err = json.Unmarshal(raw, &item); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			items = append(items, item)
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return map[string]any{"items": items}, nil
+}
+
 func (a *App) downloadListCompact(ctx context.Context, selector string, limit, offset int) (any, error) {
 	if offset < 0 {
 		offset = 0

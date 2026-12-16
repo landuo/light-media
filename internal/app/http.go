@@ -649,6 +649,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if e == nil {
 			out, e = a.confirmDownload(ctx, in.PreviewID, in.AcceptExtra)
 		}
+	case p == "downloads/annotations" && method == "GET":
+		out, e = a.downloadAnnotations(ctx)
 	case p == "downloads" && method == "GET" && r.URL.Query().Get("view") == "cards":
 		out, e = a.downloadCards(ctx, r.URL.Query().Get("downloader_id"))
 	case p == "downloads" && method == "GET" && r.URL.Query().Get("view") == "compact":

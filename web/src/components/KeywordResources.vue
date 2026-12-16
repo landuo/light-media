@@ -118,9 +118,9 @@ function selectAll() {
 }
 async function loadDownloads() {
   try {
-    const r = await api('/downloads');
+    const r = await api('/downloads/annotations');
     downloaded.value = Object.fromEntries(
-      (Array.isArray(r) ? r : [...(r.intents || r.items || []), ...(r.native_downloads || [])])
+      (Array.isArray(r) ? r : (r.items || []))
         .filter((i: any) => !['failed', 'cancelled'].includes(i.state))
         .map((i: any) => [i.site_id + ':' + i.resource_id, i.state]),
     );

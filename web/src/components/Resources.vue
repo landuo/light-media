@@ -162,10 +162,8 @@ async function loadMappings() {
 }
 async function loadDownloads() {
   try {
-    const r = await api('/downloads'),
-      items = Array.isArray(r)
-        ? r
-        : [...(r?.intents || r?.items || []), ...(r?.native_downloads || [])];
+    const r = await api('/downloads/annotations'),
+      items = Array.isArray(r) ? r : (r?.items || []);
     downloaded.value = Object.fromEntries(
       items
         .filter((i: any) => !['cancelled', 'failed'].includes(i.state))

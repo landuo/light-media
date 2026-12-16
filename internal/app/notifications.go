@@ -174,7 +174,7 @@ func (a *App) auditRequest(ctx context.Context, operation, request string, statu
 	_ = a.Store.Put(ctx, "audit", key, requestAuditRecord(operation, request, status))
 }
 func (a *App) decisionRecords(ctx context.Context, wf string) ([]json.RawMessage, error) {
-	rows, e := a.Store.reader().QueryContext(ctx, `SELECT payload FROM decision_log WHERE json_extract(payload,'$.workflow_id')=? ORDER BY updated_at LIMIT 10`, wf)
+	rows, e := a.Store.reader().QueryContext(ctx, `SELECT payload FROM decision_log WHERE workflow_id=? ORDER BY updated_at LIMIT 10`, wf)
 	if e != nil {
 		return nil, e
 	}

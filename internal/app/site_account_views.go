@@ -22,8 +22,9 @@ type siteAccountView struct {
 }
 
 type siteAccountViewScope struct {
-	latestOnly bool
-	day        string
+	latestOnly    bool
+	day           string
+	latestDomains map[string]bool
 }
 
 // A site's daily statistics form one series per site and domain, matching the
@@ -186,7 +187,7 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 		if scope.day != "" {
 			query = `SELECT id,rowid,payload FROM site_statistic_event WHERE id=?`
 			args = []any{prefix + scope.day}
-		} else if scope.latestOnly {
+		} else if scope.latestOnly || scope.latestDomains != nil {
 			// The key ends with a YYYY-MM-DD day. Read newest first so the most
 			// recent good observation bounds how much history we must decrypt.
 			query += " DESC"
@@ -196,6 +197,8 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 			return v, err
 		}
 		oldestKey := prefix + latestGoodDay[site.ID]
+		seenGood := map[string]bool{}
+		remainingDomains := len(scope.latestDomains)
 		for rows.Next() {
 			var key string
 			var order int64
@@ -226,6 +229,13 @@ func (a *App) readSiteAccountViewTx(ctx context.Context, tx *sql.Tx, sites []Sit
 				continue
 			}
 			appendNative(&s, data, order)
+			if scope.latestDomains != nil && data.Error == "" && scope.latestDomains[data.Domain] && !seenGood[data.Domain] {
+				seenGood[data.Domain] = true
+				remainingDomains--
+				if remainingDomains == 0 {
+					break
+				}
+			}
 			if scope.latestOnly && v.Rows[first[key]].Header.Good {
 				oldestKey = key
 			}

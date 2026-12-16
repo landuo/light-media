@@ -191,3 +191,29 @@ func TestDownloadListCompactOmitsSourceTorrentAndNativeRecords(t *testing.T) {
 		t.Fatalf("compact tasks: %+v", tasks)
 	}
 }
+
+func TestDownloadAnnotationsReturnOnlyStateKeys(t *testing.T) {
+	a, _, _ := importTestApp(t)
+	ctx := context.Background()
+	if err := a.Store.Put(ctx, "intent", "annot-intent", Intent{ID: "annot-intent", SiteID: "site-a", ResourceID: "resource-a", State: "downloading"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.Put(ctx, "native_download", "annot-native", NativeDownload{ID: "annot-native", SiteID: "site-b", ResourceID: "resource-b", State: "accepted"}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := a.downloadAnnotations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := result.(map[string]any)["items"].([]map[string]any)
+	if len(items) != 2 {
+		t.Fatalf("annotation items: %v", items)
+	}
+	states := map[string]string{}
+	for _, item := range items {
+		states[item["site_id"].(string)+":"+item["resource_id"].(string)] = item["state"].(string)
+	}
+	if states["site-a:resource-a"] != "downloading" || states["site-b:resource-b"] != "accepted" {
+		t.Fatalf("annotation states: %v", states)
+	}
+}
