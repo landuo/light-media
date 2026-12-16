@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-16",
+  "feature": "部署审计与重整修复：重复索引清理、通知批量已读索引列、订阅检查双 worker、站点历史与账户域缓存、决策日志载荷精简、文件引用快照投影读取、状态列查询、重整失败历史 ID 刷新",
+  "authorization": "用户 2026-12-16 要求先部署查看效果。",
+  "source_commit": "db711e2a",
+  "previous_deployed_version": "0.58.117",
+  "previous_deployed_commit": "6ac2d611",
+  "origin_pushed": false,
+  "changes": {
+    "schema_indexes": "清理重复/前缀冗余索引并删除无法填充的 library_asset.media_key、import_plan.media_key 和 cache_entry.namespace 投影；投影触发器每次打开时刷新，保证已有数据库采用新列集合。",
+    "notification_and_subscription": "通知批量已读改为只更新 read 索引列，列表直接读取 read 列；订阅检查 worker 由 1 增至 2。",
+    "site_history": "站点管理历史按站点配置键和 siteDisplayVersion 缓存；原生账户最新视图即使超过行缓存上限也保留域名集合，刷新后按已知域做有界扫描。",
+    "decision_log": "决策日志只保存任务详情页实际使用的候选字段，不再保存完整资源文档。",
+    "file_reference_snapshot": "文件引用快照改为读取投影列和必要 JSON 字段，不再反序列化 library_asset/managed_file 全量 payload。",
+    "history_redo_ui": "重整失败弹窗保留表单，同时按源路径/旧目标路径刷新并重绑替换后的历史记录 ID；当前筛选隐藏替换记录时按源路径补查，避免再次提交旧 ID 报记录不存在。"
+  },
+  "verification": {
+    "go_test_all": "go test ./... 通过（internal/app 依赖 OWNED_* fixture 时单独运行）",
+    "go_vet": "go vet ./... 通过",
+    "frontend_tests": "npm test 全部通过；定向测试覆盖重整失败后历史 ID 重绑与表单保留",
+    "frontend_check_build": "npm run check 与 npm run build 通过，web/dist 已更新",
+    "linux_build": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath 通过",
+    "pre_existing": "完整 internal/app fixture 套件仍有基线既有失败，未新增处理"
+  },
+  "deployed": {
+    "version": "0.58.118",
+    "build": "nas-manual-db711e2a",
+    "image": "light-media-nas:0.58.110",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.118",
+    "binary_sha256": "cc3b12a482d255a58d40846358f15c66a62d4d6884440bfdc0b2f73428983ea7",
+    "binary_size": 78774434,
+    "binary_owner": "admin:Users (1000:1001), mode 705",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.118 -X light-media/internal/app.buildID=nas-manual-db711e2a\" -o work/deploy-0.58.118/light-media-server-0.58.118 ./cmd/server",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_before_sha256": "f1cae624fd43c9c17fb291b2c37fb57f32efe37ada949f597bb29f4bf813b3df",
+    "compose_after_sha256": "9eab5d8362af0f714bcfd812289cf1862a0e5130c7da0627b8dc19cf5de089bb",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-perf-0.58.118",
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "723462891c4b99ab0c332232338e3167f4e717ff48d0102b841812fe2fc35c46",
+    "previous_container_id": "16503c1e8feafc44c9805452a54e0d8da27ad7ec7b308b23ec9259c5ae865f84",
+    "recreate": "docker compose up -d light-media（绑定路径变化触发重建）",
+    "startup": "容器 StartedAt 2026-12-16T11:47:17.967Z；索引/迁移加载日志 11:47:40Z；服务已启动 11:47:59Z，约 42 秒"
+  },
+  "post_deploy": {
+    "healthz": {
+      "status": "ok",
+      "version": "0.58.118",
+      "build": "nas-manual-db711e2a",
+      "automation": "running",
+      "plugins_loaded": 19,
+      "plugins_enabled": 14
+    },
+    "container": "running，RestartCount=0，流量绑定 /usr/local/bin/light-media -> /vol1/1000/docker/light-media/bin/light-media-server-0.58.118",
+    "page": "首页返回 200，Content-Type text/html",
+    "index_asset": "assets/index-CCRuwahh.js",
+    "schema_check": "旧重复/空索引已移除；保留 asset_media_key、intent_media_key、subscription_media_key、cache_entry_expires；runtime_maintenance 三条成功标记仍在",
+    "recent_logs": "TMDB 查询仍为既有网络 transport_error/timeout，与本版本改动无关；启动后无新增 schema 或插件启动错误"
+  },
+  "pending": [
+    "当前部署来自本地 main db711e2a，尚未推送 origin/main。",
+    "完整 internal/app fixture 测试套件仍有基线既有失败。",
+    "首次从无索引旧库升级仍需一次性建立 SQLite 索引；本次为已有索引库，启动约 42 秒。"
+  ]
+}
