@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-16",
+  "feature": "修复 NAS mihomo 路由导致 TMDB 元数据查询超时",
+  "authorization": "用户 2026-12-16 要求排查并修复 TMDB 不可用问题。",
+  "root_cause": "mihomo 的 themoviedb.org/tmdb.org 规则指向 AUTO url-test 组；AUTO 选中了 lakwsh 提供者的 JP-100M（jp.lakwsh.net:9001）。该节点对健康检查地址返回 55ms 204，但对 api.themoviedb.org:443 连接持续超时（dial tcp 64.83.37.50:9001: i/o timeout），导致 light-media 所有 TMDB 查询 transport_error。",
+  "change": {
+    "config": "/vol1/1000/docker/mihomo/config/config.yaml",
+    "backup": "/vol1/1000/docker/mihomo/config/config.yaml.before-tmdb-proxy-20261216",
+    "rules": "DOMAIN-SUFFIX,themoviedb.org 和 DOMAIN-SUFFIX,tmdb.org 从 AUTO 改为 PROXY",
+    "proxy_group": "PROXY 增加 default-selected: Oracle-Tokyo-VLESS，并确认当前选择 Oracle-Tokyo-VLESS",
+    "reload": "通过 mihomo 外部控制器 PUT /configs?force=true 热加载，返回 204；未重启容器",
+    "config_sha256_before": "e95a8f705495ab2d6f9d587777733551fa52015b5f0ed195819d99d24e3b3b5b",
+    "config_sha256_after": "4052a07c4b7dfae8b742d7a4a414c82ea79a65c222af3a996f6e282924bd1dd7"
+  },
+  "verification": {
+    "tmdb_curl": "经 http://172.30.0.2:1082 请求 https://api.themoviedb.org/3/configuration 返回 HTTP 401（未带 API key，说明连接与 TLS 已恢复），耗时约 1.2-2.2 秒",
+    "mihomo_route": "日志确认发往 api.themoviedb.org 的连接命中 DomainSuffix(themoviedb.org) 并使用 PROXY[Oracle-Tokyo-VLESS]",
+    "light_media_logs": "最后一条 TMDB transport_error 为 2026-12-16T12:25:35Z；此后订阅检查任务完成：12:26:51Z、12:26:54Z、12:27:01Z",
+    "healthz": "status=ok，version=0.58.119，build=nas-manual-f14f601a，automation=running；subscriptions active=7 due=0"
+  },
+  "notes": [
+    "JP-100M 被 AUTO 选中是因为其仅通过 gstatic 204 健康检查，但到 TMDB 的线路不可用；固定到 PROXY 的 Oracle 节点后恢复正常。",
+    "该修复为网络基础设施配置变更，不由 light-media 代码部署流程覆盖；后续若调整 mihomo 路由需保留 TMDB 到可用节点的规则。"
+  ],
+  "deployment_related": {
+    "app_version": "0.58.119",
+    "app_build": "nas-manual-f14f601a",
+    "nfo_fix_commit": "f14f601a"
+  }
+}
