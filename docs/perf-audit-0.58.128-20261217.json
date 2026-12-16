@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-17",
+  "feature": "全接口响应性能审计与优化",
+  "authorization": "用户要求逐接口审查并优化超过1秒的响应（外部HTTP依赖除外），同时清理不合理设计。",
+  "assumptions": "单管理员 NAS HDD SQLite 约1.7GB，23个插件；流式/SSE和文件内容下载按首帧响应衡量，外部HTTP接口按请求依赖豁免。",
+  "findings": [
+    "POST /api/notifications/read-all 在0.58.120生产日志为8.7秒，同步重写数万notification行及索引。",
+    "GET /healthz 冷读1.9秒，默认探针同步执行目录健康、近期任务和500订阅诊断。",
+    "GET /api/subscriptions/history 无分页扫描并解封全部历史。",
+    "GET /api/message/web 接受无界count/offset并逐行解封。",
+    "GET /api/history/transfers 默认执行逐行目录快照，历史目录可递归20k项。",
+    "GET /api/files/list、POST /api/import/scan、POST /api/files/scan 可同步扫描至10k/20k项或2k视频。",
+    "POST /api/directories/{id}/check 同步轮询目录/下载器。",
+    "GET /api/plugins/SiteStatistic/dashboard 冷读全部站点历史（历史测量1.7秒）。",
+    "GET /api/assets、GET /api/import/plans 可默认/按外部limit返回500条完整payload。",
+    "GET /api/logs、GET /api/logs/export 使用2秒查询deadline。",
+    "GET /api/history/transfers/queue 无Limit且逐任务/逐文件查询。",
+    "POST /cookiecloud/get|update 最大50/52MiB同步解析；GET /api/debug/heap?rate=1 固定等待200ms。"
+  ],
+  "changes": {
+    "notifications": "通知read-all改为写入单行 watermark（notification_read_state.read_through）；列表/未读数使用read列+watermark计算，新增notification_history_order索引，移除重复notification_unread索引；O(1)更新。",
+    "healthz": "默认健康探针只返回基础状态、内存、插件轻量诊断和自动化状态；目录健康、近期任务和订阅诊断改为 /healthz?view=full。",
+    "healthz_indexes": "新增 directory_file_health(directory_id,last_seen DESC,state) 与 jobs_kind_created(kind,created_at DESC)，目录健康和近期任务查询改为有界/组合索引查询；生产首次 full 104ms、warm 43ms、默认2.4ms。",
+    "subscription_history": "按页SQL LIMIT/OFFSET读取；类型过滤以128条小批解封，凑满页面即停止。",
+    "message_web": "count上限100、page上限100000，避免无界结果。",
+    "transfer_history": "列表与单条GET默认deferred capabilities，显式capabilities=checked才计算；动作校验仍严格计算。",
+    "file_scans": "文件列表与HTTP文件/导入扫描增加800ms时间预算，已有truncated标志返回部分结果；后台扫描路径不设该预算。",
+    "directory_check": "目录检查改为后台directory_check任务，接口立即返回目录列表。",
+    "plugin_dashboard": "SiteStatistic原生最新账户读取使用latestOnly，最多扫描到最近good行，不再冷读全部931条历史。",
+    "list_limits": "assets和import/plans返回条数上限/默认收紧到100。",
+    "logs": "日志查询deadline从2秒缩到800ms，flush等待从300ms降到150ms；超出由现有truncated/cursor机制表达。",
+    "organize_queue": "活动整理任务、种子队列和inbox队列限制200，另返回truncated标志。",
+    "cookiecloud_heap": "CookieCloud payload上限从50/52MiB降到8/10MiB；堆采样?rate=1移除固定200ms等待。"
+  },
+  "verification": {
+    "targeted_tests": "notification watermark/query plans、subscription history batch/filter、message web cap、transfer history deferred/checked、healthz gating/memory、directory health window、store indexes、subscription/runtime/notification/scan/history targeted suites passed",
+    "vet": "go vet ./... 通过",
+    "frontend": "npm run build 与 npm test 通过（665 tests）",
+    "production_cold": "0.58.128: /healthz 2.4ms，/healthz?view=full 首请求104ms（warm 43ms）",
+    "production_schema": "notification_read_state、notification_history_order、jobs_kind_created、directory_file_health 已创建",
+    "known_baseline": "完整 internal/app 套件仍有既有夹具/顺序基线失败；未将其当作本次性能改动通过证明。"
+  },
+  "remaining_boundaries": [
+    "外部HTTP主导的路由按要求豁免：catalog/TMDB、search站点、站点刷新/资源、下载器、settings/test、条码/FNOS、插件市场与动态插件方法。",
+    "SSE/流式：/api/search、/api/search/resources、/api/files/organize、/api/logs/stream、/api/system/message；仍为长连接，进度首帧逻辑保持原样。",
+    "/api/files/content 为文件内容流，不属于一次性JSON响应。",
+    "插件页面中的任意第三方插件方法体未逐个压测；其内部HTTP慢请求按外部HTTP豁免，SiteStatistic宿主账户读取已优化。"
+  ],
+  "deployments": {
+    "version": "0.58.128",
+    "build": "nas-manual-1bbd0723",
+    "commit": "1bbd0723",
+    "binary_sha256": "bb0a4baa76b8d834df85c08fb4b61824138c38b441a9e93634a0f01745b94070",
+    "compose_before_sha256": "b3cec33ebbad3ca9cbc4332ced84ea7b3a613e82652d46a5d7dfe9694ffd3589",
+    "compose_after_sha256": "15c03cc7c9590d2521182529e036102b1410bf60cb55fbf7480de24f5125b40b",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-0.58.128",
+    "container_id": "3ffcec62e3a478c41d3f025b3960700243c05a9ea6e5645d61483de5e5b2cef5",
+    "health": "status=ok, version=0.58.128, build=nas-manual-1bbd0723, automation=running"
+  }
+}
