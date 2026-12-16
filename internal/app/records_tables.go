@@ -298,7 +298,7 @@ var nativeTables = []recordTable{
 	{name: "material_blob"},
 	{name: "media_exclusion", cols: []recordColumn{{"media_key", "$.media_key", "TEXT", ""}, {"blocked", "$.blocked", "INTEGER", ""}},
 		idx: []string{`CREATE INDEX IF NOT EXISTS media_exclusion_key ON media_exclusion(media_key)`}},
-	{name: "import_plan", cols: []recordColumn{{"state", "$.state", "TEXT", ""}, {"intent_id", "$.intent_id", "TEXT", ""}, {"media_key", "$.media_key", "TEXT", ""}, {"created_at", "$.created_at", "TEXT", ""}},
+	{name: "import_plan", cols: []recordColumn{{"state", "$.state", "TEXT", ""}, {"intent_id", "$.intent_id", "TEXT", ""}, {"created_at", "$.created_at", "TEXT", ""}},
 		idx: []string{`CREATE INDEX IF NOT EXISTS import_plan_state ON import_plan(state)`, `CREATE INDEX IF NOT EXISTS import_plan_intent ON import_plan(intent_id)`, `CREATE INDEX IF NOT EXISTS import_plan_created ON import_plan(created_at,id)`,
 			// Store.List reads WHERE record_kind=? ORDER BY updated_at DESC,id. Without this
 			// covering index each list request scanned the whole payload table (31 MB on
@@ -315,7 +315,7 @@ var nativeTables = []recordTable{
 	{name: "managed_file", cols: []recordColumn{{"asset_id", "$.asset_id", "TEXT", ""}, {"path", "$.path", "TEXT", ""}, {"root_id", "$.root_id", "TEXT", ""}, {"sha256", "$.sha256", "TEXT", ""}, {"media_key", "$.media_key", "TEXT", ""}},
 		idx: []string{`CREATE INDEX IF NOT EXISTS managed_file_asset ON managed_file(asset_id)`, `CREATE INDEX IF NOT EXISTS managed_file_path ON managed_file(path)`, `CREATE INDEX IF NOT EXISTS managed_file_sha ON managed_file(sha256)`,
 			`CREATE INDEX IF NOT EXISTS managed_file_video_inode ON managed_file(json_extract(payload,'$.snapshot.device'),json_extract(payload,'$.snapshot.inode')) WHERE json_extract(payload,'$.kind')='video'`}},
-	{name: "library_asset", cols: []recordColumn{{"path", "$.path", "TEXT", ""}, {"root_id", "$.root_id", "TEXT", ""}, {"state", "$.state", "TEXT", ""}, {"media_key", "$.media_key", "TEXT", ""}, {"fnos_guid", "$.fnos_guid", "TEXT", ""}},
+	{name: "library_asset", cols: []recordColumn{{"path", "$.path", "TEXT", ""}, {"root_id", "$.root_id", "TEXT", ""}, {"state", "$.state", "TEXT", ""}, {"fnos_guid", "$.fnos_guid", "TEXT", ""}},
 		idx: []string{`CREATE INDEX IF NOT EXISTS asset_path ON library_asset(path)`, `CREATE INDEX IF NOT EXISTS asset_media_key ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')))`, `CREATE INDEX IF NOT EXISTS asset_media_key_status ON library_asset((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state')) WHERE record_kind='asset'`, `CREATE INDEX IF NOT EXISTS library_asset_root ON library_asset(root_id,state)`,
 			// Same list path as import_plan: the asset list and status counts read
 			// record_kind plus updated_at order, so keep a covering index.
