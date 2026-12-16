@@ -133,11 +133,15 @@ func (a *App) pollDirectoryFiles(ctx context.Context) error {
 	}
 	wg.Wait()
 	var first error
-	for _, e := range results {
+	for i, e := range results {
 		if e == nil {
 			continue
 		}
-		a.log("WARN", "directories", "monitor_failed", a.clean(e.Error()), "", "")
+		target := ""
+		if i < len(rules) {
+			target = logTargetName(rules[i].Name)
+		}
+		a.logStructured("WARN", "directories", "monitor_failed", "检查受监控目录", target, logResultFailed, a.clean(e.Error()), "", "")
 		if first == nil {
 			first = e
 		}

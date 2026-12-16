@@ -448,7 +448,11 @@ func (a *App) Start(parent context.Context) {
 	a.controlMu.Lock()
 	initialControl := a.control
 	a.controlMu.Unlock()
-	a.log("INFO", "runtime", "recovery_checked", fmt.Sprintf("数据库版本1；启动恢复%d个未完成任务；自动化状态%s", a.Store.RecoveredJobs, initialControl), "", "")
+	controlLabel := map[string]string{"running": "运行中", "paused": "已暂停", "pausing": "暂停中"}[initialControl]
+	if controlLabel == "" {
+		controlLabel = initialControl
+	}
+	a.logStructured("INFO", "runtime", "recovery_checked", "核对启动恢复", "", logResultSuccess, fmt.Sprintf("数据库版本 1；启动恢复 %d 个未完成任务；自动化%s", a.Store.RecoveredJobs, controlLabel), "", "")
 }
 func (a *App) Close() error {
 	// Source Scheduler.stop joins accepted public services while their ordinary

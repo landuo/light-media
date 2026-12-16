@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -443,10 +442,10 @@ func (a *App) downloaderTaskAction(ctx context.Context, downloaderID, hash, acti
 		}
 	}
 	verb := map[string]string{"start": "开始下载", "pause": "暂停下载", "verify": "校验下载文件", "remove_keep_data": "删除下载任务并保留文件", "remove_with_data": "删除下载任务及文件"}[action]
-	level, outcome := "INFO", "已提交"
+	level, result, detail := "INFO", logResultSuccess, "下载器："+d.Name
 	if moduleErr != nil {
-		level, outcome = "WARN", moduleErr.Error()
+		level, result, detail = "WARN", logResultFailed, "下载器："+d.Name+"；"+a.clean(moduleErr.Error())
 	}
-	a.log(level, "downloads", action, fmt.Sprintf("%s「%s」（%s）：%s", verb, name, d.Name, outcome), "", "")
+	a.logStructured(level, "downloads", action, verb, logTargetName(name), result, detail, "", "")
 	return moduleErr
 }

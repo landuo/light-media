@@ -786,7 +786,8 @@ func (a *App) recordManualOrganizeFailurePlan(ctx context.Context, path, wf stri
 	}
 	job.State, job.ErrorCode, job.ErrorMessage = "failed", code, a.clean(cause.Error())
 	a.broadcastOriginalScrapeBatch(ctx, events)
-	a.log("WARN", "import", "preparation_failed", job.ErrorMessage, wf, job.ID)
+	meta := a.jobLogMeta(ctx, job)
+	a.logStructured("WARN", "import", "preparation_failed", "准备整理任务", meta.Target, logResultFailed, job.ErrorMessage, wf, job.ID)
 	if code == "MEDIA_NOT_FOUND" {
 		history, err := a.transferHistoryPlanFile(ctx, plan.ID, plan.Files[0].ID)
 		if err != nil {

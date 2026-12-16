@@ -772,7 +772,7 @@ func (a *App) previewDownload(ctx context.Context, in PreviewRequest, auto bool)
 		fileChoice := a.evaluateResourceContext(ctx, fileResource, fileTarget, decision.Policy{})
 		if !fileChoice.Accepted || fileChoice.NeedsConfirmation {
 			if auto {
-				a.log("WARN", "download", "file_identity_rejected", filepath.Base(f.Path)+" | "+strings.Join(fileChoice.Reasons, ","), "", "")
+				a.logStructured("WARN", "download", "file_identity_rejected", "核对种子视频文件", logTargetName(filepath.Base(f.Path)), logResultFailed, "无法确认文件身份："+logHumanizeMessage(strings.Join(fileChoice.Reasons, ",")), "", "")
 				return p, bad("REVIEW_FILE_IDENTITY", "种子实际视频文件名不能确认目标身份，请手动核对")
 			}
 			unknownFile = true

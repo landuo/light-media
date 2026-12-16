@@ -183,6 +183,11 @@ func logHumanizeMessage(message string) string {
 	if translated := logMessageTranslations[trimmed]; translated != "" {
 		return translated
 	}
+	for code, translated := range logMessageTranslations {
+		if strings.Contains(message, code) {
+			message = strings.ReplaceAll(message, code, translated)
+		}
+	}
 	return message
 }
 
