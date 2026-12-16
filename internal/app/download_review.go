@@ -115,7 +115,7 @@ func (a *App) downloadFiles(ctx context.Context, key string) (downloadReviewFile
 		return out, err
 	}
 	out.DownloaderSnapshot = downloaderSnapshot(d)
-	client, err := download.New(d.Config)
+	client, err := a.downloadClient(d)
 	if err != nil {
 		return out, err
 	}

@@ -36,26 +36,27 @@ func nativeAccountStampSchema() string {
 }
 
 type nativeAccountEntry struct {
+	key   string
 	stamp string
 	rows  []accountObservation
 	size  int
 }
 type nativeAccountCache struct {
-	mu       sync.Mutex
-	settings *Settings
-	entries  map[string]nativeAccountEntry
-	bytes    int
+	mu      sync.Mutex
+	entries map[string]nativeAccountEntry
+	bytes   int
 }
 
-func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, settings *Settings, site SiteConfig) ([]accountObservation, error) {
+func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteConfig) ([]accountObservation, error) {
 	var stamp string
 	if err := tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT stamp FROM native_account_stamps WHERE site=?),'')", site.ID).Scan(&stamp); err != nil {
 		return nil, err
 	}
+	siteKey := tokenHash(string(mustCleanSeedJSON(site)))
 	c := &a.nativeAccountCache
 	c.mu.Lock()
 	cached, ok := c.entries[site.ID]
-	hit := ok && c.settings == settings && cached.stamp == stamp
+	hit := ok && cached.key == siteKey && cached.stamp == stamp
 	c.mu.Unlock()
 	if hit {
 		return cached.rows, nil
@@ -85,17 +86,16 @@ func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, settings *
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	previous, exists := c.entries[site.ID]
-	if c.settings != settings || c.bytes+len(encoded)-previous.size > 512<<10 || len(c.entries) >= 64 && !exists {
-		c.settings = settings
+	if c.entries == nil || c.bytes+len(encoded)-previous.size > 512<<10 || len(c.entries) >= 64 && !exists {
 		c.entries = make(map[string]nativeAccountEntry)
 		c.bytes = 0
 	}
 	c.bytes += len(encoded) - c.entries[site.ID].size
-	c.entries[site.ID] = nativeAccountEntry{stamp: stamp, rows: rows, size: len(encoded)}
+	c.entries[site.ID] = nativeAccountEntry{key: siteKey, stamp: stamp, rows: rows, size: len(encoded)}
 	return rows, nil
 }
 
-func (a *App) sourceAccountDisplayView(ctx context.Context, tx *sql.Tx, settings *Settings, sites []SiteConfig, latest bool, day string) (siteAccountView, error) {
+func (a *App) sourceAccountDisplayView(ctx context.Context, tx *sql.Tx, sites []SiteConfig, latest bool, day string) (siteAccountView, error) {
 	if latest && a.pluginStore != nil {
 		archive, err := a.siteArchiveInSnapshot(ctx, tx)
 		if err != nil {
@@ -112,7 +112,7 @@ func (a *App) sourceAccountDisplayView(ctx context.Context, tx *sql.Tx, settings
 			view := siteAccountView{Sites: map[string]SiteConfig{}}
 			for _, s := range sites {
 				view.Sites[s.ID] = s
-				rows, err := a.nativeLatestCandidates(ctx, tx, settings, s)
+				rows, err := a.nativeLatestCandidates(ctx, tx, s)
 				if err != nil {
 					return view, err
 				}

@@ -518,7 +518,7 @@ func (a *App) runDownloadFileDeleted(ctx context.Context, job Job, key string) e
 		if !downloaderEnabled(d) || coreDownloaderKind(d.Kind) == "" {
 			continue
 		}
-		client, e := download.New(d.Config)
+		client, e := a.downloadClient(d)
 		if e == nil {
 			clients[d.ID] = client
 		}

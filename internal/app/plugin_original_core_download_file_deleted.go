@@ -60,7 +60,7 @@ func (a *App) consumeOriginalCoreDownloadFileDeleted(ctx context.Context, raw js
 				if !downloaderEnabled(d) || coreDownloaderKind(d.Kind) != kind {
 					continue
 				}
-				client, e := download.New(d.Config)
+				client, e := a.downloadClient(d)
 				if e != nil {
 					continue
 				}
@@ -102,7 +102,7 @@ func (a *App) consumeOriginalCoreDownloadFileDeleted(ctx context.Context, raw js
 		if target.ID == "" || !downloaderEnabled(target) {
 			return &download.Error{Operation: "remove", Code: "default_unavailable"}
 		}
-		client, e := download.New(target.Config)
+		client, e := a.downloadClient(target)
 		if e != nil {
 			return e
 		}

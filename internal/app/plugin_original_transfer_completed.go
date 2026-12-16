@@ -7,7 +7,6 @@ import (
 	"errors"
 	"strings"
 
-	"light-media/internal/download"
 	"light-media/internal/plugins"
 )
 
@@ -93,7 +92,7 @@ func (a *App) markOriginalTorrentCompleted(ctx context.Context, intent Intent) e
 	if err != nil {
 		return err
 	}
-	client, err := download.New(d.Config)
+	client, err := a.downloadClient(d)
 	if err != nil {
 		return err
 	}

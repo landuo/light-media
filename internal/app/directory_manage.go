@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-
-	"light-media/internal/download"
 )
 
 type directoryDestination struct {
@@ -200,7 +198,7 @@ func (a *App) resolveDownloadDestinationContext(ctx context.Context, d Downloade
 			out.Path = d.DownloadPath
 		}
 		if out.Path == "" {
-			client, err := download.New(d.Config)
+			client, err := a.downloadClient(d)
 			if err != nil {
 				return out, err
 			}

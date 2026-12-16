@@ -42,6 +42,75 @@ func directoryHistoryObservation(ctx context.Context, db interface {
 	return true, nil
 }
 
+type directoryHistoryRecord struct {
+	found  bool
+	status int
+	planID string
+	jobID  string
+	reason string
+}
+
+func applyDirectoryHistory(file *DirectoryObservedFile, record directoryHistoryRecord) bool {
+	if !record.found {
+		return false
+	}
+	file.PlanID, file.JobID = record.planID, record.jobID
+	if record.status == 1 {
+		file.State = "imported"
+	} else {
+		file.State = "error"
+	}
+	file.Reason = record.reason
+	if file.Reason == "" {
+		file.Reason = "已有整理历史，自动整理跳过"
+	}
+	return true
+}
+
+// directoryHistoryBatch returns the latest transfer history for many paths in
+// one query. The per-file helper stays for event callers and path promotions.
+func directoryHistoryBatch(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, paths []string) (map[string]directoryHistoryRecord, error) {
+	out := make(map[string]directoryHistoryRecord, len(paths))
+	if len(paths) == 0 {
+		return out, nil
+	}
+	for _, path := range paths {
+		out[path] = directoryHistoryRecord{}
+	}
+	encoded, err := json.Marshal(paths)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT h.src,h.status,
+		COALESCE(json_extract(h.src_fileitem,'$.plan_id'),''),
+		COALESCE(json_extract(h.src_fileitem,'$.job_id'),''),
+		COALESCE(h.errmsg,'')
+	FROM transferhistory h
+	JOIN (
+		SELECT src,MAX(id) AS id FROM transferhistory
+		WHERE src IN (SELECT value FROM json_each(?))
+		GROUP BY src
+	) latest ON latest.id=h.id`, string(encoded))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path, planID, jobID, reason string
+		var status int
+		if err = rows.Scan(&path, &status, &planID, &jobID, &reason); err != nil {
+			return nil, err
+		}
+		out[path] = directoryHistoryRecord{found: true, status: status, planID: planID, jobID: jobID, reason: reason}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // The identity comes from the selected execution or the monitor's observation.
 // Deleting a history row never needs to stat its source (which may be offline).
 func directoryDeletedSourceStamp(ctx context.Context, tx *sql.Tx, item transferHistoryItem) (*importSnapshot, error) {

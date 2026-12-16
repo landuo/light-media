@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"light-media/internal/download"
 	"light-media/internal/plugins"
 
 	"golang.org/x/sys/unix"
@@ -996,7 +995,7 @@ func (a *App) guardBrowserDownloaderSources(ctx context.Context, paths []string)
 		if !relevant {
 			continue
 		}
-		client, e := download.New(configured.Config)
+		client, e := a.downloadClient(configured)
 		if e != nil {
 			return bad("FILE_DOWNLOADER_UNVERIFIED", "无法连接相关下载器核对做种源，已阻止重命名或删除，请检查连接配置")
 		}

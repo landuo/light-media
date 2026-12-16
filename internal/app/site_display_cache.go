@@ -61,39 +61,43 @@ type sourceSiteDisplay struct {
 }
 
 type sourceAccountDisplay struct {
-	version  int64
-	settings *Settings
-	data     json.RawMessage
+	version int64
+	key     string
+	data    json.RawMessage
 }
 
 // The widget compares each site's current observation with the preceding days.
 type datedAccountDisplay struct {
-	mu       sync.Mutex
-	version  int64
-	settings *Settings
-	rows     map[string]json.RawMessage
-	bytes    int
+	mu      sync.Mutex
+	version int64
+	key     string
+	rows    map[string]json.RawMessage
+	bytes   int
 }
 
-func (c *datedAccountDisplay) get(day string, version int64, settings *Settings) json.RawMessage {
+func (c *datedAccountDisplay) get(day string, version int64, key string) json.RawMessage {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.version != version || c.settings != settings {
+	if c.version != version || c.key != key {
 		return nil
 	}
 	return append(json.RawMessage(nil), c.rows[day]...)
 }
-func (c *datedAccountDisplay) put(day string, version int64, settings *Settings, raw json.RawMessage) {
+func (c *datedAccountDisplay) put(day string, version int64, key string, raw json.RawMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.settings != settings || c.version != version || c.bytes+len(raw) > 512<<10 || len(c.rows) >= 8 {
+	if c.key != key || c.version != version || c.bytes+len(raw) > 512<<10 || len(c.rows) >= 8 {
 		c.version = version
-		c.settings = settings
+		c.key = key
 		c.rows = make(map[string]json.RawMessage)
 		c.bytes = 0
 	}
 	c.bytes += len(raw) - len(c.rows[day])
 	c.rows[day] = append(json.RawMessage(nil), raw...)
+}
+
+func siteAccountCacheKey(sites []SiteConfig) string {
+	return tokenHash(string(mustCleanSeedJSON(sites)))
 }
 
 // Read only local display inputs. No plugin code or external provider is called.

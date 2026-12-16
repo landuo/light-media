@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"light-media/internal/catalog"
@@ -107,15 +108,38 @@ func (a *App) listDirectoryFiles(ctx context.Context, ruleID string) ([]Director
 	return out, rows.Err()
 }
 func (a *App) pollDirectoryFiles(ctx context.Context) error {
-	var first error
+	ctx = withDirectoryDownloaderCycle(ctx)
+	rules := []DirectoryRule{}
 	for _, r := range a.Settings().Directories {
 		if r.Enabled && (r.MonitorType == "monitor" || r.MonitorType == "downloader") {
-			if e := a.pollDirectoryFileRule(ctx, r); e != nil {
-				a.log("WARN", "directories", "monitor_failed", a.clean(e.Error()), "", "")
-				if first == nil {
-					first = e
-				}
-			}
+			rules = append(rules, r)
+		}
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	const workers = 3
+	results := make([]error, len(rules))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, workers)
+	for i, rule := range rules {
+		wg.Add(1)
+		go func(i int, rule DirectoryRule) {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			results[i] = a.pollDirectoryFileRule(ctx, rule)
+		}(i, rule)
+	}
+	wg.Wait()
+	var first error
+	for _, e := range results {
+		if e == nil {
+			continue
+		}
+		a.log("WARN", "directories", "monitor_failed", a.clean(e.Error()), "", "")
+		if first == nil {
+			first = e
 		}
 	}
 	return first
@@ -262,6 +286,14 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 	settings := a.settingsSnapshot()
 	identity := cachedMountedDirectoryIdentity()
 	observedAt := time.Now().UTC()
+	historyPaths := make([]string, 0, len(files))
+	for _, file := range files {
+		historyPaths = append(historyPaths, file.Path)
+	}
+	history, err := directoryHistoryBatch(ctx, a.Store.reader(), historyPaths)
+	if err != nil {
+		return err
+	}
 	observedStamp := observedAt.Format(time.RFC3339Nano)
 	var heartbeatIDs []string
 	for _, file := range files {
@@ -380,9 +412,15 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 				f.State, f.Reason = "cancelled", "整理任务已取消"
 			}
 		}
-		hasHistory, err := directoryHistoryObservation(ctx, a.Store.DB, &f)
-		if err != nil {
-			return err
+		var hasHistory bool
+		if record, ok := history[file.Path]; ok {
+			hasHistory = applyDirectoryHistory(&f, record)
+		} else {
+			var historyErr error
+			hasHistory, historyErr = directoryHistoryObservation(ctx, a.Store.DB, &f)
+			if historyErr != nil {
+				return historyErr
+			}
 		}
 		if !hasHistory && !fresh && before.PlanID != "" && (before.State == "error" || before.State == "imported") && sameDeletedHistorySource(before.Snapshot, stamp) {
 			// Old observations can predate deletion receipts. Conversely, a
@@ -836,11 +874,11 @@ func (a *App) directoryFilesForDownloader(ctx context.Context, d DownloaderConfi
 	settings := a.Settings()
 	out := map[string]directoryDownloadFile{}
 	next := map[string]string{}
-	client, e := download.New(d.Config)
+	client, e := a.downloadClient(d)
 	if e != nil {
 		return nil, nil, e
 	}
-	tasks, e := client.List(ctx)
+	tasks, e := a.directoryDownloaderTasks(ctx, client, d.ID)
 	if e != nil {
 		return nil, nil, bad("DIRECTORY_DOWNLOADER_UNAVAILABLE", "无法核对下载器文件是否完成，本轮不执行目录整理")
 	}

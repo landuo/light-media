@@ -387,6 +387,7 @@ func (a *App) siteAccountProjection(ctx context.Context, in plugins.SiteAccountH
 			configured = append(configured, s)
 		}
 	}
+	var cacheKey string
 	out := plugins.SiteAccountHostResultV1{SchemaVersion: 1, Items: []plugins.SiteAccountHostRowV1{}}
 	tx, err := a.Store.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -396,20 +397,21 @@ func (a *App) siteAccountProjection(ctx context.Context, in plugins.SiteAccountH
 	var version int64
 	cacheable := source && in.ID == "" && (in.Latest || in.Date != "")
 	if cacheable {
+		cacheKey = siteAccountCacheKey(configured)
 		version, err = siteDisplayVersion(ctx, tx)
 		if err != nil {
 			return nil, err
 		}
-		if cached := a.latestSourceAccounts.Load(); in.Latest && cached != nil && cached.settings == settings && cached.version == version {
+		if cached := a.latestSourceAccounts.Load(); in.Latest && cached != nil && cached.key == cacheKey && cached.version == version {
 			return append(json.RawMessage(nil), cached.data...), nil
 		}
 		if in.Date != "" {
-			if data := a.datedSourceAccounts.get(in.Date, version, settings); data != nil {
+			if data := a.datedSourceAccounts.get(in.Date, version, cacheKey); data != nil {
 				return data, nil
 			}
 		}
 	}
-	view, err := a.sourceAccountDisplayView(ctx, tx, settings, configured, in.Latest, in.Date)
+	view, err := a.sourceAccountDisplayView(ctx, tx, configured, in.Latest, in.Date)
 	if err != nil {
 		return nil, err
 	}
@@ -523,9 +525,9 @@ func (a *App) siteAccountProjection(ctx context.Context, in plugins.SiteAccountH
 	raw, err := json.Marshal(out)
 	if err == nil && cacheable && len(raw) <= 256<<10 {
 		if in.Latest {
-			a.latestSourceAccounts.Store(&sourceAccountDisplay{version: version, settings: settings, data: append(json.RawMessage(nil), raw...)})
+			a.latestSourceAccounts.Store(&sourceAccountDisplay{version: version, key: cacheKey, data: append(json.RawMessage(nil), raw...)})
 		} else {
-			a.datedSourceAccounts.put(in.Date, version, settings, raw)
+			a.datedSourceAccounts.put(in.Date, version, cacheKey, raw)
 		}
 	}
 	return raw, err

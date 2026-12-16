@@ -740,7 +740,7 @@ func (a *App) testManagedDownloader(ctx context.Context, key string) (any, error
 	}
 	started := time.Now()
 	status := managedConnection{Status: "ok", CheckedAt: now()}
-	client, e := download.New(d.Config)
+	client, e := a.downloadClient(d)
 	var tasks []download.Task
 	if e == nil {
 		tasks, e = client.List(ctx)

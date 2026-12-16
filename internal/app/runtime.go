@@ -158,6 +158,7 @@ type App struct {
 	subMu                           sync.Mutex
 	downloadMu                      sync.RWMutex
 	downloadLocks                   sync.Map // downloader ID -> *sync.Mutex; readers share downloadMu.
+	downloaderClients               sync.Map // downloader ID -> *cachedDownloaderClient; cleared with settings.
 	materialMu                      sync.Mutex
 	materials                       map[string][]byte
 	siteLocks                       sync.Map
@@ -541,6 +542,9 @@ func (a *App) settingsSnapshot() *Settings {
 	if a.pluginMarketOverride != nil {
 		c.PluginMarkets = append([]string{}, (*a.pluginMarketOverride)...)
 	}
+	c.redactions = settingsRedactions(c)
+	c.redactionReplacer = newSettingsRedactionReplacer(c.redactions)
+	c.redactionsBuilt = true
 	a.settingsCache.Store(&c)
 	return &c
 }
@@ -548,10 +552,13 @@ func (a *App) settingsSnapshot() *Settings {
 // invalidateSettings drops the derived snapshot after any config write.
 func (a *App) invalidateSettings() {
 	a.settingsCache.Store(nil)
+	a.downloaderClients.Range(func(key, _ any) bool {
+		a.downloaderClients.Delete(key)
+		return true
+	})
 	a.brushInventoryCache.Store(nil)
 	a.managedSitesCache.Store(nil)
 	a.sourceSiteDisplayCache.Store(nil)
-	a.latestSourceAccounts.Store(nil)
 }
 func (a *App) saveSettings(ctx context.Context, c Settings) error {
 	a.pluginMu.Lock()
@@ -740,6 +747,9 @@ func (a *App) setControl(ctx context.Context, pause bool) error {
 var urlPattern = regexp.MustCompile(`(?i)https?://[^\s"<>]+`)
 
 func settingsRedactions(c Settings) []string {
+	if c.redactionsBuilt {
+		return c.redactions
+	}
 	secrets := []string{c.TMDB.APIKey, c.TMDB.AccessToken, c.FNOS.Password, c.APIToken}
 	secrets = append(secrets, proxySecrets(c.ProxyHost)...)
 	secrets = append(secrets, c.GitHubToken, c.RepoGitHubToken)
@@ -756,9 +766,28 @@ func settingsRedactions(c Settings) []string {
 	}
 	return secrets
 }
+func newSettingsRedactionReplacer(secrets []string) *strings.Replacer {
+	pairs := make([]string, 0, len(secrets)*2)
+	for _, v := range secrets {
+		if v != "" {
+			pairs = append(pairs, v, "[REDACTED]")
+		}
+	}
+	if len(pairs) == 0 {
+		return nil
+	}
+	return strings.NewReplacer(pairs...)
+}
+
 func cleanWithSettings(s string, c Settings) string {
 	if s == "" {
 		return ""
+	}
+	if c.redactionsBuilt {
+		if c.redactionReplacer != nil {
+			s = c.redactionReplacer.Replace(s)
+		}
+		return urlPattern.ReplaceAllString(s, "[URL]")
 	}
 	return redactSettingsValues(s, settingsRedactions(c))
 }
@@ -766,10 +795,8 @@ func redactSettingsValues(s string, secrets []string) string {
 	if s == "" {
 		return ""
 	}
-	for _, v := range secrets {
-		if v != "" {
-			s = strings.ReplaceAll(s, v, "[REDACTED]")
-		}
+	if replacer := newSettingsRedactionReplacer(secrets); replacer != nil {
+		s = replacer.Replace(s)
 	}
 	return urlPattern.ReplaceAllString(s, "[URL]")
 }

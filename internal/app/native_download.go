@@ -71,7 +71,7 @@ func (a *App) addNativeDownload(ctx context.Context, in NativeDownloadRequest) (
 	if err != nil {
 		return out, err
 	}
-	client, err := download.New(d.Config)
+	client, err := a.downloadClient(d)
 	if err != nil {
 		return out, err
 	}
@@ -280,7 +280,7 @@ func (a *App) runNativeDownload(ctx context.Context, job Job, key string) (resul
 	if err != nil {
 		return err
 	}
-	client, err := download.New(d.Config)
+	client, err := a.downloadClient(d)
 	if err != nil {
 		return err
 	}
@@ -372,7 +372,7 @@ func (a *App) downloaderTaskAction(ctx context.Context, downloaderID, hash, acti
 	if err != nil {
 		return err
 	}
-	client, err := download.New(d.Config)
+	client, err := a.downloadClient(d)
 	if err != nil {
 		return err
 	}

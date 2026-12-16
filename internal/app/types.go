@@ -10,6 +10,7 @@ import (
 	"light-media/internal/priorityrules"
 	"light-media/internal/sites"
 	"light-media/internal/torrentfilter"
+	"strings"
 )
 
 type SiteConfig struct {
@@ -134,6 +135,11 @@ type Settings struct {
 	DefaultDownloader           string                       `json:"default_downloader"`
 	DefaultRoot                 string                       `json:"default_root"`
 	DebugUntil                  string                       `json:"debug_until"`
+
+	// Derived log-redaction data. Unexported so config JSON stays unchanged.
+	redactions        []string
+	redactionReplacer *strings.Replacer
+	redactionsBuilt   bool
 }
 type Policy struct {
 	FilterParams         *torrentfilter.Parameters `json:"filter_params,omitempty"`

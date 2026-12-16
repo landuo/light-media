@@ -330,6 +330,8 @@ func (a *App) search(ctx context.Context, in SearchRequest, auto bool) (SearchOu
 		}
 		var result sites.SearchResult
 		queries := map[string]string{}
+		type resourceDecisionKey struct{ id, title string }
+		decisions := map[resourceDecisionKey]decision.Decision{}
 		successfulQueries := 0
 		start := time.Now()
 		err := a.withSite(siteCtx, s, auto, func(client *sites.Client) error {
@@ -343,7 +345,20 @@ func (a *App) search(ctx context.Context, in SearchRequest, auto bool) (SearchOu
 						queries[resource.ID] = query
 						seen[resource.ID] = true
 					}
-					if a.evaluateResourceContext(siteCtx, resource, t, decision.NativePolicy(decisionPolicy(in.Policy))).Accepted {
+					if resource.ID != "" {
+						key := resourceDecisionKey{resource.ID, resource.Title}
+						if existing, ok := decisions[key]; ok {
+							if existing.Accepted {
+								accepted = true
+							}
+							continue
+						}
+						choice := a.evaluateResourceContext(siteCtx, resource, t, decision.NativePolicy(decisionPolicy(in.Policy)))
+						decisions[key] = choice
+						if choice.Accepted {
+							accepted = true
+						}
+					} else if a.evaluateResourceContext(siteCtx, resource, t, decision.NativePolicy(decisionPolicy(in.Policy))).Accepted {
 						accepted = true
 					}
 				}
@@ -364,7 +379,10 @@ func (a *App) search(ctx context.Context, in SearchRequest, auto bool) (SearchOu
 		}
 		if successfulQueries > 0 || len(result.Resources) > 0 {
 			for _, r := range result.Resources {
-				d := a.evaluateResourceContext(siteCtx, r, t, decision.NativePolicy(decisionPolicy(in.Policy)))
+				d, ok := decisions[resourceDecisionKey{r.ID, r.Title}]
+				if r.ID == "" || !ok {
+					d = a.evaluateResourceContext(siteCtx, r, t, decision.NativePolicy(decisionPolicy(in.Policy)))
+				}
 				found.candidates = append(found.candidates, Candidate{Resource: r, Accepted: d.Accepted, Reasons: d.Reasons, Season: d.Season, Episodes: d.Episodes, NeedsConfirmation: d.NeedsConfirmation})
 			}
 			if err := a.cacheSearchResources(ctx, result.Resources, queries, in.Page, mediaKey(t.Media)); err != nil && ctx.Err() == nil {
@@ -1242,7 +1260,7 @@ func (a *App) runDownload(ctx context.Context, j Job, key string) error {
 			return e
 		}
 	}
-	client, e := download.New(d.Config)
+	client, e := a.downloadClient(d)
 	if e != nil {
 		return e
 	}
@@ -1787,7 +1805,7 @@ func (a *App) downloadInstances(ctx context.Context, selector string) ([]map[str
 			}
 			if useCore {
 				var c *download.Client
-				c, e = download.New(d.Config)
+				c, e = a.downloadClient(d)
 				var tasks []download.Task
 				if e == nil {
 					tasks, e = c.ListDownloading(ctx)
@@ -1824,7 +1842,7 @@ func (a *App) downloadAction(ctx context.Context, key, action string) error {
 	if e != nil {
 		return e
 	}
-	c, e := download.New(d.Config)
+	c, e := a.downloadClient(d)
 	if e != nil {
 		return e
 	}
@@ -1890,8 +1908,6 @@ func (a *App) downloadAction(ctx context.Context, key, action string) error {
 	return moduleErr
 }
 func (a *App) pollDownloads(ctx context.Context) error {
-	a.downloadMu.RLock()
-	defer a.downloadMu.RUnlock()
 	// Only the completed-tag repair is bounded. Old pending downloads still
 	// need polling when recent history alone fills that window.
 	raw, e := a.Store.listRecordPayloads(ctx, `WITH recent_imported AS (
@@ -1958,7 +1974,7 @@ func (a *App) pollDownloaderIntents(ctx context.Context, instance string) ([]Int
 }
 
 func (a *App) pollDownloaderInstance(ctx context.Context, instance string) error {
-	unlock := a.lockDownloaderRead(instance)
+	unlock := a.lockDownloader(instance)
 	defer unlock()
 
 	intents, e := a.pollDownloaderIntents(ctx, instance)
@@ -1969,7 +1985,7 @@ func (a *App) pollDownloaderInstance(ctx context.Context, instance string) error
 	if e != nil {
 		return nil
 	}
-	client, e := download.New(d.Config)
+	client, e := a.downloadClient(d)
 	if e != nil {
 		return nil
 	}

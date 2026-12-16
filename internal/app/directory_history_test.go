@@ -372,3 +372,34 @@ func TestDirectoryHistoryDeletionKeepsReplacementSeenBeforeDeleteEligible(t *tes
 		t.Fatalf("record-only deletion changed original library inode: %v", err)
 	}
 }
+
+func TestDirectoryHistoryBatchMatchesPerFileLatestRow(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	first := filepath.Join(root, "first.mkv")
+	second := filepath.Join(root, "second.mkv")
+	missing := filepath.Join(root, "missing.mkv")
+	if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO transferhistory(src,status,errmsg,src_fileitem,date) VALUES(?,0,'old failure','{"plan_id":"old-plan","job_id":"old-job"}',?)`, first, now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO transferhistory(src,status,errmsg,src_fileitem,date) VALUES(?,1,'','{}',?)`, first, now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO transferhistory(src,status,errmsg,src_fileitem,date) VALUES(?,0,'current failure','{"plan_id":"plan-b","job_id":"job-b"}',?)`, second, now()); err != nil {
+		t.Fatal(err)
+	}
+	records, err := directoryHistoryBatch(ctx, a.Store.reader(), []string{first, second, missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records[first].found != true || records[first].status != 1 || records[first].planID != "" || records[first].jobID != "" {
+		t.Fatalf("latest success was not returned: %+v", records[first])
+	}
+	if records[second].found != true || records[second].status != 0 || records[second].planID != "plan-b" || records[second].jobID != "job-b" || records[second].reason != "current failure" {
+		t.Fatalf("latest failure was not returned: %+v", records[second])
+	}
+	if records[missing].found {
+		t.Fatalf("missing history was invented: %+v", records[missing])
+	}
+}
