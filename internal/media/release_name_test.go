@@ -141,3 +141,11 @@ func TestMovieITunesReleaseNames(t *testing.T) {
 		t.Fatalf("platform marker changed film title: %+v", p)
 	}
 }
+
+func TestMovieReleaseNamesAcceptAudioCountAndHyphenatedGroupAfterDot(t *testing.T) {
+	name := "God.of.Gamblers.II.1991.BluRay.1080p.x265.10bit.2Audio.MNHD-FRDS.mkv"
+	p := Parse(name)
+	if p.Status != Parsed || p.Type != "movie" || p.Title != "God of Gamblers II" || p.Year != 1991 {
+		t.Fatalf("%s: %+v", name, p)
+	}
+}

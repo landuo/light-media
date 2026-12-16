@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +27,7 @@ type importSeriesNFOResult struct {
 func (a *App) readImportNFOEvidence(video string, readNFO nfoReader, series *importSeriesNFOResult) (*importInferredMedia, *media.Numbering, string) {
 	nfoName := strings.TrimSuffix(video, filepath.Ext(video)) + ".nfo"
 	nfo, identifier, err := readNFO(nfoName)
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || errors.Is(err, errNFOReleaseNotes) {
 		nfo, identifier, err = readNFO(filepath.Join(filepath.Dir(video), "movie.nfo"))
 	}
 	if err == nil {
@@ -52,7 +53,7 @@ func (a *App) readImportNFOEvidence(video string, readNFO nfoReader, series *imp
 			return nil, nil, "unsupported_nfo_type"
 		}
 	}
-	if !os.IsNotExist(err) {
+	if !os.IsNotExist(err) && !errors.Is(err, errNFOReleaseNotes) {
 		return nil, nil, "invalid_or_conflicting_nfo"
 	}
 	if series, seriesID, found := a.importSeriesNFO(filepath.Dir(video), readNFO, series); found {

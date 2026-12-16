@@ -18,6 +18,32 @@ import (
 	"light-media/internal/media"
 )
 
+// errNFOReleaseNotes marks a plain-text scene release NFO (for example an
+// IMDB/format sheet). It is not Kodi XML identity evidence and must not block
+// filename recognition or directory organizing.
+var errNFOReleaseNotes = errors.New("nfo release notes")
+
+func isSceneReleaseNFO(raw []byte) bool {
+	raw = bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}))
+	if len(raw) == 0 || raw[0] == '<' {
+		return false
+	}
+	if len(raw) > 8192 {
+		raw = raw[:8192]
+	}
+	lower := strings.ToLower(string(raw))
+	if strings.Contains(lower, "imdb.com/title/tt") || strings.Contains(lower, "imdb url") || strings.Contains(lower, "imdb rating") {
+		return true
+	}
+	markers := 0
+	for _, marker := range []string{"release date", "video bitrate", "resolution", "subtitles", "source"} {
+		if strings.Contains(lower, marker) {
+			markers++
+		}
+	}
+	return markers >= 2
+}
+
 type assetLocalNFO struct {
 	XMLName       xml.Name
 	Title         string           `xml:"title"`
@@ -43,6 +69,9 @@ func readAssetNFO(name string) (assetLocalNFO, int64, error) {
 	raw, err := io.ReadAll(io.LimitReader(file, 1<<20+1))
 	if err != nil || len(raw) > 1<<20 {
 		return result, 0, bad("REVIEW_NFO", "NFO 超过限制或读取失败")
+	}
+	if isSceneReleaseNFO(raw) {
+		return result, 0, errNFOReleaseNotes
 	}
 	decoder := xml.NewDecoder(bytes.NewReader(raw))
 	if err = decoder.Decode(&result); err != nil {
