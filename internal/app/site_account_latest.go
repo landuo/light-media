@@ -42,10 +42,55 @@ type nativeAccountEntry struct {
 	domains []string
 	size    int
 }
+type nativeAccountDomainEntry struct {
+	key     string
+	domains []string
+}
 type nativeAccountCache struct {
 	mu      sync.Mutex
 	entries map[string]nativeAccountEntry
+	domains map[string]nativeAccountDomainEntry
 	bytes   int
+}
+
+func (c *nativeAccountCache) rememberDomains(siteID, key string, domains []string) {
+	if siteID == "" || key == "" || len(domains) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.domains == nil || len(c.domains) >= 64 {
+		if _, exists := c.domains[siteID]; !exists && c.domains != nil {
+			return
+		}
+	}
+	if c.domains == nil {
+		c.domains = map[string]nativeAccountDomainEntry{}
+	}
+	entry := c.domains[siteID]
+	if entry.key != key {
+		entry = nativeAccountDomainEntry{key: key}
+	}
+	seen := make(map[string]bool, len(entry.domains)+len(domains))
+	for _, domain := range entry.domains {
+		seen[domain] = true
+	}
+	for _, domain := range domains {
+		if domain != "" && !seen[domain] {
+			seen[domain] = true
+			entry.domains = append(entry.domains, domain)
+		}
+	}
+	c.domains[siteID] = entry
+}
+
+func (c *nativeAccountCache) knownDomains(siteID, key string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.domains[siteID]; ok && entry.key == key {
+		return append([]string(nil), entry.domains...)
+	}
+	return nil
 }
 
 func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteConfig) ([]accountObservation, error) {
@@ -63,9 +108,12 @@ func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteC
 	hit := ok && cached.key == siteKey && cached.stamp == stamp
 	var knownDomains []string
 	if ok && cached.key == siteKey && len(cached.domains) > 0 {
-		knownDomains = cached.domains
+		knownDomains = append([]string(nil), cached.domains...)
 	}
 	c.mu.Unlock()
+	if len(knownDomains) == 0 {
+		knownDomains = c.knownDomains(site.ID, siteKey)
+	}
 	if hit {
 		return cached.rows, nil
 	}
@@ -94,17 +142,6 @@ func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteC
 			rows = append(rows, r)
 		}
 	}
-	encoded, err := json.Marshal(rows)
-	if err != nil || len(encoded) > 64<<10 {
-		return rows, nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	previous, exists := c.entries[site.ID]
-	if c.entries == nil || c.bytes+len(encoded)-previous.size > 512<<10 || len(c.entries) >= 64 && !exists {
-		c.entries = make(map[string]nativeAccountEntry)
-		c.bytes = 0
-	}
 	domainsSet := map[string]bool{}
 	for _, domain := range knownDomains {
 		domainsSet[domain] = true
@@ -118,7 +155,21 @@ func (a *App) nativeLatestCandidates(ctx context.Context, tx *sql.Tx, site SiteC
 	for domain := range domainsSet {
 		domains = append(domains, domain)
 	}
-	c.bytes += len(encoded) - c.entries[site.ID].size
+	c.rememberDomains(site.ID, siteKey, domains)
+	encoded, err := json.Marshal(rows)
+	if err != nil || len(encoded) > 64<<10 {
+		// Large latest views are not cached, but the domain set must survive:
+		// otherwise the next refresh falls back to decrypting all history again.
+		return rows, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous, exists := c.entries[site.ID]
+	if c.entries == nil || c.bytes+len(encoded)-previous.size > 512<<10 || len(c.entries) >= 64 && !exists {
+		c.entries = make(map[string]nativeAccountEntry)
+		c.bytes = 0
+	}
+	c.bytes += len(encoded) - previous.size
 	c.entries[site.ID] = nativeAccountEntry{key: siteKey, stamp: stamp, rows: rows, domains: domains, size: len(encoded)}
 	return rows, nil
 }

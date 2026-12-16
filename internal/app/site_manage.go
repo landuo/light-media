@@ -562,6 +562,12 @@ func (a *App) collectManagedSiteObserved(ctx context.Context, key, eventKey stri
 	return snapshot, nil
 }
 
+type managedSiteHistoryDisplay struct {
+	version int64
+	key     string
+	items   []managedSiteAccount
+}
+
 func (a *App) managedSiteHistory(ctx context.Context, key string) (any, error) {
 	var s SiteConfig
 	for _, configured := range a.Settings().Sites {
@@ -573,11 +579,23 @@ func (a *App) managedSiteHistory(ctx context.Context, key string) (any, error) {
 	if s.ID == "" {
 		return nil, &APIError{"SITE_NOT_FOUND", "站点不存在", 404}
 	}
+	settings := a.settingsSnapshot()
+	siteKey := settings.siteAccountKeys[s.ID]
+	if siteKey == "" {
+		siteKey = tokenHash(string(mustCleanSeedJSON(s)))
+	}
 	tx, err := a.Store.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	version, err := siteDisplayVersion(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if cached := a.managedSiteHistoryCache.Load(); cached != nil && cached.version == version && cached.key == siteKey {
+		return map[string]any{"site_id": key, "items": append([]managedSiteAccount(nil), cached.items...)}, tx.Commit()
+	}
 	view, err := a.siteAccountViewTx(ctx, tx, []SiteConfig{s})
 	if err != nil {
 		return nil, err
@@ -601,6 +619,12 @@ func (a *App) managedSiteHistory(ctx context.Context, key string) (any, error) {
 			return nil, err
 		}
 		items = append(items, item)
+	}
+	// Site history is opened repeatedly from the site dialog. Cache the
+	// decrypted series bounded by count; site/stat writes invalidate it through
+	// siteDisplayVersion and the site configuration key.
+	if len(items) <= 2000 {
+		a.managedSiteHistoryCache.Store(&managedSiteHistoryDisplay{version: version, key: siteKey, items: items})
 	}
 	return map[string]any{"site_id": key, "items": items}, tx.Commit()
 }

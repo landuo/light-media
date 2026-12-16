@@ -102,6 +102,7 @@ type App struct {
 	brushInventoryCache             atomic.Pointer[brushSiteDisplay]
 	sourceSiteDisplayCache          atomic.Pointer[sourceSiteDisplay]
 	managedSitesCache               atomic.Pointer[managedSiteDisplay]
+	managedSiteHistoryCache         atomic.Pointer[managedSiteHistoryDisplay]
 	datedSourceAccounts             datedAccountDisplay
 	nativeAccountCache              nativeAccountCache
 	latestSourceAccounts            atomic.Pointer[sourceAccountDisplay]

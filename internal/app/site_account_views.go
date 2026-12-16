@@ -71,6 +71,7 @@ func (a *App) recordSiteAccountObservationTxMode(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return err
 	}
+	a.nativeAccountCache.rememberDomains(site.ID, tokenHash(string(mustCleanSeedJSON(site))), []string{data.Domain})
 	if err = a.Store.putSiteAccountSnapshotTx(ctx, tx, "site_connection", site.ID, snapshot); err != nil {
 		return err
 	}
