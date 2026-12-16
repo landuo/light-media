@@ -422,8 +422,10 @@ func (a *App) Start(parent context.Context) {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); a.jobWorker(ctx, importJobs) }()
 	}
-	a.wg.Add(1)
-	go func() { defer a.wg.Done(); a.jobWorker(ctx, subscriptionJobs) }()
+	for i := 0; i < 2; i++ {
+		a.wg.Add(1)
+		go func() { defer a.wg.Done(); a.jobWorker(ctx, subscriptionJobs) }()
+	}
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.scheduler(ctx) }()
 	a.wg.Add(1)

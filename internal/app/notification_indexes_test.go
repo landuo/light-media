@@ -217,3 +217,34 @@ func TestNotificationPollIndexedLargeHistory(t *testing.T) {
 	t.Logf("100k notifications, 500B synthetic message: unindexed=%s index-build=%s indexed-average=%s", baseline, migration, time.Since(start)/3)
 	// Assert access paths rather than a machine-dependent timing threshold.
 }
+
+func TestNotificationReadAllUsesIndexedReadColumn(t *testing.T) {
+	a := newTestApp(t)
+	ctx := t.Context()
+	for _, id := range []string{"n1", "n2"} {
+		if err := a.Store.Put(ctx, "notification", id, Notification{ID: id, Title: id, CreatedAt: now(), Read: false}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.notificationAPI(httptest.NewRequest("POST", "/api/notifications/read-all", nil), "read-all"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := a.notifications(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := raw.(map[string]any)
+	if page["unread"] != 0 {
+		t.Fatalf("unread count after read-all: %v", page["unread"])
+	}
+	items := page["items"].([]json.RawMessage)
+	if len(items) != 2 {
+		t.Fatalf("notification count after read-all: %d", len(items))
+	}
+	for _, item := range items {
+		var n Notification
+		if json.Unmarshal(item, &n) != nil || !n.Read {
+			t.Fatalf("read-all response item still unread: %s", item)
+		}
+	}
+}

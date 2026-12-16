@@ -65,7 +65,7 @@ func (a *App) notifyFailed(ctx context.Context, j Job, message string) {
 
 const notificationOrderIndex = `CREATE INDEX IF NOT EXISTS notification_read_time_uid ON message(read,updated_at DESC,uid) WHERE record_kind='notification'`
 const notificationUnreadSQL = `SELECT COUNT(*) FROM message INDEXED BY notification_read_time_uid WHERE record_kind='notification' AND read=0`
-const notificationListSQL = `SELECT payload,(` + notificationUnreadSQL + `) FROM message INDEXED BY notification_read_time_uid
+const notificationListSQL = `SELECT payload,read,(` + notificationUnreadSQL + `) FROM message INDEXED BY notification_read_time_uid
  WHERE record_kind='notification' ORDER BY read ASC NULLS LAST,updated_at DESC,uid LIMIT ?`
 
 func (a *App) notifications(ctx context.Context) (any, error) {
@@ -82,7 +82,8 @@ func (a *App) notifications(ctx context.Context) (any, error) {
 	var unread int
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw, &unread); err != nil {
+		var read int
+		if err := rows.Scan(&raw, &read, &unread); err != nil {
 			return nil, err
 		}
 		var record notificationRecord
@@ -93,6 +94,9 @@ func (a *App) notifications(ctx context.Context) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The column is the indexed read-state source. The encrypted content
+		// keeps its original snapshot, so bulk read-all only updates this column.
+		n.Read = read != 0
 		content, err := json.Marshal(n)
 		if err != nil {
 			return nil, err
@@ -104,9 +108,11 @@ func (a *App) notifications(ctx context.Context) (any, error) {
 
 func (a *App) notificationAPI(r *http.Request, p string) (any, error) {
 	if p == "read-all" && r.Method == http.MethodPost {
-		// Keep history order, encrypted content and non-notification messages intact.
-		// The payload trigger also updates the indexed read column.
-		result, err := a.Store.DB.ExecContext(r.Context(), `UPDATE message SET payload=CAST(json_set(payload,'$.read',json('true')) AS BLOB) WHERE record_kind='notification' AND read=0`)
+		// Keep history order and encrypted content intact. The indexed read column
+		// is the source of truth for list and unread queries; rewriting the payload
+		// for every row also re-fired the projection trigger and took seconds on
+		// a cold HDD with hundreds of unread rows.
+		result, err := a.Store.DB.ExecContext(r.Context(), `UPDATE message SET read=1 WHERE record_kind='notification' AND read=0`)
 		if err != nil {
 			return nil, err
 		}
