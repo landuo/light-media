@@ -18,6 +18,11 @@ import (
 // login. The optional X-CookieCloud-Auth header is the shared-secret guard.
 var cookieUUIDPattern = regexp.MustCompile(`^[a-zA-Z0-9]{5,128}$`)
 
+// A browser CookieCloud payload is normally far below this bound. Keeping the
+// synchronous update/decrypt path bounded avoids holding an HTTP response for
+// seconds when a client uploads a huge request.
+const cookieCloudMaxPayload = 8 << 20
+
 func (a *App) cookieCloudHTTP(w http.ResponseWriter, r *http.Request) {
 	// The CookieCloud extension runs in a browser context and the official
 	// server answers with permissive CORS. The upload key/uuid remains the
@@ -95,8 +100,8 @@ func (a *App) cookieCloudUpdate(w http.ResponseWriter, r *http.Request) {
 		writeCookieCloudDetail(w, http.StatusBadRequest, "encrypted不能为空")
 		return
 	}
-	if len(encrypted) > 50<<20 {
-		writeCookieCloudDetail(w, http.StatusBadRequest, "encrypted超过50MiB上限")
+	if len(encrypted) > cookieCloudMaxPayload {
+		writeCookieCloudDetail(w, http.StatusBadRequest, "encrypted超过8MiB上限")
 		return
 	}
 	if err := cookiecloud.SaveLocal(a.Dir, uuid, encrypted); err != nil {
@@ -162,7 +167,7 @@ func cookieCloudStoredServerError(err error) bool {
 }
 
 func cookieCloudBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
-	body := http.MaxBytesReader(w, r.Body, 52<<20)
+	body := http.MaxBytesReader(w, r.Body, cookieCloudMaxPayload+(2<<20))
 	var reader io.Reader = body
 	for _, encoding := range r.Header.Values("Content-Encoding") {
 		if strings.EqualFold(strings.TrimSpace(encoding), "gzip") {
@@ -175,7 +180,7 @@ func cookieCloudBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 			break
 		}
 	}
-	return io.ReadAll(io.LimitReader(reader, 52<<20))
+	return io.ReadAll(io.LimitReader(reader, cookieCloudMaxPayload+(2<<20)))
 }
 
 func cookieCloudString(raw json.RawMessage) (string, bool) {

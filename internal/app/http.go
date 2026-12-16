@@ -640,7 +640,6 @@ func (a *App) apiSearchDownloadRoutes(w http.ResponseWriter, r *http.Request, ct
 			if rate, err := strconv.Atoi(raw); err == nil && rate > 0 {
 				runtime.MemProfileRate = rate
 				runtime.GC()
-				time.Sleep(200 * time.Millisecond)
 				defer func() { runtime.MemProfileRate = previous }()
 			}
 		}
