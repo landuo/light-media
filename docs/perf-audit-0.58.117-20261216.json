@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-16",
+  "feature": "一次性启动维护标记、启动迁移缓存调整、剩余状态列索引查询、下载卡片裁剪",
+  "authorization": "用户 2026-12-16 要求修复审计发现并部署和推送。",
+  "source_commit": "6ac2d611",
+  "previous_main": "407edf23",
+  "branch": "main",
+  "origin_pushed": "407edf23..6ac2d611 main -> main（代码）；随后推送部署记录提交",
+  "changes": {
+    "startup_maintenance": "新增 runtime_maintenance 标记表；资产槽补全（asset_slots_backfill_v1）、BDMV 成员清理（bluray_stream_observations_v1）和删除目录来源迁移（deleted_directory_sources_v1）只在成功后记录并跳过后续启动。失败不写标记，下一次重试。",
+    "migration_scan": "migrateTransferHistoryMP 仅在旧 transfer_history_current 存在时统计 transferhistory，避免每次启动全表 COUNT。",
+    "migration_cache": "启动迁移期间临时启用 temp_store=MEMORY 和 8 MiB SQLite cache；迁移完成后恢复 temp_store=FILE 与 1 MiB 运行期 cache。",
+    "state_columns": "剩余下载历史、订阅、质量修订和预占清理查询改用投影 state 列，不再对每行做 json_extract。",
+    "download_cards": "GET /api/downloads?view=cards 只保留卡片实际使用的 source_torrent 字段，去掉完整插件 torrent 文档。"
+  },
+  "verification": {
+    "go_test_all": "go test ./... 通过；internal/app 依赖 OWNED_* fixture 单独运行",
+    "go_vet": "go vet ./... 通过",
+    "targeted_app_tests": "带本机 fixture 的定向测试通过：启动维护一次性标记、旧历史迁移、FTS 后台重建、下载列表/卡片、抓取/FNOS、插件模块缓存、插件校验、路由与设置直写等",
+    "race": "定向 go test -race 通过",
+    "linux_build": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly 通过",
+    "frontend": "本轮无前端源码改动；沿用已构建产物",
+    "pre_existing": "完整 internal/app suite 仍有基线既有失败（如 settings_app_domain、settings_submission、订阅质量冷路径等），未新增处理"
+  },
+  "deployed": {
+    "version": "0.58.117",
+    "build": "nas-manual-6ac2d611",
+    "image": "light-media-nas:0.58.110",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.117",
+    "binary_sha256": "eb8ebc51eef103dae5f81ace063bbd4450bb9132c1f9aabd569760156cc1909e",
+    "binary_size": 78708898,
+    "binary_owner": "admin:Users (1000:1001), mode 705",
+    "build_command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.117 -X light-media/internal/app.buildID=nas-manual-6ac2d611\" -o work/deploy-0.58.117/light-media-server-0.58.117 ./cmd/server",
+    "local_artifact": "work/deploy-0.58.117/light-media-server-0.58.117",
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_before_sha256": "95a5d8e207c703188d95f32403cf3b91fcb47247a42e6eeea4dd144b0438d918",
+    "compose_after_sha256": "f1cae624fd43c9c17fb291b2c37fb57f32efe37ada949f597bb29f4bf813b3df",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-perf-0.58.117",
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "16503c1e8feafc44c9805452a54e0d8da27ad7ec7b308b23ec9259c5ae865f84",
+    "recreate": "docker compose up -d light-media（绑定路径变化触发重建）",
+    "startup": "容器 StartedAt 2026-12-16T08:28:10Z，日志 started 2026-12-16T08:29:18Z；本次启动约 68 秒，较 0.58.116 的约 171 秒缩短（旧索引已存在，首次仍执行新增一次性维护）"
+  },
+  "post_deploy": {
+    "healthz": {
+      "status": "ok",
+      "version": "0.58.117",
+      "build": "nas-manual-6ac2d611",
+      "automation": "running",
+      "plugins_loaded": 19,
+      "plugins_enabled": 14
+    },
+    "maintenance": "runtime_maintenance 已有 asset_slots_backfill_v1、bluray_stream_observations_v1、deleted_directory_sources_v1 三条成功标记",
+    "history_search": "history_search_fts_meta version=1",
+    "ui": "首页返回 200，标题 光影 · Light Media，CSP 安全头正常",
+    "recent_logs": "仍有既有的插件 API/命令读取告警和 TMDB 网络超时告警；未发现 history_search 重建告警或本次版本启动错误"
+  },
+  "pending": [
+    "完整 internal/app fixture 测试套件仍有基线既有失败；默认 go test 会跳过该包。",
+    "首次从无索引旧库升级时仍需要一次性构建 SQLite 索引；本次启动因索引已存在约 68 秒，后续启动应继续减少一次性维护后更快。",
+    "插件页面仍在管理员会话中执行插件脚本，当前仅保留文档与界面提示。",
+    "站点自身刷新后首次账户读取仍需完整历史，之后使用域名边界缓存。"
+  ]
+}
