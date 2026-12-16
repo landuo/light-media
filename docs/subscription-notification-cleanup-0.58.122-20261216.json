@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-16",
+  "feature": "停止订阅失败通知刷屏：清理历史 TMDB 失败通知、订阅失败自动退避、计划订阅检查失败不再生成任务通知",
+  "authorization": "用户 2026-12-16 报告部署后仍持续提示“检查订阅失败：TMDB 暂时不可用，请稍后重试”。",
+  "diagnosis": {
+    "tmdb_current_state": "代理路由已于 12:25 修复；之后 TMDB 请求和订阅检查成功，12:25 后没有新的 TMDB transport_error。",
+    "stale_notifications": "TMDB 不可用期间每个失败订阅任务都调用 notifyFailed 创建通知；历史累计约 8000 条含 TMDB 错误的通知，其中精确标题=检查订阅失败且消息=TMDB 暂时不可用的通知 6949 条，用户标记已读后仍保留在通知列表。",
+    "failure_loop": "订阅检查在部分错误路径上未推进 next_check，调度器每 15 秒重新入队，失败任务继续生成通知；同一条订阅的飞牛认证失败也会持续触发同样的提示。"
+  },
+  "changes": {
+    "notifications": "notifyFailed 不再为 kind=subscription 的计划检查任务创建任务通知；失败原因保留在订阅卡片 last_reason 和任务日志中。",
+    "reschedule": "checkSubscription 出错时调用 rescheduleFailedSubscriptionCheck：若当前仍是同一 revision 的 active 订阅且 next_check 仍到期，则写入下一次检查时间，避免 15 秒循环重试；已有更具体结果记录的 future next_check 不覆盖。",
+    "cleanup": "启动一次性 maintenance failed_subscription_notifications_v2 删除历史 title=检查订阅失败 的通知（此前 v1 已清理过一批，v2 清理后续残留）；不删除任务/日志证据。",
+    "tests": "新增订阅失败不生成任务通知、历史通知清理、失败检查推进 next_check 的回归测试。"
+  },
+  "deployments": {
+    "0.58.121": {
+      "commit": "18613b5c",
+      "change": "去重通知与清理 v1"
+    },
+    "0.58.122": {
+      "commit": "3762f0be",
+      "version": "0.58.122",
+      "build": "nas-manual-3762f0be",
+      "binary_sha256": "f4c62b1aadb6693abe842373b7ec578943570bc29706f4fb7dbe6e006109fb07",
+      "compose_before_sha256": "dbf2a9ac988e63c7d1a634fd6f10ced5dd69965ce118c802ae0b9b4fa3089a31",
+      "compose_after_sha256": "3cc99d1212f3b3a8c4632c32b2da2d61838626bcfba9d28203764a92e0cf5a6d",
+      "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-0.58.122",
+      "container_id": "a6290f4857a64a63bf71d4e6f2a7143c384a3b83cae21772f3643edbcd82ca17"
+    }
+  },
+  "verification": {
+    "health": "status=ok，version=0.58.122，build=nas-manual-3762f0be，automation=running，subscriptions active=7 due=0",
+    "notifications": "message 表中 title=检查订阅失败 的通知数量为 0",
+    "maintenance": "runtime_maintenance 包含 failed_subscription_notifications_v1、failed_subscription_notifications_v2",
+    "tests": "go test ./...、go vet ./...、定向 race、Linux ARM64 构建通过；既有基线失败未新增"
+  }
+}
