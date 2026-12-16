@@ -11,7 +11,7 @@ import (
 func (a *App) directoryHealth(ctx context.Context, ruleID string) (map[string]any, error) {
 	rows, err := a.Store.reader().QueryContext(ctx, `WITH recent AS MATERIALIZED (
 		SELECT rowid AS k, coalesce(state,'') AS state,last_seen FROM directory_file
-		WHERE directory_id=? ORDER BY last_seen DESC,rowid ASC LIMIT 500
+		WHERE directory_id=? ORDER BY last_seen DESC,state ASC,rowid ASC LIMIT 500
 	), samples AS (
 		SELECT * FROM recent WHERE state IN ('needs_review','error','observing','baseline')
 		ORDER BY last_seen DESC,k ASC LIMIT 5

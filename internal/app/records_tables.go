@@ -206,7 +206,7 @@ var nativeTables = []recordTable{
 	{name: "organize_listing", cols: []recordColumn{{"job_id", "$.job_id", "TEXT", ""}}},
 	{name: "organize_cancel", cols: []recordColumn{{"job_id", "$.job_id", "TEXT", ""}}},
 	{name: "directory_file", cols: []recordColumn{{"directory_id", "$.directory_id", "TEXT", ""}, {"path", "$.path", "TEXT", ""}, {"state", "$.state", "TEXT", ""}, {"last_seen", "$.last_seen", "TEXT", ""}},
-		idx: []string{`CREATE INDEX IF NOT EXISTS directory_file_dir ON directory_file(directory_id,last_seen)`, `CREATE INDEX IF NOT EXISTS directory_file_state_idx ON directory_file(state)`, `CREATE INDEX IF NOT EXISTS directory_file_path ON directory_file(path)`,
+		idx: []string{`CREATE INDEX IF NOT EXISTS directory_file_dir ON directory_file(directory_id,last_seen)`, `CREATE INDEX IF NOT EXISTS directory_file_health ON directory_file(directory_id,last_seen DESC,state)`, `CREATE INDEX IF NOT EXISTS directory_file_state_idx ON directory_file(state)`, `CREATE INDEX IF NOT EXISTS directory_file_path ON directory_file(path)`,
 			`CREATE INDEX IF NOT EXISTS directory_pending_counts ON directory_file(json_extract(payload,'$.directory_id')) WHERE json_extract(payload,'$.state') NOT IN ('complete','imported','baseline','tracking')`}},
 	{name: "directory_file_state", cols: []recordColumn{{"directory_id", "$.directory_id", "TEXT", ""}}},
 	{name: "directory_import", cols: []recordColumn{{"directory_id", "$.directory_id", "TEXT", ""}, {"state", "$.state", "TEXT", ""}},

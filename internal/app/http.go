@@ -230,7 +230,11 @@ func (a *App) handler() http.Handler {
 			// Recent import/organize jobs: their stored error text is what the
 			// observation reason is copied from, so it reveals the real verdict.
 			jobRows := []map[string]any{}
-			if rows, err := a.Store.DB.QueryContext(r.Context(), `SELECT id,kind,state,COALESCE(error_message,''),created_at FROM jobs WHERE kind IN ('import','organize_file') ORDER BY created_at DESC LIMIT 12`); err == nil {
+			if rows, err := a.Store.DB.QueryContext(r.Context(), `SELECT id,kind,state,error_message,created_at FROM (
+ SELECT id,kind,state,COALESCE(error_message,'') error_message,created_at FROM jobs WHERE kind='import' ORDER BY created_at DESC LIMIT 12
+ UNION ALL
+ SELECT id,kind,state,COALESCE(error_message,'') error_message,created_at FROM jobs WHERE kind='organize_file' ORDER BY created_at DESC LIMIT 12
+) ORDER BY created_at DESC LIMIT 12`); err == nil {
 				for rows.Next() {
 					var id, kind, state, msg, created string
 					if rows.Scan(&id, &kind, &state, &msg, &created) == nil {
