@@ -268,12 +268,12 @@ func (a *App) managedDirectories(ctx context.Context) (any, error) {
 	pendingCounts := map[string]int{}
 	counts, err := tx.QueryContext(ctx, `SELECT directory_id,SUM(n) FROM (
  SELECT json_extract(payload,'$.directory_id') AS directory_id,COUNT(*) AS n FROM downloadhistory
- WHERE record_kind='intent' AND json_extract(payload,'$.state') NOT IN ('imported','cancelled')
+ WHERE record_kind='intent' AND state NOT IN ('imported','cancelled')
  GROUP BY json_extract(payload,'$.directory_id')
  UNION ALL
- SELECT json_extract(payload,'$.directory_id') AS directory_id,COUNT(*) AS n FROM directory_file
- WHERE json_extract(payload,'$.state') NOT IN ('complete','imported','baseline','tracking')
- GROUP BY json_extract(payload,'$.directory_id')) GROUP BY directory_id`)
+ SELECT directory_id,COUNT(*) AS n FROM directory_file
+ WHERE state NOT IN ('complete','imported','baseline','tracking')
+ GROUP BY directory_id) GROUP BY directory_id`)
 	if err != nil {
 		return nil, err
 	}

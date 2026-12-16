@@ -698,8 +698,8 @@ func (a *App) deleteManagedDownloader(ctx context.Context, key string) (any, err
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	var references int
-	e := a.Store.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM downloadhistory WHERE record_kind='intent' AND json_extract(payload,'$.state') NOT IN ('imported','cancelled') AND json_extract(payload,'$.downloader_id')=?)
-	 + (SELECT COUNT(*) FROM subscribe WHERE json_extract(payload,'$.downloader_id')=?)`, key).Scan(&references)
+	e := a.Store.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM downloadhistory WHERE record_kind='intent' AND state NOT IN ('imported','cancelled') AND downloader=?)
+	 + (SELECT COUNT(*) FROM subscribe WHERE downloader=?)`, key, key).Scan(&references)
 	if e != nil {
 		return nil, e
 	}

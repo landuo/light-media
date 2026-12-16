@@ -19,7 +19,7 @@ func (a *App) originalSubscribeGroupDownloadHistory(ctx context.Context, hash st
 		return out, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT record_kind,uid FROM downloadhistory WHERE json_extract(payload,'$.hash')=?`, hash)
+	rows, err := tx.QueryContext(ctx, `SELECT record_kind,uid FROM downloadhistory WHERE download_hash=?`, hash)
 	if err != nil {
 		return out, err
 	}

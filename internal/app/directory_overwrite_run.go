@@ -369,7 +369,7 @@ func (a *App) commitDirectoryOverwriteFileTx(ctx context.Context, tx *sql.Tx, id
 		// Same-path replacement also transfers verified, already owned metadata
 		// and subtitles. Latest's differently named old sidecars remain untouched.
 		if material == nil && old.Path == replacement.Path {
-			rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM managed_file WHERE json_extract(payload,'$.asset_id')=?`, asset.ID)
+			rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM managed_file WHERE asset_id=?`, asset.ID)
 			if err != nil {
 				return err
 			}

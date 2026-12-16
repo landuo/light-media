@@ -92,7 +92,7 @@ func (s *Store) mutationReferences(ctx context.Context, protect bool) (*fileRefe
 			return nil, nil, err
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT payload FROM import_plan INDEXED BY import_plan_state WHERE json_extract(payload,'$.state') IN ('queued','running')`)
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM import_plan INDEXED BY import_plan_state WHERE state IN ('queued','running')`)
 	if err != nil {
 		return nil, nil, err
 	}

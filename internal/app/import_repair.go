@@ -52,7 +52,7 @@ func (a *App) repairStrandedSource(ctx context.Context, rawPath string) (repairO
 	}
 
 	// Observations for this exact path, under any rule.
-	rows, err := a.Store.DB.QueryContext(ctx, `SELECT payload FROM directory_file WHERE json_extract(payload,'$.path')=?`, path)
+	rows, err := a.Store.DB.QueryContext(ctx, `SELECT payload FROM directory_file WHERE path=?`, path)
 	if err != nil {
 		return out, err
 	}

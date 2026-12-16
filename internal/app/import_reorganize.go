@@ -161,7 +161,7 @@ func (a *App) prepareImportReorganize(ctx context.Context, request ImportRequest
 	} else {
 		return nil, bad("REVIEW_REORGANIZE_SOURCE", "重新整理的源文件不属于所选历史")
 	}
-	rows, err := a.Store.DB.QueryContext(ctx, `SELECT payload FROM managed_file WHERE json_extract(payload,'$.asset_id')=?`, frozen.Asset.ID)
+	rows, err := a.Store.DB.QueryContext(ctx, `SELECT payload FROM managed_file WHERE asset_id=?`, frozen.Asset.ID)
 	if err != nil {
 		return nil, err
 	}

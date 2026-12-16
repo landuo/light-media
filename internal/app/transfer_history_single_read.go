@@ -192,16 +192,16 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 	} else if status == "failed" {
 		predicates = append(predicates, "status=0")
 	}
-	ftsJoin := ""
 	if query != "" {
 		predicates = append(predicates, `(lower(COALESCE(title,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(src,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(dest,'')) LIKE lower(?) ESCAPE '\')`)
 		args = append(args, pattern, pattern, pattern)
 		// Trigram LIKE is a safe prefilter for plain queries. The original
-		// lower()/ESCAPE predicate above still makes the final decision.
+		// lower()/ESCAPE predicate above still makes the final decision. The
+		// subquery keeps FTS column names from making the selected columns
+		// ambiguous while still using the trigram index for row ids.
 		if a.Store.transferSearchReady.Load() && historyFTSQuerySafe(query) {
 			lowerPattern := strings.ToLower(pattern)
-			ftsJoin = " JOIN transfer_history_fts f ON f.rowid=transferhistory.id"
-			predicates = append(predicates, `(f.title LIKE ? OR f.src LIKE ? OR f.dest LIKE ?)`)
+			predicates = append(predicates, `transferhistory.id IN (SELECT rowid FROM history_search_fts WHERE title LIKE ? OR src LIKE ? OR dest LIKE ?)`)
 			args = append(args, lowerPattern, lowerPattern, lowerPattern)
 		}
 	}
@@ -209,7 +209,7 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 	if len(predicates) > 0 {
 		where = " WHERE " + strings.Join(predicates, " AND ")
 	}
-	from := " FROM transferhistory" + ftsJoin
+	from := " FROM transferhistory"
 	var total int
 	if err := a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, err

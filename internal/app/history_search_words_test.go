@@ -83,3 +83,14 @@ func TestHistorySearchJiebaQueriesIndependentSQLFields(t *testing.T) {
 		}
 	}
 }
+
+func TestHistorySearchFTSReadySurvivesLegacyHistoryMigration(t *testing.T) {
+	a, _, _ := importTestApp(t)
+	if !a.Store.transferSearchReady.Load() {
+		t.Fatal("trigram history search was not prepared after store migration")
+	}
+	var name string
+	if err := a.Store.DB.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='history_search_fts_meta'`).Scan(&name); err != nil || name != "history_search_fts_meta" {
+		t.Fatalf("history search metadata missing: %q %v", name, err)
+	}
+}

@@ -413,10 +413,10 @@ func (a *App) originalHostDownloaderCancelDeleted(ctx context.Context, id string
 	}
 	defer tx.Rollback()
 	for _, hash := range hashes {
-		if _, err = tx.ExecContext(ctx, `UPDATE downloadhistory SET payload=json_set(payload,'$.state','cancelled','$.updated_at',?),updated_at=? WHERE json_extract(payload,'$.downloader_id')=? AND length(json_extract(payload,'$.hash')) IN (40,64) AND (lower(json_extract(payload,'$.hash'))=lower(?) OR (length(json_extract(payload,'$.hash'))!=length(?) AND substr(lower(json_extract(payload,'$.hash')),1,40)=lower(?)))`, now(), now(), id, hash, hash, hash[:40]); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE downloadhistory SET payload=json_set(payload,'$.state','cancelled','$.updated_at',?),updated_at=? WHERE downloader=? AND length(download_hash) IN (40,64) AND (lower(download_hash)=lower(?) OR (length(download_hash)!=length(?) AND substr(lower(download_hash),1,40)=lower(?)))`, now(), now(), id, hash, hash, hash[:40]); err != nil {
 			return err
 		}
-		selected := `SELECT uid FROM downloadhistory WHERE json_extract(payload,'$.downloader_id')=? AND json_extract(payload,'$.state')='cancelled' AND length(json_extract(payload,'$.hash')) IN (40,64) AND (lower(json_extract(payload,'$.hash'))=lower(?) OR (length(json_extract(payload,'$.hash'))!=length(?) AND substr(lower(json_extract(payload,'$.hash')),1,40)=lower(?)))`
+		selected := `SELECT uid FROM downloadhistory WHERE downloader=? AND state='cancelled' AND length(download_hash) IN (40,64) AND (lower(download_hash)=lower(?) OR (length(download_hash)!=length(?) AND substr(lower(download_hash),1,40)=lower(?)))`
 		if _, err = tx.ExecContext(ctx, `UPDATE jobs SET state='cancelled',generation=generation+1,updated_at=? WHERE kind IN ('download','native_download') AND json_extract(payload,'$.id') IN (`+selected+`) AND state='queued'`, now(), id, hash, hash, hash[:40]); err != nil {
 			return err
 		}

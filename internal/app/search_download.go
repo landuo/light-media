@@ -1996,12 +1996,12 @@ func (a *App) pollDownloads(ctx context.Context) error {
 	// need polling when recent history alone fills that window.
 	raw, e := a.Store.listRecordPayloads(ctx, `WITH recent_imported AS (
 		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
-		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.state')='imported' END
+		AND state='imported'
 		ORDER BY updated_at DESC,uid LIMIT 500
 	)
 	SELECT payload FROM (
 		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
-		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.state') IN ('accepted','downloading','downloaded','reconcile_pending') END
+		AND state IN ('accepted','downloading','downloaded','reconcile_pending')
 		UNION ALL SELECT payload,updated_at,uid FROM recent_imported
 	) ORDER BY updated_at DESC,uid`)
 	if e != nil {
@@ -2033,14 +2033,14 @@ func (a *App) pollDownloads(ctx context.Context) error {
 func (a *App) pollDownloaderIntents(ctx context.Context, instance string) ([]Intent, error) {
 	raw, e := a.Store.listRecordPayloads(ctx, `WITH recent_imported AS (
 		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
-		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.state')='imported' END
-		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.downloader_id')=? END
+		AND state='imported'
+		AND downloader=?
 		ORDER BY updated_at DESC,uid LIMIT 500
 	)
 	SELECT payload FROM (
 		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
-		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.state') IN ('accepted','downloading','downloaded','reconcile_pending') END
-		AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.downloader_id')=? END
+		AND state IN ('accepted','downloading','downloaded','reconcile_pending')
+		AND downloader=?
 		UNION ALL SELECT payload,updated_at,uid FROM recent_imported
 	) ORDER BY updated_at DESC,uid`, instance, instance)
 	if e != nil {

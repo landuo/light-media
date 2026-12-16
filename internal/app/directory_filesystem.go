@@ -88,7 +88,7 @@ func directoryFileID(ruleID, path string) string {
 func sameDirectorySnapshot(a, b importSnapshot) bool { return a == b }
 
 func (a *App) listDirectoryFiles(ctx context.Context, ruleID string) ([]DirectoryObservedFile, error) {
-	rows, e := a.Store.DB.QueryContext(ctx, `SELECT payload FROM directory_file WHERE json_extract(payload,'$.directory_id')=? ORDER BY json_extract(payload,'$.last_seen') DESC LIMIT 500`, ruleID)
+	rows, e := a.Store.DB.QueryContext(ctx, `SELECT payload FROM directory_file WHERE directory_id=? ORDER BY last_seen DESC LIMIT 500`, ruleID)
 	if e != nil {
 		return nil, e
 	}
@@ -729,7 +729,7 @@ func (a *App) directoryDownloadFiles(ctx context.Context, rule DirectoryRule, so
 	} else {
 		for _, d := range settings.Downloaders {
 			if !downloaderEnabled(d) {
-				rows, err := a.Store.DB.QueryContext(ctx, `SELECT json_extract(payload,'$.download_path') FROM downloadhistory WHERE json_extract(payload,'$.downloader_id')=? AND json_extract(payload,'$.state') NOT IN ('cancelled','imported')`, d.ID)
+				rows, err := a.Store.DB.QueryContext(ctx, `SELECT path FROM downloadhistory WHERE downloader=? AND state NOT IN ('cancelled','imported')`, d.ID)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -834,7 +834,7 @@ type directoryTaskState struct {
 // two queries instead of two queries per task.
 func (a *App) directoryDownloadTaskState(ctx context.Context, downloaderID string) (map[string]directoryTaskState, map[string]NativeDownload, error) {
 	states := map[string]directoryTaskState{}
-	rows, e := a.Store.reader().QueryContext(ctx, `SELECT lower(json_extract(payload,'$.hash')), count(*), coalesce(max(json_extract(payload,'$.state')='imported'),0), coalesce(max(json_extract(payload,'$.request.tmdb_id')),0), coalesce(max(json_extract(payload,'$.request.media_type')),'') FROM downloadhistory WHERE json_extract(payload,'$.downloader_id')=? AND json_extract(payload,'$.state')!='cancelled' GROUP BY 1`, downloaderID)
+	rows, e := a.Store.reader().QueryContext(ctx, `SELECT lower(download_hash), count(*), coalesce(max(state='imported'),0), coalesce(max(json_extract(payload,'$.request.tmdb_id')),0), coalesce(max(json_extract(payload,'$.request.media_type')),'') FROM downloadhistory WHERE downloader=? AND state!='cancelled' GROUP BY 1`, downloaderID)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -855,21 +855,18 @@ func (a *App) directoryDownloadTaskState(ctx context.Context, downloaderID strin
 	}
 	rows.Close()
 	natives := map[string]NativeDownload{}
-	nrows, e := a.Store.reader().QueryContext(ctx, `SELECT payload FROM downloadhistory WHERE json_extract(payload,'$.downloader_id')=? AND json_extract(payload,'$.state')!='cancelled' ORDER BY updated_at DESC`, downloaderID)
+	nrows, e := a.Store.reader().QueryContext(ctx, `SELECT lower(download_hash),coalesce(json_extract(payload,'$.media_type'),''),coalesce(json_extract(payload,'$.tmdb_id'),0) FROM downloadhistory WHERE record_kind='native_download' AND downloader=? AND state!='cancelled' ORDER BY updated_at DESC`, downloaderID)
 	if e != nil {
 		return nil, nil, e
 	}
 	defer nrows.Close()
 	for nrows.Next() {
-		var payload []byte
-		if e = nrows.Scan(&payload); e != nil {
+		var key, mediaType string
+		var tmdbID int64
+		if e = nrows.Scan(&key, &mediaType, &tmdbID); e != nil {
 			return nil, nil, e
 		}
-		var native NativeDownload
-		if json.Unmarshal(payload, &native) != nil {
-			continue
-		}
-		key := strings.ToLower(native.Hash)
+		native := NativeDownload{Hash: key, MediaType: mediaType, TMDBID: tmdbID}
 		if _, ok := natives[key]; !ok && key != "" {
 			natives[key] = native
 		}

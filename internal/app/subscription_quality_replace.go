@@ -491,7 +491,7 @@ func (a *App) commitQualityReplacementTx(ctx context.Context, tx *sql.Tx, plan I
 			return e
 		}
 		cleanup.OldAssets = append(cleanup.OldAssets, current.ID)
-		rows, e := tx.QueryContext(ctx, `SELECT payload FROM managed_file WHERE json_extract(payload,'$.asset_id')=?`, current.ID)
+		rows, e := tx.QueryContext(ctx, `SELECT payload FROM managed_file WHERE asset_id=?`, current.ID)
 		if e != nil {
 			return e
 		}
@@ -652,7 +652,7 @@ func (a *App) runQualityCleanup(ctx context.Context, j Job, id string) error {
 	}
 	defer tx.Rollback()
 	for _, owned := range p.Files {
-		if _, e = tx.ExecContext(ctx, `DELETE FROM managed_file WHERE id=? AND json_extract(payload,'$.asset_id')=?`, tokenHash(owned.Path), owned.AssetID); e != nil {
+		if _, e = tx.ExecContext(ctx, `DELETE FROM managed_file WHERE id=? AND asset_id=?`, tokenHash(owned.Path), owned.AssetID); e != nil {
 			return e
 		}
 	}

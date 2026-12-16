@@ -190,6 +190,7 @@ var mpTables = map[string]recordTable{
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_state ON downloadhistory(state)`,
 			`CREATE INDEX IF NOT EXISTS intent_directory_pending_counts ON downloadhistory(json_extract(payload,'$.directory_id')) WHERE record_kind='intent' AND json_extract(payload,'$.state') NOT IN ('imported','cancelled')`,
 			`CREATE INDEX IF NOT EXISTS ix_downloadhistory_downloader ON downloadhistory(downloader,state)`,
+			`CREATE INDEX IF NOT EXISTS native_download_lookup ON downloadhistory(lower(download_hash),downloader) WHERE record_kind='native_download' AND state!='cancelled'`,
 			// The download page lists intents and native downloads separately; each
 			// query orders one discriminator by updated_at (see record_queries.go).
 			`CREATE INDEX IF NOT EXISTS download_list ON downloadhistory(record_kind,updated_at DESC,uid)`, `CREATE INDEX IF NOT EXISTS intent_media_key_status ON downloadhistory((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')),json_extract(payload,'$.id'),json_extract(payload,'$.state')) WHERE record_kind='intent'`, `CREATE INDEX IF NOT EXISTS intent_media_key ON downloadhistory((json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id'))) WHERE record_kind='intent'`,

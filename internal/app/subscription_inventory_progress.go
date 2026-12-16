@@ -34,7 +34,7 @@ func inventorySubscriptionLack(s Subscription, library map[int]bool) (int, bool)
 // A nil identity reconciles pre-existing subscriptions during startup. During
 // import this runs inside the transaction that publishes a video's slots.
 func reconcileInventorySubscriptions(ctx context.Context, tx *sql.Tx, identity *catalog.Media) error {
-	query := "SELECT payload FROM subscribe WHERE json_extract(payload,'$.state') IS NOT 'cancelled'"
+	query := "SELECT payload FROM subscribe WHERE state IS NOT 'cancelled'"
 	var args []any
 	if identity != nil {
 		if identity.MediaType != "tv" {
