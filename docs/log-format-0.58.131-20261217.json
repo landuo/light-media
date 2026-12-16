@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-17",
+  "feature": "全项目日志输出格式重构",
+  "scope": "应用 JSONL 日志、HTTP 请求日志、任务事件、任务详情与日志页面；插件自身原始日志流保持独立来源",
+  "problems": [
+    "任务日志只有“检查订阅：开始执行/检查订阅失败”，无法知道是哪条订阅、哪个对象",
+    "站点刷新只写“站点用户数据刷新完成：ok”，缺少站点名，ok 不是可读结果",
+    "搜索失败把 site_protocol_changed 等内部代码直接当消息，插件失败缺少插件名称",
+    "日志页面只有英文级别、原始模块名和 message，没有操作、对象、结果字段",
+    "旧记录无法回溯补齐上下文；直接同步查完整大对象又会拖慢任务启动"
+  ],
+  "format": {
+    "fields": ["action", "target", "result", "detail", "module_label"],
+    "message": "统一中文句式：操作「对象」：结果，详情。message 本身完整可读，action/target/result/detail 供结构化筛选与展示",
+    "examples": [
+      "检查订阅「测试剧 (2024) 第2季」：开始执行",
+      "检查订阅「凡人修仙传 (2022) 第1季」：失败，TMDB 暂时不可用，请稍后重试",
+      "搜索站点资源「52pt」：失败，站点协议或页面结构已变化",
+      "加载插件 API「聚合消息通知」：失败，读取插件 API 失败：plugin: invalid_invocation",
+      "核对启动恢复：成功，数据库版本 1；启动恢复 0 个未完成任务；自动化运行中",
+      "刷新站点用户数据「馒头」：成功"
+    ]
+  },
+  "changes": {
+    "jobs": "runClaimedJob 建立任务日志上下文，任务开始/结束统一写出操作、对象、结果；任务内部事件自动带入对象名；移植 jobCompletionFields 并保留原 jobCompletionLog 兼容入口。",
+    "job_targets": "只在任务开始读取一次轻量 JSON 投影（订阅/整理计划/资产/下载意向/下载记录），不加载隐藏大对象；整理文件、目录准备从 payload 直接取对象；站点刷新、CookieCloud 等使用固定描述。",
+    "http": "请求日志增加 action/result；成功从“已响应”改为“成功”，304/重定向/未找到资源等中文结果更明确；保留路由动作与敏感值过滤。",
+    "external": "外部 HTTP 日志补全操作、结果和 module_label（如“外部服务 · TMDB”），保留原 operation/error_code/http_status。",
+    "sites_search": "站点搜索完成/失败/结果、站点刷新、原生回退、关键词搜索、决策筛选改为结构化句式；嵌入的 site_protocol_changed 等代码翻译为中文原因。",
+    "plugins": "加载插件 API/命令/定时服务、停止插件、后台方法等失败日志增加插件名称、操作与错误原因。",
+    "events": "任务事件写入与日志共用同一句式；开始、完成、失败、取消、等待、重新排队均能直接看出任务对象和结果。",
+    "legacy_records": "读取旧日志时由 describeApplicationLog 补齐 module_label/action/target/result；旧记录中的内部错误码翻译为中文；不修改磁盘旧数据。",
+    "frontend": "日志页显示中文级别与中文模块标签；日志缺少操作、对象、结果或详情时用小标签补充；完整句式则不重复展示；保留请求/任务/流程/耗时等技术行。",
+    "search": "日志关键词搜索覆盖 action/target/result/detail/module_label，日志导出与 SSE 复用同一规范化结果。"
+  },
+  "performance": [
+    "规范化与推断只在写入 encode 或读取查询时执行，不在日志调用点做正则或复杂解析",
+    "错误码翻译先看精确映射；普通中文消息仅在包含下划线时扫描字典，避免热路径全表扫描",
+    "任务对象使用一次轻量 SQL json_extract 投影，避免为日志再次解密/反序列化完整订阅或计划",
+    "新增字段都经过现有白名单、秘密清理与长度限制；日志队列、ring、轮转与保留预算未扩大",
+    "前端只在 message 未包含结构化字段时渲染补充标签，避免重复 DOM/文本"
+  ],
+  "verification": {
+    "tests": "日志格式/健康探针/通知/订阅/站点搜索/任务调度相关定向测试通过；internal/storetest 通过；go vet ./... 通过；前端 npm run build 和 npm test（666 项）通过",
+    "regressions": "新增 TestStructuredLogPresentation、TestJobLogContextCarriesSubscriptionTarget、TestLegacyLogCodeGetsHumanActionAndResult、TestJobLogTargetsFromProjectionFields；前端新增结构化事实补充测试",
+    "production": "0.58.131 启动后 /healthz=ok，启动日志已包含 action/target/result/detail/module_label；旧记录在查询时补齐",
+    "known_baseline": "internal/app 全量测试仍存在既有夹具/顺序基线失败；未把全量套件当作本次通过证据"
+  },
+  "deployments": {
+    "version": "0.58.131",
+    "build": "nas-manual-c737a1fb",
+    "commit": "c737a1fb",
+    "previous_commits": ["e341c017", "5cfb9eed"],
+    "binary_sha256": "fc8b0d6e005500b16c9807fd6b44610a3fa37efb8eeecb3e39419ca04c7cce26",
+    "compose_before_sha256": "6f4303a2d01cb9ebd275911ac0c7328ed691efec777e51bc5b3fdb7c9c26800e",
+    "compose_after_sha256": "2dc744cf65f8813a3f55d1747bdbc754fa791f38886257d7df90a015d93b7b71",
+    "container_id": "115551f180dc20979ea532d7aafada12de17e44783646e15068489ad009fbcf1",
+    "health": "status=ok, version=0.58.131, build=nas-manual-c737a1fb, automation=running"
+  }
+}
