@@ -59,20 +59,15 @@ func (a *App) openNotification(record notificationRecord) (Notification, error) 
 }
 
 func (a *App) notifyFailed(ctx context.Context, j Job, message string) {
-	clean := a.clean(message)
-	id := "notice_" + j.ID
+	// A scheduled subscription check retries on its own and records the reason
+	// on the subscription card and in job logs. Turning every provider outage
+	// retry into a task notification produced thousands of identical alerts and
+	// kept the bell unread; leave one-shot jobs as notifications instead.
 	if j.Kind == "subscription" {
-		var payload struct {
-			ID string `json:"id"`
-		}
-		// Scheduled subscription checks can fail repeatedly while a provider is
-		// down. Keep one notification per subscription and failure message
-		// instead of creating a new row for every retry/job.
-		if json.Unmarshal(j.Payload, &payload) == nil && payload.ID != "" {
-			id = "notice_subscription_" + tokenHash(payload.ID+"\x00"+clean)
-		}
+		return
 	}
-	n := Notification{ID: id, JobID: j.ID, WorkflowID: j.WorkflowID, Title: a.clean(jobActionLabel(j.Kind) + "失败"), Message: clean, CreatedAt: now()}
+	clean := a.clean(message)
+	n := Notification{ID: "notice_" + j.ID, JobID: j.ID, WorkflowID: j.WorkflowID, Title: a.clean(jobActionLabel(j.Kind) + "失败"), Message: clean, CreatedAt: now()}
 	_ = a.Store.Put(ctx, "notification", n.ID, n)
 }
 

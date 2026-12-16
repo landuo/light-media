@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestSubscriptionFailureNotificationsDedupeAndCleanup(t *testing.T) {
+func TestSubscriptionFailureNotificationsSuppressedAndCleanup(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
 	message := "TMDB 暂时不可用，请稍后重试"
@@ -15,12 +15,12 @@ func TestSubscriptionFailureNotificationsDedupeAndCleanup(t *testing.T) {
 	a.notifyFailed(ctx, first, message)
 	a.notifyFailed(ctx, second, message)
 	var count int
-	if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM message WHERE record_kind='notification' AND uid LIKE 'notice_subscription_%'`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("repeated subscription failure created %d notices: %v", count, err)
+	if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM message WHERE record_kind='notification' AND uid LIKE 'notice_%'`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("subscription failure created task notices: %d %v", count, err)
 	}
 	a.notifyFailed(ctx, Job{ID: "job_fail_3", Kind: "subscription", Payload: []byte(`{"id":"sub_notice_two","revision":1}`)}, message)
-	if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM message WHERE record_kind='notification' AND uid LIKE 'notice_subscription_%'`).Scan(&count); err != nil || count != 2 {
-		t.Fatalf("different subscription failures collapsed: %d %v", count, err)
+	if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM message WHERE record_kind='notification' AND uid LIKE 'notice_%'`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("different subscription failure created a task notice: %d %v", count, err)
 	}
 	if err := a.Store.Put(ctx, "notification", "legacy-failed-sub", Notification{ID: "legacy-failed-sub", Title: "检查订阅失败", Message: message}); err != nil {
 		t.Fatal(err)

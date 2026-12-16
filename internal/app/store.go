@@ -201,7 +201,7 @@ func OpenStore(dir string) (*Store, error) {
 	} else if blurayDropped > 0 {
 		fmt.Fprintf(os.Stderr, "{\"level\":\"INFO\",\"event\":\"bluray_observations_dropped\",\"count\":%d}\n", blurayDropped)
 	}
-	if _, err = runMaintenanceOnce(context.Background(), db, "failed_subscription_notifications_v1", func() error {
+	if _, err = runMaintenanceOnce(context.Background(), db, "failed_subscription_notifications_v2", func() error {
 		return cleanupFailedSubscriptionNotifications(context.Background(), db)
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "{\"level\":\"WARN\",\"event\":\"failed_subscription_notification_cleanup_failed\",\"reason\":%q}\n", err.Error())
