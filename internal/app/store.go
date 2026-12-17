@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,12 +25,9 @@ import (
 const supportedSchemaVersion = 3
 
 type Store struct {
-	backgroundWG             sync.WaitGroup
-	backgroundCancel         context.CancelFunc
 	catalogPageCache         catalogPageCache
 	subscriptionDisplayCache atomic.Pointer[subscriptionDisplay]
 	fileReferencesCache      atomic.Pointer[fileReferenceSnapshot]
-	transferSearchReady      atomic.Bool
 	pluginInstallationEpoch  atomic.Uint64
 	RecoveredJobs            int64
 	DB                       *sql.DB
@@ -172,10 +168,6 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("schema: %w", err))
 	}
-	if err = ensureHistorySearchTerms(context.Background(), db); err != nil {
-		db.Close()
-		return fail(fmt.Errorf("history search projection: %w", err))
-	}
 	if err = migrateRecordsV2(context.Background(), db); err != nil {
 		db.Close()
 		return fail(fmt.Errorf("records migration: %w", err))
@@ -233,7 +225,6 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("restore sqlite pragmas: %w", err))
 	}
-	searchReady := transferHistorySearchPrepared(db)
 	if _, err = db.Exec(fileReferenceVersionSchema() + subscriptionWordsSchema + subscriptionDisplayVersionSchema() + navigationListVersionSchema()); err != nil {
 		db.Close()
 		return fail(err)
@@ -281,26 +272,6 @@ func OpenStore(dir string) (*Store, error) {
 		return fail(err)
 	}
 	s := &Store{DB: db, readDB: readDB, bootstrapDB: bootstrapDB, key: key, lock: lock, RecoveredJobs: recovered}
-	s.transferSearchReady.Store(searchReady)
-	if !searchReady {
-		var hasHistory int
-		_ = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM transferhistory)`).Scan(&hasHistory)
-		if hasHistory == 0 {
-			// Empty history is quick; populate the marker before returning so
-			// fresh installs and tests start with the index ready.
-			s.transferSearchReady.Store(prepareTransferHistorySearch(context.Background(), db))
-		} else {
-			// Existing history can be large. Serve requests through the LIKE
-			// fallback while the trigram index is built in the background.
-			ctx, cancel := context.WithCancel(context.Background())
-			s.backgroundCancel = cancel
-			s.backgroundWG.Add(1)
-			go func() {
-				defer s.backgroundWG.Done()
-				s.transferSearchReady.Store(prepareTransferHistorySearch(ctx, db))
-			}()
-		}
-	}
 	return s, nil
 }
 func (s *Store) invalidatePluginInstallations() { s.pluginInstallationEpoch.Add(1) }
@@ -318,10 +289,6 @@ func (s *Store) reader() *sql.DB {
 	return s.DB
 }
 func (s *Store) Close() error {
-	if s.backgroundCancel != nil {
-		s.backgroundCancel()
-		s.backgroundWG.Wait()
-	}
 	var readErr, bootstrapErr error
 	if s.bootstrapDB != nil {
 		bootstrapErr = s.bootstrapDB.Close()

@@ -99,7 +99,6 @@ type App struct {
 	jobDisplayCache                 atomic.Pointer[jobQueueDisplay]
 	jobDisplayRefresh               atomic.Bool
 	historyPageCache                atomic.Pointer[historyPageDisplay]
-	historyAccess                   atomic.Int64
 	historyCountCache               atomic.Pointer[historyCountDisplay]
 	brushInventoryCache             atomic.Pointer[brushSiteDisplay]
 	sourceSiteDisplayCache          atomic.Pointer[sourceSiteDisplay]
@@ -449,8 +448,6 @@ func (a *App) Start(parent context.Context) {
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.runOriginalNoticeQueue(ctx) }()
 	go func() { defer a.wg.Done(); a.runImportMetaArchive(ctx) }()
-	go func() { defer a.wg.Done(); a.warmHistorySearch(ctx) }()
-	go func() { defer a.wg.Done(); a.runHistoryExecutionBackfill(ctx) }()
 	if a.admitOriginalBackground() {
 		go func() { defer a.wg.Done(); a.synchronizeOriginalPluginsAtStartup(ctx) }()
 	}

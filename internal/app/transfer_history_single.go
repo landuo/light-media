@@ -18,6 +18,22 @@ const transferHistoryFileIDExpr = `CASE WHEN json_valid(src_fileitem) THEN json_
 // alongside the legacy projection until all readers are switched.
 func transferHistoryMPSchema() string {
 	return `
+-- History is one table again. Remove the temporary FTS/search/execution
+-- projections introduced while oversized recovery JSON still lived in
+-- src_fileitem; they duplicated MP fields and added triggers/write amplification.
+DROP TRIGGER IF EXISTS history_search_fts_ai;
+DROP TRIGGER IF EXISTS history_search_fts_ad;
+DROP TRIGGER IF EXISTS history_search_fts_au;
+DROP TRIGGER IF EXISTS history_search_terms_ai;
+DROP TRIGGER IF EXISTS history_search_terms_ad;
+DROP TRIGGER IF EXISTS history_search_terms_au;
+DROP TRIGGER IF EXISTS history_execution_ai;
+DROP TRIGGER IF EXISTS history_execution_ad;
+DROP TRIGGER IF EXISTS history_execution_au;
+DROP TABLE IF EXISTS history_search_terms;
+DROP TABLE IF EXISTS history_execution;
+DROP TABLE IF EXISTS history_search_fts_meta;
+DROP TABLE IF EXISTS history_search_fts;
 CREATE TABLE IF NOT EXISTS transferhistory (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  src TEXT NOT NULL,
@@ -59,61 +75,7 @@ CREATE INDEX IF NOT EXISTS ix_transfer_history_download_hash ON transferhistory(
 CREATE INDEX IF NOT EXISTS ix_transfer_history_status_date ON transferhistory(status,date);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_date_id ON transferhistory(date,id);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_media_identity ON transferhistory(media_source,media_id);
-CREATE VIRTUAL TABLE IF NOT EXISTS history_search_fts USING fts5(title,src,dest,content='transferhistory',content_rowid='id',tokenize='trigram');
-CREATE TRIGGER IF NOT EXISTS history_search_fts_ai AFTER INSERT ON transferhistory BEGIN
- INSERT INTO history_search_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
-END;
-CREATE TRIGGER IF NOT EXISTS history_search_fts_ad AFTER DELETE ON transferhistory BEGIN
- INSERT INTO history_search_fts(history_search_fts,rowid,title,src,dest) VALUES ('delete',old.id,COALESCE(old.title,''),old.src,COALESCE(old.dest,''));
-END;
-DROP TRIGGER IF EXISTS history_search_fts_au;
-CREATE TRIGGER history_search_fts_au AFTER UPDATE OF title,src,dest ON transferhistory BEGIN
- INSERT INTO history_search_fts(history_search_fts,rowid,title,src,dest) VALUES ('delete',old.id,COALESCE(old.title,''),old.src,COALESCE(old.dest,''));
- INSERT INTO history_search_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
-END;
-CREATE TABLE IF NOT EXISTS history_search_fts_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
--- Small projection for LIKE searches. Searching the transferhistory rows
--- directly would also read large archived execution metadata embedded in
--- src_fileitem; this table keeps title/path substring queries O(history) over
--- tiny rows and supports <3-rune queries that a trigram index cannot serve.
-CREATE TABLE IF NOT EXISTS history_search_terms(id INTEGER PRIMARY KEY,title TEXT NOT NULL,src TEXT NOT NULL,dest TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS history_recovery(plan_id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated_at TEXT NOT NULL);
--- Small, JSON-free projection of execution references. History list/search must
--- not read src_fileitem: completed plans carry archived recovery blobs there.
-CREATE TABLE IF NOT EXISTS history_execution(id INTEGER PRIMARY KEY,plan_id TEXT NOT NULL DEFAULT '',file_id TEXT NOT NULL DEFAULT '',asset_id TEXT NOT NULL DEFAULT '',job_id TEXT NOT NULL DEFAULT '',size INTEGER NOT NULL DEFAULT 0);
-CREATE INDEX IF NOT EXISTS history_execution_plan ON history_execution(plan_id);
-CREATE INDEX IF NOT EXISTS history_execution_job ON history_execution(job_id);
-CREATE TRIGGER IF NOT EXISTS history_execution_ai AFTER INSERT ON transferhistory BEGIN
- INSERT INTO history_execution(id,plan_id,file_id,asset_id,job_id,size) VALUES(new.id,
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.plan_id') END,''),
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.file_id') END,''),
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.asset_id') END,''),
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.job_id') END,''),
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.size') END,0))
- ON CONFLICT(id) DO UPDATE SET plan_id=excluded.plan_id,file_id=excluded.file_id,asset_id=excluded.asset_id,job_id=excluded.job_id,size=excluded.size;
-END;
-CREATE TRIGGER IF NOT EXISTS history_execution_ad AFTER DELETE ON transferhistory BEGIN DELETE FROM history_execution WHERE id=old.id; END;
-DROP TRIGGER IF EXISTS history_execution_au;
-CREATE TRIGGER history_execution_au AFTER UPDATE OF src_fileitem ON transferhistory BEGIN
- INSERT INTO history_execution(id,plan_id,file_id,asset_id,job_id,size) VALUES(new.id,
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.plan_id') END,''),
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.file_id') END,''),
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.asset_id') END,''),
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.job_id') END,''),
-  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.size') END,0))
- ON CONFLICT(id) DO UPDATE SET plan_id=excluded.plan_id,file_id=excluded.file_id,asset_id=excluded.asset_id,job_id=excluded.job_id,size=excluded.size;
-END;
-CREATE TRIGGER IF NOT EXISTS history_search_terms_ai AFTER INSERT ON transferhistory BEGIN
- INSERT INTO history_search_terms(id,title,src,dest) VALUES(new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
-END;
-CREATE TRIGGER IF NOT EXISTS history_search_terms_ad AFTER DELETE ON transferhistory BEGIN
- DELETE FROM history_search_terms WHERE id=old.id;
-END;
-DROP TRIGGER IF EXISTS history_search_terms_au;
-CREATE TRIGGER history_search_terms_au AFTER UPDATE OF title,src,dest ON transferhistory BEGIN
- INSERT INTO history_search_terms(id,title,src,dest) VALUES(new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''))
- ON CONFLICT(id) DO UPDATE SET title=excluded.title,src=excluded.src,dest=excluded.dest;
-END;
 `
 }
 

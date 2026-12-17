@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -11,15 +10,14 @@ import (
 	"light-media/internal/catalog"
 )
 
-const transferHistoryMPColumns = `transferhistory.id,transferhistory.src,
-COALESCE((SELECT e.plan_id FROM history_execution e WHERE e.id=transferhistory.id),''),
-COALESCE((SELECT e.file_id FROM history_execution e WHERE e.id=transferhistory.id),''),
-COALESCE((SELECT e.asset_id FROM history_execution e WHERE e.id=transferhistory.id),''),
-COALESCE((SELECT e.job_id FROM history_execution e WHERE e.id=transferhistory.id),''),
-COALESCE((SELECT e.size FROM history_execution e WHERE e.id=transferhistory.id),0),
-transferhistory.dest,transferhistory.mode,transferhistory.type,transferhistory.category,transferhistory.title,transferhistory.year,
-transferhistory.tmdbid,transferhistory.media_source,transferhistory.media_id,transferhistory.seasons,transferhistory.episodes,
-transferhistory.status,transferhistory.errmsg,transferhistory.date,transferhistory.episode_group`
+const transferHistoryMPColumns = `id,src,
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END,''),
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.file_id') END,''),
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.asset_id') END,''),
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END,''),
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.size') END,0),
+dest,mode,type,category,title,year,
+tmdbid,media_source,media_id,seasons,episodes,status,errmsg,date,episode_group`
 
 type transferHistoryMPRow struct {
 	ID           int64
@@ -196,31 +194,19 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		predicates = append(predicates, "status=0")
 	}
 	if query != "" {
-		// Search the tiny projection, never the transferhistory rows themselves:
-		// archived execution metadata in src_fileitem made direct scans slow and
-		// trigram FTS cannot serve 1-2 character queries (common for Chinese).
-		// Keep the status predicate separate; the query predicate is moved into
-		// the matched CTE below.
+		// MoviePilot semantics: jieba-tokenized LIKE over title, source and
+		// destination. transferhistory rows are small again; no shadow search
+		// table or trigram index is needed.
+		predicates = append(predicates, `(lower(COALESCE(title,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(src,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(dest,'')) LIKE lower(?) ESCAPE '\')`)
+		args = append(args, pattern, pattern, pattern)
 	}
 	where := ""
 	if len(predicates) > 0 {
 		where = " WHERE " + strings.Join(predicates, " AND ")
 	}
-	from := " FROM transferhistory"
-	prefix := ""
 	if query != "" {
-		// Drive from the small search projection and then seek the exact history
-		// rows. Letting SQLite start at the status/date index instead scanned every
-		// successful history row for every search.
-		prefix = `WITH matched AS MATERIALIZED (SELECT id FROM history_search_terms WHERE lower(title) LIKE lower(?) ESCAPE '\' OR lower(src) LIKE lower(?) ESCAPE '\' OR lower(dest) LIKE lower(?) ESCAPE '\') `
-		from = " FROM matched CROSS JOIN transferhistory ON transferhistory.id=matched.id"
-		// The final three arguments belonged to the removed outer LIKE predicate.
-		args = append([]any{pattern, pattern, pattern}, args...)
-	}
-	if query != "" {
-		// One snapshot/query for the page and total avoids paying the cold HDD
-		// latency twice for a search request.
-		rows, err := a.Store.reader().QueryContext(ctx, prefix+`SELECT `+transferHistoryMPColumns+`,COUNT(*) OVER() AS total`+from+where+` ORDER BY transferhistory.date DESC,transferhistory.id DESC LIMIT ? OFFSET ?`, append(append([]any{}, args...), size, (page-1)*size)...)
+		// One snapshot/query for page and total.
+		rows, err := a.Store.reader().QueryContext(ctx, `SELECT `+transferHistoryMPColumns+`,COUNT(*) OVER() AS total FROM transferhistory`+where+` ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, append(append([]any{}, args...), size, (page-1)*size)...)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -242,22 +228,19 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		if len(items) > 0 {
 			return items, total, nil
 		}
-		// Offset past the last match: resolve the total with the cheap count.
-		if err = a.Store.reader().QueryRowContext(ctx, prefix+`SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
+		if err = a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`+where, args...).Scan(&total); err != nil {
 			return nil, 0, err
 		}
 		return items, total, nil
 	}
 	var total int
-	if err := a.Store.reader().QueryRowContext(ctx, prefix+`SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
+	if err := a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	if total == 0 {
-		// The API contract is a JSON array; a nil slice would marshal to null and
-		// the history view rejects a non-iterable items field.
 		return []transferHistoryItem{}, 0, nil
 	}
-	rows, err := a.Store.reader().QueryContext(ctx, prefix+`SELECT `+transferHistoryMPColumns+from+where+` ORDER BY transferhistory.date DESC,transferhistory.id DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
+	rows, err := a.Store.reader().QueryContext(ctx, `SELECT `+transferHistoryMPColumns+` FROM transferhistory`+where+` ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -284,25 +267,6 @@ func (a *App) transferHistoryMPByID(ctx context.Context, id string) (transferHis
 	}
 	if err != nil {
 		return transferHistoryItem{}, false, err
-	}
-	// The compact execution projection may not yet be backfilled for legacy
-	// rows. Resolve the execution references from this single row instead of
-	// forcing the history list/search read path to touch the large FileItem blob.
-	if item.PlanID == "" || item.FileID == "" {
-		var raw []byte
-		if qerr := a.Store.reader().QueryRowContext(ctx, `SELECT src_fileitem FROM transferhistory WHERE id=?`, number).Scan(&raw); qerr == nil {
-			var internal struct {
-				PlanID  string `json:"plan_id"`
-				FileID  string `json:"file_id"`
-				AssetID string `json:"asset_id"`
-				JobID   string `json:"job_id"`
-				Size    int64  `json:"size"`
-			}
-			if json.Unmarshal(raw, &internal) == nil {
-				item.PlanID, item.FileID = internal.PlanID, internal.FileID
-				item.JobID, item.Size = internal.JobID, internal.Size
-			}
-		}
 	}
 	return item, true, nil
 }

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"light-media/internal/catalog"
 )
@@ -126,7 +125,6 @@ func (a *App) transferHistoryAPI(r *http.Request, p string) (any, error) {
 	return nil, &APIError{"NOT_FOUND", "接口不存在", 404}
 }
 func (a *App) transferHistory(ctx context.Context, r *http.Request) (any, error) {
-	a.historyAccess.Store(time.Now().UnixNano())
 	phase := a.performanceStages(ctx, "history_list", "read_snapshot")
 	defer phase("")
 	q := r.URL.Query()
