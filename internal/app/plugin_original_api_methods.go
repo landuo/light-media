@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"light-media/internal/plugins"
@@ -12,6 +13,9 @@ import (
 // default auth, and per-object error handling belong to the manager. In
 // particular this method neither tests get_state nor grants host capabilities.
 func (p *originalPluginInstance) getAPIs(ctx context.Context) ([]plugins.HTTPAPI, error) {
+	if !slices.Contains(p.manifest.Methods, "get_api") {
+		return nil, nil
+	}
 	if !p.external {
 		return nil, bad("PLUGIN_ADAPTER_UNAVAILABLE", "插件尚未适配新的标准模块")
 	}

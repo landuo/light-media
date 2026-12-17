@@ -70,3 +70,19 @@ func TestInProcessShutdownAdmissionAndFinalJoin(t *testing.T) {
 		}
 	})
 }
+
+func TestInProcessNilSuccessUsesJSONNull(t *testing.T) {
+	manifest := privateSDKManifest(false, false)
+	binding := SessionBinding{Identity: Identity{PluginID: manifest.PluginID, InstanceID: manifest.PluginID, Version: manifest.Version}, Generation: 1}
+	session, err := NewInProcess(binding, InProcessOptions{Manifest: manifest}, func(context.Context, string, json.RawMessage, HostCaller) (json.RawMessage, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Stop(context.Background())
+	result, err := session.Call(context.Background(), "invoke", nil, nil)
+	if err != nil || string(result.Result) != "null" {
+		t.Fatalf("nil in-process result = %q err=%v, want JSON null", result.Result, err)
+	}
+}

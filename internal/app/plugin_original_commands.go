@@ -12,6 +12,9 @@ import (
 // getCommands reads the already initialized native object's actual state and
 // invokes the existing original command declaration, never init or get_config.
 func (p *originalPluginInstance) getCommands(ctx context.Context) ([]map[string]any, error) {
+	if !slices.Contains(p.manifest.Methods, "get_command") {
+		return nil, nil
+	}
 	unlock := p.lockOriginalMethod()
 	defer unlock()
 	var raw json.RawMessage

@@ -9,6 +9,9 @@ import (
 )
 
 func (p *originalPluginInstance) getServices(ctx context.Context) ([]pluginScheduleDefinition, error) {
+	if !slices.Contains(p.manifest.Methods, "get_service") {
+		return nil, nil
+	}
 	unlock := p.lockOriginalMethod()
 	defer unlock()
 	var defs []pluginScheduleDefinition

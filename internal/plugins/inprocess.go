@@ -111,6 +111,11 @@ func (s *inProcessSession) invoke(ctx context.Context, method string, payload js
 		}
 	}()
 	raw, callErr := s.handler(ctx, method, owned, s.hostBridge(host))
+	if callErr == nil && len(raw) == 0 {
+		// Match the process/wire session: Python None crosses the boundary as
+		// JSON null, never as an empty payload that callers must special-case.
+		raw = json.RawMessage(`null`)
+	}
 	out.Result = raw
 	out.HostCalls = int(s.hostCalls.Load())
 	if callErr != nil {

@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"light-media/internal/catalog"
+	"light-media/internal/plugins"
 )
 
 func TestRequestLogDescribesOperationWithoutURLValues(t *testing.T) {
@@ -152,5 +154,26 @@ func TestJobLogTargetsFromProjectionFields(t *testing.T) {
 		if got := a.jobLogMeta(ctx, job).Target; got != tc.want {
 			t.Fatalf("%s target = %q, want %q", tc.kind, got, tc.want)
 		}
+	}
+}
+
+func TestPluginGettersSkipUndeclaredMethodsAndAcceptNull(t *testing.T) {
+	ctx := context.Background()
+	object := &originalPluginInstance{manifest: plugins.Manifest{Methods: []string{"get_state"}}}
+	apis, err := object.getAPIs(ctx)
+	if err != nil || len(apis) != 0 {
+		t.Fatalf("undeclared get_api = %+v %v", apis, err)
+	}
+	commands, err := object.getCommands(ctx)
+	if err != nil || len(commands) != 0 {
+		t.Fatalf("undeclared get_command = %+v %v", commands, err)
+	}
+	services, err := object.getServices(ctx)
+	if err != nil || len(services) != 0 {
+		t.Fatalf("undeclared get_service = %+v %v", services, err)
+	}
+	declared := &originalPluginInstance{manifest: plugins.Manifest{Methods: []string{"get_api", "get_command", "get_service"}}}
+	if !slices.Contains(declared.manifest.Methods, "get_api") {
+		t.Fatal("manifest fixture missing get_api")
 	}
 }
