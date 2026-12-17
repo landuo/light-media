@@ -293,6 +293,7 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 	}
 	settings := a.settingsSnapshot()
 	identity := cachedMountedDirectoryIdentity()
+	ownershipPaths := map[string]directorySharedPathResult{}
 	observedAt := time.Now().UTC()
 	historyPaths := make([]string, 0, len(files))
 	for _, file := range files {
@@ -374,7 +375,7 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 				}
 			}
 		}
-		if !directoryRuleOwnsFile(settings, rule, file, identity) {
+		if !directoryRuleOwnsFileCached(settings, rule, file, identity, ownershipPaths) {
 			key := directoryFileID(rule.ID, file.Path)
 			existing, seen := allObserved[file.Path]
 			if !seen || existing.State == directoryInspectionPending {
@@ -923,6 +924,18 @@ func (a *App) directoryFilesForDownloader(ctx context.Context, d DownloaderConfi
 	if e != nil {
 		return nil, nil, bad("DIRECTORY_DOWNLOADER_UNAVAILABLE", "无法核对下载器文件是否完成，本轮不执行目录整理")
 	}
+	identity := cachedMountedDirectoryIdentity()
+	type sharedPathResult struct {
+		safe, relevant bool
+		mapped         string
+	}
+	sharedPathCache := map[string]sharedPathResult{}
+	type mappedPathResult struct {
+		path string
+		err  error
+	}
+	mappedPathCache := map[string]mappedPathResult{}
+	cleanPathCache := map[string]string{}
 	var states map[string]directoryTaskState
 	var natives map[string]NativeDownload
 	for _, t := range tasks {
@@ -931,15 +944,27 @@ func (a *App) directoryFilesForDownloader(ctx context.Context, d DownloaderConfi
 		}
 		sharedPath := ""
 		if d.SharedPaths {
-			path := cleanDirectoryInput(t.DownloadDir)
-			if err := safeRoot(path); err != nil {
+			path, cached := cleanPathCache[t.DownloadDir]
+			if !cached {
+				path = cleanDirectoryInput(t.DownloadDir)
+				cleanPathCache[t.DownloadDir] = path
+			}
+			pathResult, cached := sharedPathCache[path]
+			if !cached {
+				pathResult.safe = safeRoot(path) == nil
+				if pathResult.safe {
+					pathResult.mapped, pathResult.relevant = sharedDirectoryPathWithIdentity(source, path, identity)
+				}
+				sharedPathCache[path] = pathResult
+			}
+			if !pathResult.safe {
 				if within(source, path) || within(path, source) {
 					return nil, nil, bad("DIRECTORY_PATH_UNVERIFIED", "相关下载任务返回不规范保存目录，本轮未整理")
 				}
 				continue
 			}
 			var relevant bool
-			sharedPath, relevant = sharedDirectoryPath(source, path)
+			sharedPath, relevant = pathResult.mapped, pathResult.relevant
 			if !relevant && len(d.Mappings) > 0 {
 				if legacy, err := mapPath(path, d.Mappings); err == nil && (within(source, legacy) || within(legacy, source)) {
 					sharedPath, relevant = legacy, true
@@ -954,7 +979,12 @@ func (a *App) directoryFilesForDownloader(ctx context.Context, d DownloaderConfi
 		if sharedPath != "" {
 			pathToCheck = sharedPath
 		}
-		mapped, e := mapDownloaderPath(settings, d, pathToCheck)
+		mappedResult, cached := mappedPathCache[pathToCheck]
+		if !cached {
+			mappedResult.path, mappedResult.err = mapDownloaderPath(settings, d, pathToCheck)
+			mappedPathCache[pathToCheck] = mappedResult
+		}
+		mapped, e := mappedResult.path, mappedResult.err
 		if e != nil {
 			if within(source, t.DownloadDir) || within(t.DownloadDir, source) {
 				return nil, nil, bad("DIRECTORY_PATH_UNVERIFIED", "下载器路径不在应用容器可见目录内，本轮未整理")
@@ -966,7 +996,7 @@ func (a *App) directoryFilesForDownloader(ctx context.Context, d DownloaderConfi
 		}
 		// Load history once, only if a task passes the directory checks.
 		if states == nil {
-			states, natives, e = a.directoryDownloadTaskState(ctx, d.ID)
+			states, natives, e = a.directoryDownloadTaskStateCached(ctx, d.ID)
 			if e != nil {
 				return nil, nil, e
 			}
@@ -984,7 +1014,7 @@ func (a *App) directoryFilesForDownloader(ctx context.Context, d DownloaderConfi
 		cacheable := true
 		ready := t.TransferReady || (!transferPoll && t.Status == "paused" && directoryTaskComplete(t))
 		if fingerprints[hash] != fingerprint || entries == nil {
-			files, err := client.Files(ctx, t.Hash)
+			files, err := a.directoryDownloaderFileList(ctx, client, d.ID, t.Hash)
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, nil, ctx.Err()
