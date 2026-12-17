@@ -212,7 +212,7 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		// rows. Letting SQLite start at the status/date index instead scanned every
 		// successful history row for every search.
 		prefix = `WITH matched AS MATERIALIZED (SELECT id FROM history_search_terms WHERE lower(title) LIKE lower(?) ESCAPE '\' OR lower(src) LIKE lower(?) ESCAPE '\' OR lower(dest) LIKE lower(?) ESCAPE '\') `
-		from = " FROM matched JOIN transferhistory ON transferhistory.id=matched.id"
+		from = " FROM matched CROSS JOIN transferhistory ON transferhistory.id=matched.id"
 		// The final three arguments belonged to the removed outer LIKE predicate.
 		args = append([]any{pattern, pattern, pattern}, args[:max(0, len(args)-3)]...)
 		predicates = predicates[1:] // the QUERY predicate became the matched CTE
