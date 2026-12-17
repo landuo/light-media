@@ -60,9 +60,3 @@ type jobQueueDisplay struct {
 	settings *Settings
 	rows     []jobView
 }
-
-type historyPageDisplay struct {
-	version int64
-	total   int
-	rows    []transferHistoryItem
-}

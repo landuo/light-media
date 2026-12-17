@@ -98,8 +98,8 @@ type App struct {
 	directoryFileMu                 [32]sync.Mutex
 	jobDisplayCache                 atomic.Pointer[jobQueueDisplay]
 	jobDisplayRefresh               atomic.Bool
-	historyPageCache                atomic.Pointer[historyPageDisplay]
-	historyCountCache               atomic.Pointer[historyCountDisplay]
+	historySnapshotMu               sync.Mutex
+	historySnapshot                 *historySnapshotCache
 	brushInventoryCache             atomic.Pointer[brushSiteDisplay]
 	sourceSiteDisplayCache          atomic.Pointer[sourceSiteDisplay]
 	managedSitesCache               atomic.Pointer[managedSiteDisplay]
@@ -364,6 +364,7 @@ func New(opts Options) (*App, error) {
 		_ = s.Close()
 		return nil, e
 	}
+	a.primeHistorySnapshot()
 	return a, nil
 }
 func (a *App) Start(parent context.Context) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -116,12 +117,6 @@ func (a *App) scanTransferHistoryMP(row interface{ Scan(...any) error }) (transf
 	return value.item(), nil
 }
 
-// Read the count and page from the same SQLite snapshot.
-type historyCountDisplay struct {
-	version int64
-	total   int
-}
-
 func (a *App) transferHistoryMPPage(ctx context.Context, page, size int) ([]transferHistoryItem, int, error) {
 	if page < 1 {
 		page = 1
@@ -129,55 +124,22 @@ func (a *App) transferHistoryMPPage(ctx context.Context, page, size int) ([]tran
 	if size < 1 || size > 1000 {
 		size = 50
 	}
-	tx, err := a.Store.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	rows, err := a.historySnapshotRows(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer tx.Rollback()
-	var version int64
-	common := page == 1 && size == 50
-	if err = tx.QueryRowContext(ctx, "SELECT version FROM navigation_list_versions WHERE name='history'").Scan(&version); err != nil {
-		return nil, 0, err
+	total := len(rows)
+	start := (page - 1) * size
+	if start >= total {
+		return []transferHistoryItem{}, total, nil
 	}
-	if common {
-		if cached := a.historyPageCache.Load(); cached != nil && cached.version == version {
-			return append([]transferHistoryItem{}, cached.rows...), cached.total, nil
-		}
+	end := start + size
+	if end > total {
+		end = total
 	}
-	var total int
-	if cached := a.historyCountCache.Load(); cached != nil && cached.version == version {
-		total = cached.total
-	} else {
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`).Scan(&total); err != nil {
-			return nil, 0, err
-		}
-		a.historyCountCache.Store(&historyCountDisplay{version: version, total: total})
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+transferHistoryMPColumns+` FROM transferhistory ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, size, (page-1)*size)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	items := []transferHistoryItem{}
-	for rows.Next() {
-		item, err := a.scanTransferHistoryMP(rows)
-		if err != nil {
-			return nil, 0, err
-		}
-		items = append(items, item)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	if common {
-		// Count variable-size database fields before retaining the common page.
-		var size int
-		for _, v := range items {
-			size += len(v.Source) + len(v.Target) + len(v.ResourceSource) + len(v.Media.Title) + len(v.Media.ProviderID) + len(v.Media.ProviderSource) + len(v.Error) + len(v.Mode) + len(v.Category) + len(v.EpisodeGroup) + len(v.CreatedAt)*2 + len(v.PlanID) + len(v.FileID) + len(v.JobID) + len(v.Episodes)*8 + 1024
-		}
-		if size <= 512<<10 {
-			a.historyPageCache.Store(&historyPageDisplay{version: version, total: total, rows: append([]transferHistoryItem{}, items...)})
-		}
+	items := make([]transferHistoryItem, 0, end-start)
+	for _, row := range rows[start:end] {
+		items = append(items, row.item())
 	}
 	return items, total, nil
 }
@@ -186,74 +148,45 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 	if status == "" && query == "" {
 		return a.transferHistoryMPPage(ctx, page, size)
 	}
-	predicates := []string{}
-	args := []any{}
-	if status == "success" {
-		predicates = append(predicates, "status=1")
-	} else if status == "failed" {
-		predicates = append(predicates, "status=0")
+	if page < 1 {
+		page = 1
 	}
-	if query != "" {
-		// MoviePilot semantics: jieba-tokenized LIKE over title, source and
-		// destination. transferhistory rows are small again; no shadow search
-		// table or trigram index is needed.
-		predicates = append(predicates, `(lower(COALESCE(title,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(src,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(dest,'')) LIKE lower(?) ESCAPE '\')`)
-		args = append(args, pattern, pattern, pattern)
+	if size < 1 || size > 1000 {
+		size = 50
 	}
-	where := ""
-	if len(predicates) > 0 {
-		where = " WHERE " + strings.Join(predicates, " AND ")
-	}
-	if query != "" {
-		// One snapshot/query for page and total.
-		rows, err := a.Store.reader().QueryContext(ctx, `SELECT `+transferHistoryMPColumns+`,COUNT(*) OVER() AS total FROM transferhistory`+where+` ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, append(append([]any{}, args...), size, (page-1)*size)...)
-		if err != nil {
-			return nil, 0, err
-		}
-		items := []transferHistoryItem{}
-		total := 0
-		for rows.Next() {
-			var row transferHistoryMPRow
-			if err = rows.Scan(append(row.scanFields(), &total)...); err != nil {
-				_ = rows.Close()
-				return nil, 0, err
-			}
-			items = append(items, row.item())
-		}
-		if err = rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, 0, err
-		}
-		_ = rows.Close()
-		if len(items) > 0 {
-			return items, total, nil
-		}
-		if err = a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`+where, args...).Scan(&total); err != nil {
-			return nil, 0, err
-		}
-		return items, total, nil
-	}
-	var total int
-	if err := a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	if total == 0 {
-		return []transferHistoryItem{}, 0, nil
-	}
-	rows, err := a.Store.reader().QueryContext(ctx, `SELECT `+transferHistoryMPColumns+` FROM transferhistory`+where+` ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
+	rows, err := a.historySnapshotRows(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	items := []transferHistoryItem{}
-	for rows.Next() {
-		item, err := a.scanTransferHistoryMP(rows)
-		if err != nil {
+	var re *regexp.Regexp
+	if query != "" {
+		if re, err = historyLikeRegexp(pattern); err != nil {
 			return nil, 0, err
 		}
-		items = append(items, item)
 	}
-	return items, total, rows.Err()
+	items := []transferHistoryItem{}
+	for _, row := range rows {
+		if status == "success" && row.Status != 1 {
+			continue
+		}
+		if status == "failed" && row.Status != 0 {
+			continue
+		}
+		if re != nil && !historyRowMatches(row, re) {
+			continue
+		}
+		items = append(items, row.item())
+	}
+	total := len(items)
+	start := (page - 1) * size
+	if start >= total {
+		return []transferHistoryItem{}, total, nil
+	}
+	end := start + size
+	if end > total {
+		end = total
+	}
+	return items[start:end], total, nil
 }
 
 func (a *App) transferHistoryMPByID(ctx context.Context, id string) (transferHistoryItem, bool, error) {
