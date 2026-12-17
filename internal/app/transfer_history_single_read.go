@@ -223,6 +223,37 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 			where = ""
 		}
 	}
+	if query != "" {
+		// One snapshot/query for the page and total avoids paying the cold HDD
+		// latency twice for a search request.
+		rows, err := a.Store.reader().QueryContext(ctx, prefix+`SELECT `+transferHistoryMPColumns+`,COUNT(*) OVER() AS total`+from+where+` ORDER BY transferhistory.date DESC,transferhistory.id DESC LIMIT ? OFFSET ?`, append(append([]any{}, args...), size, (page-1)*size)...)
+		if err != nil {
+			return nil, 0, err
+		}
+		items := []transferHistoryItem{}
+		total := 0
+		for rows.Next() {
+			var row transferHistoryMPRow
+			if err = rows.Scan(append(row.scanFields(), &total)...); err != nil {
+				_ = rows.Close()
+				return nil, 0, err
+			}
+			items = append(items, row.item())
+		}
+		if err = rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, 0, err
+		}
+		_ = rows.Close()
+		if len(items) > 0 {
+			return items, total, nil
+		}
+		// Offset past the last match: resolve the total with the cheap count.
+		if err = a.Store.reader().QueryRowContext(ctx, prefix+`SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		return items, total, nil
+	}
 	var total int
 	if err := a.Store.reader().QueryRowContext(ctx, prefix+`SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, err

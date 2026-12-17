@@ -26,7 +26,7 @@ func ensureHistorySearchTerms(ctx context.Context, db *sql.DB) error {
 
 func (a *App) historyIdle() bool {
 	last := a.historyAccess.Load()
-	return last == 0 || time.Since(time.Unix(0, last)) >= 3*time.Second
+	return last != 0 && time.Since(time.Unix(0, last)) >= 30*time.Second
 }
 
 // warmHistorySearch touches the compact search tables and the small history
@@ -55,6 +55,9 @@ func (a *App) runHistoryExecutionBackfill(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	case <-time.After(6 * time.Second):
+	}
+	if a.historyAccess.Load() == 0 {
+		a.historyAccess.Store(time.Now().UnixNano())
 	}
 	rows, err := a.Store.reader().QueryContext(ctx, `SELECT t.id FROM transferhistory t
 		LEFT JOIN history_execution e ON e.id=t.id WHERE e.id IS NULL ORDER BY t.id DESC`)
