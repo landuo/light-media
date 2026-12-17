@@ -83,6 +83,16 @@ func TestHistorySearchJiebaQueriesIndependentSQLFields(t *testing.T) {
 			t.Fatalf("query=%q total=%d got=%v want=%v", tc.query, page.Total, got, want)
 		}
 	}
+	// A query and status filter must combine without dropping the status bind
+	// argument or the status predicate (regression: INTERNAL_ERROR on q+status).
+	filtered := historyParityReadPage(t, a, "q="+url.QueryEscape("流浪地球")+"&status=failed&capabilities=deferred")
+	if filtered.Total != 4 {
+		t.Fatalf("query+failed status total=%d, want 4", filtered.Total)
+	}
+	none := historyParityReadPage(t, a, "q="+url.QueryEscape("流浪地球")+"&status=success&capabilities=deferred")
+	if none.Total != 0 || len(none.Items) != 0 {
+		t.Fatalf("query+success status total=%d items=%d, want 0", none.Total, len(none.Items))
+	}
 }
 
 func TestHistorySearchFTSReadySurvivesLegacyHistoryMigration(t *testing.T) {

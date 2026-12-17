@@ -199,8 +199,8 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		// Search the tiny projection, never the transferhistory rows themselves:
 		// archived execution metadata in src_fileitem made direct scans slow and
 		// trigram FTS cannot serve 1-2 character queries (common for Chinese).
-		predicates = append(predicates, `transferhistory.id IN (SELECT id FROM history_search_terms WHERE lower(title) LIKE lower(?) ESCAPE '\' OR lower(src) LIKE lower(?) ESCAPE '\' OR lower(dest) LIKE lower(?) ESCAPE '\')`)
-		args = append(args, pattern, pattern, pattern)
+		// Keep the status predicate separate; the query predicate is moved into
+		// the matched CTE below.
 	}
 	where := ""
 	if len(predicates) > 0 {
@@ -215,13 +215,7 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		prefix = `WITH matched AS MATERIALIZED (SELECT id FROM history_search_terms WHERE lower(title) LIKE lower(?) ESCAPE '\' OR lower(src) LIKE lower(?) ESCAPE '\' OR lower(dest) LIKE lower(?) ESCAPE '\') `
 		from = " FROM matched CROSS JOIN transferhistory ON transferhistory.id=matched.id"
 		// The final three arguments belonged to the removed outer LIKE predicate.
-		args = append([]any{pattern, pattern, pattern}, args[:max(0, len(args)-3)]...)
-		predicates = predicates[1:] // the QUERY predicate became the matched CTE
-		if len(predicates) > 0 {
-			where = " WHERE " + strings.Join(predicates, " AND ")
-		} else {
-			where = ""
-		}
+		args = append([]any{pattern, pattern, pattern}, args...)
 	}
 	if query != "" {
 		// One snapshot/query for the page and total avoids paying the cold HDD
