@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-17",
+  "feature": "容器 CPU、内存与数据库轮询资源审查及优化",
+  "baseline": {
+    "container": "0.58.136, build nas-manual-3e4aa4a7",
+    "idle_rss": "约 120-130 MiB; VmHWM 约 140 MiB; Go heap live 约 23 MiB; GOMEMLIMIT 96 MiB",
+    "cpu_profile": "30 秒采样总 CPU 6.77s（22.43% of one core）；inspectDirectoryFiles 2.65s（39.14%），claimImportJob 0.92s（13.59%），其中目录全量对账和导入队列空扫描占主要代码热点。",
+    "allocation_profile": "30 秒采样分配 252.54 MiB；directoryFilesForDownloader 约 23.09 MiB；没有发现无界缓存或内存泄漏。",
+    "database": "SQLite 约 1.7 GiB，jobs 23358 行，events 约 275k 行；events 中约 158k 行为订阅候选拒绝 DEBUG 事件。"
+  },
+  "findings_and_fixes": [
+    {
+      "finding": "scheduler 每 30 秒对 type=monitor 的目录做完整递归扫描；Linux inotify 已实时处理监控目录事件，周期全量扫描成为最大 CPU 热点。",
+      "fix": "仅 monitor 规则保留 5 分钟周期兜底对账；downloader 规则保留 30 秒清单轮询。inotify 实时事件处理不变。"
+    },
+    {
+      "finding": "两个 import worker 每 2 秒空闲领取时，claimImportJob 在缺少 queued import 专用索引的情况下使用 jobs_kind_created，扫描历史 12k+ import 任务。",
+      "fix": "新增 jobs_import_queued(created_at,id) 与 jobs_import_queued_due(run_at) 部分索引，claimImportJob 使用专用索引。"
+    },
+    {
+      "finding": "SQL fallback 的 lane 查询使用 jobs_due 通用队列索引；在其他 lane 有大量 queued 任务时会扫描无关任务。",
+      "fix": "新增 local/subscription/external 专用部分索引，并在对应 claim 和等待时间查询中用 INDEXED BY 固定索引；补充查询计划回归测试。"
+    },
+    {
+      "finding": "scheduler 每 15 秒对 site refresh 和 CookieCloud 调度各做一个 SQLite 写事务/提交，即使时间未到。",
+      "fix": "两者调度检查降为每 5 分钟一次；小时/分钟级调度精度不受影响。"
+    },
+    {
+      "finding": "recordJobEvent 无论日志级别都写入 events 表；大量订阅候选拒绝 DEBUG 事件在默认 INFO 日志下不显示，却仍写入数据库并触发导航版本。",
+      "fix": "默认仅当模块 DEBUG 被临时开启时才持久化 DEBUG 任务事件；INFO/WARN/ERROR 行为不变，历史 DEBUG 记录保留原清理策略。"
+    }
+  ],
+  "verification": {
+    "before_after": "优化后在线 CPU profile 30 秒采样 0.89s（2.97% of one core），抽样期间最大剩余热点为内置 BrushFlow 定时插件检查（0.44s）；目录全量扫描和 claimImportJob 不再出现在热点中。",
+    "memory_after": "启动稳定后 health 显示 heap_alloc 约 17.4 MiB、heap_live 约 14.7 MiB、RSS 约 100 MiB、goroutines 52；没有新增内存风险。",
+    "tests": "TestQueueLaneQueriesUsePartialIndexes、TestDebugJobEventsAreDroppedUnlessModuleDebugIsEnabled、TestPausedQueueStopsClaimsAndBlocksUntilResume、TestImportQueueSerializesSameTargetAndSkipsItForIndependentWork、TestJobQueue、TestJobSummary*、目录/日志清理相关测试通过；internal/storetest 通过；go vet ./... 通过。",
+    "production": "0.58.137 部署后 /healthz=ok；五个 queued lane 部分索引已存在；临时 loopback pprof 监听和 debug.addr 已删除并重启关闭；部署后日志中无新增队列/SQL 错误（仅有启动/停止期间的既有插件提示）。"
+  },
+  "residual_notes": [
+    "数据库约 1.7 GiB 的既有历史任务/事件未在本次在线变更中删除；保留重试、审计和恢复证据。后续如需回收磁盘，应单独设计离线归档/压缩窗口。",
+    "历史 DEBUG 事件不会因本次过滤而批量删除；新增 DEBUG 事件默认不再写入。",
+    "内置 BrushFlow 的定时检查是优化后剩余的主要 CPU 样本，属于插件自身业务工作，本次未改变插件执行语义。"
+  ],
+  "deployments": {
+    "version": "0.58.137",
+    "build": "nas-manual-bb1539e3",
+    "commit": "bb1539e3",
+    "binary_sha256": "4cc64a092953ff045605592032067b344930f3d8b5225cdf361c3b818c6df1e0",
+    "compose_before_sha256": "6526aaf0acefddc7f4118fb2c31caa615d43c2a301be256bcdea0dd9759372d9",
+    "compose_after_sha256": "1d42f18a9e0c3703a6634878f4c805703602bf24dbd707733a8f6b35bc3749c3",
+    "container_id": "4b7cf33cf33ee16df05100ce3ff04b27e8556791eda21c95381d5f47e42edfe4",
+    "health": "status=ok, version=0.58.137, build=nas-manual-bb1539e3, automation=running"
+  }
+}
