@@ -31,7 +31,7 @@ func (a *App) runHistoryExecutionBackfill(ctx context.Context) {
 	case <-time.After(5 * time.Second):
 	}
 	rows, err := a.Store.reader().QueryContext(ctx, `SELECT t.id,t.src_fileitem FROM transferhistory t
-		LEFT JOIN history_execution e ON e.id=t.id WHERE e.id IS NULL ORDER BY t.id`)
+		LEFT JOIN history_execution e ON e.id=t.id WHERE e.id IS NULL`)
 	if err != nil {
 		return
 	}
