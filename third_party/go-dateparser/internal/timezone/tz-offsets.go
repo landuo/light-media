@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/markusmobius/go-dateparser/internal/regexp"
 )
@@ -18,7 +19,24 @@ func (tod OffsetData) IsZero() bool {
 	return tod.Name == "" && tod.Regex == nil && tod.Offset == 0
 }
 
-var timezoneOffsets, rxSearch, rxSearchIgnoreCase, rxTimezoneToken = func() ([]OffsetData, *regexp.Regexp, *regexp.Regexp, *regexp.Regexp) {
+var (
+	timezoneOffsets    []OffsetData
+	rxSearch           *regexp.Regexp
+	rxSearchIgnoreCase *regexp.Regexp
+	rxTimezoneToken    *regexp.Regexp
+	timezoneInitOnce   sync.Once
+)
+
+// ensureTimezoneOffsets builds the large timezone regex index on first use.
+// These tables are package globals because callers only read them; building
+// ~1.5k compiled regexes at package init was a measurable idle-memory cost.
+func ensureTimezoneOffsets() {
+	timezoneInitOnce.Do(func() {
+		timezoneOffsets, rxSearch, rxSearchIgnoreCase, rxTimezoneToken = buildTimezoneOffsets()
+	})
+}
+
+func buildTimezoneOffsets() ([]OffsetData, *regexp.Regexp, *regexp.Regexp, *regexp.Regexp) {
 	// Process timezone info list
 	offsets := []OffsetData{}
 	regexPatterns := map[string]struct{}{}
@@ -75,4 +93,4 @@ var timezoneOffsets, rxSearch, rxSearchIgnoreCase, rxTimezoneToken = func() ([]O
 	rxSearch := regexp.MustCompile(strSearchPatterns)
 	rxSearchIgnoreCase := regexp.MustCompile("(?i)" + strSearchPatterns)
 	return offsets, rxSearch, rxSearchIgnoreCase, regexp.MustCompile("(?i)^(?:" + strSearchPatterns + ")$")
-}()
+}
