@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-17",
+  "feature": "修复内置插件 API/命令/服务假错误与系统消息 SSE 同源拒绝",
+  "reportedSymptoms": [
+    "启动时大量 plugins 模块 ERROR：读取插件 API 失败：unexpected end of JSON input",
+    "读取插件命令失败：unexpected end of JSON input",
+    "读取插件定时服务失败：unexpected end of JSON input",
+    "聚合消息通知：读取插件 API 失败：plugin: invalid_invocation",
+    "接口 · 系统服务：接收系统消息：请求被拒绝"
+  ],
+  "rootCauses": {
+    "inprocess_nil": "内置插件在同进程会话里对 get_api/get_command/get_service 返回 nil,nil；进程协议会把 nil 编码成 JSON null，但 in-process 会话直接把空 []byte 交给 readSession，json.Unmarshal 报 unexpected end of JSON input。",
+    "undeclared_method": "registerOriginalPluginAPIs 对没有声明 get_api 的插件（如聚合消息通知）仍调用 get_api；SDK 的 manifest 方法白名单返回 invalid_invocation。",
+    "system_message_origin": "浏览器 EventSource 在部分环境不带 Sec-Fetch-Site/Origin，但带同源 Referer；systemMessageHTTP 严格按 Fetch Metadata 判定，拒绝了这些同源 GET。"
+  },
+  "fixes": {
+    "inprocess": "internal/plugins/inprocess.go 在 callErr==nil 且响应为空时写入 JSON null，与进程 wire worker 行为一致。",
+    "method_guards": "getAPIs/getCommands/getServices 先检查 manifest.Methods；未声明的可选方法返回空结果，不再调用插件或记录错误。",
+    "origin_fallback": "新增 sameRequestReferer，仅当 Fetch Metadata 与 Origin 都缺失时接受同源 Referer；异源、带用户信息的 URL、错误 scheme、缺失全部凭据仍返回 403。"
+  },
+  "verification": {
+    "tests": "internal/plugins 全包通过；新增 TestInProcessNilSuccessUsesJSONNull、TestPluginGettersSkipUndeclaredMethodsAndAcceptNull、TestSystemMessageSSEAcceptsSameOriginRefererOnly；system message/app 相关定向测试通过",
+    "vet": "go vet ./... 通过",
+    "production": "0.58.134 重启后 plugins 模块无 ERROR；仅保留既有 command_registration_unavailable WARN（无插件实现 register_commands 提供方，不是加载失败）；部署后系统消息 403 计数为 0"
+  },
+  "deployments": {
+    "version": "0.58.134",
+    "build": "nas-manual-6742d459",
+    "commit": "6742d459",
+    "prior_commit": "6524e24c",
+    "binary_sha256": "3cc5634eefb7eead434d174c340a5310964e0b9add5e844a03879fb045d5b271",
+    "compose_before_sha256": "1e7e69b47008d02bc069330bbe396bfe6b37bcea1cee56fa0732f6054d9b1778",
+    "compose_after_sha256": "ec6e08de9c35370093230cd0716e208061d8337ff50c244e6818294ae0051e8c",
+    "container_id": "3cb671d37db24a891bb85e1c5940ee499b5ff554c593b140ad8ca857b693a1e0",
+    "health": "status=ok, version=0.58.134, build=nas-manual-6742d459, automation=running"
+  }
+}
