@@ -407,7 +407,7 @@ func (a *App) search(ctx context.Context, in SearchRequest, auto bool) (SearchOu
 		}
 	}
 	if t.ProviderSearchKey == "" {
-		a.saveDecision(ctx, out, t.Media)
+		a.logSearchDecision(out, t.Media)
 	}
 	return out, nil
 }

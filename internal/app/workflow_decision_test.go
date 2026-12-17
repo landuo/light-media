@@ -1,55 +1,46 @@
 package app
 
 import (
-	"context"
-	"encoding/json"
-	"strings"
 	"testing"
 
 	"light-media/internal/catalog"
-	"light-media/internal/sites"
 )
 
-func TestDecisionLogStoresOnlyJobDetailFields(t *testing.T) {
+// MoviePilot logs candidate filter decisions but does not persist a per-workflow
+// candidate document. The old local decision_log table was removed for that
+// reason; keep the compact summary line only.
+func TestDecisionCandidatesAreNotPersisted(t *testing.T) {
 	a := newTestApp(t)
-	ctx := context.Background()
-	out := SearchOutput{
-		WorkflowID: "wf-compact-decision",
-		Sites:      []SiteStatus{{ID: "site-a", Status: "ok", Count: 1}},
-		Candidates: []Candidate{{
-			Resource: sites.Resource{
-				ID:         "resource-a",
-				SiteID:     "site-a",
-				Title:      "Compact Candidate",
-				DetailsURL: "https://private.example/details",
-			},
-			Accepted:          true,
-			NeedsConfirmation: false,
-			Reasons:           []string{"符合筛选"},
-		}},
+	out := SearchOutput{WorkflowID: "wf-no-decision"}
+	a.logSearchDecision(out, catalog.Media{ID: 77, MediaType: "movie", Title: "Movie"})
+	var tables int
+	if err := a.Store.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='decision_log'`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("legacy decision_log table still present: %d, %v", tables, err)
 	}
-	a.saveDecision(ctx, out, catalog.Media{ID: 77, MediaType: "movie", Title: "Movie"})
-	records, err := a.decisionRecords(ctx, out.WorkflowID)
-	if err != nil || len(records) != 1 {
-		t.Fatalf("decision records: %d %v", len(records), err)
+}
+
+func TestLegacyDecisionTableIsDroppedOnReopen(t *testing.T) {
+	dir := t.TempDir()
+	a, err := New(Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
 	}
-	var stored struct {
-		Candidates []struct {
-			Resource struct {
-				Title  string `json:"title"`
-				SiteID string `json:"site_id"`
-			} `json:"resource"`
-			Accepted bool     `json:"accepted"`
-			Reasons  []string `json:"reasons"`
-		} `json:"candidates"`
+	if _, err = a.Store.DB.Exec(`CREATE TABLE decision_log(id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated_at TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(records[0], &stored); err != nil || len(stored.Candidates) != 1 {
-		t.Fatalf("decision payload: %s %v", records[0], err)
+	if _, err = a.Store.DB.Exec(`DELETE FROM runtime_maintenance WHERE key='drop_decision_log_v1'`); err != nil {
+		t.Fatal(err)
 	}
-	if stored.Candidates[0].Resource.Title != "Compact Candidate" || stored.Candidates[0].Resource.SiteID != "site-a" || !stored.Candidates[0].Accepted || len(stored.Candidates[0].Reasons) != 1 {
-		t.Fatalf("decision fields changed: %+v", stored.Candidates[0])
+	if err = a.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(string(records[0]), "private.example") || strings.Contains(string(records[0]), "resource-a") {
-		t.Fatalf("decision log retained full resource document: %s", records[0])
+	b, err := New(Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	var tables int
+	if err := b.Store.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='decision_log'`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("legacy decision_log table was not dropped: %d, %v", tables, err)
 	}
 }

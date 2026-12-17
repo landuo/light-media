@@ -642,7 +642,6 @@ func (l *runtimeLogger) cleanupHistory() {
 	deleteBatches(`DELETE FROM events WHERE seq IN (SELECT e.seq FROM events e JOIN jobs j ON j.id=e.job_id WHERE j.state IN ('succeeded','cancelled') AND j.updated_at<? AND e.time<? ORDER BY e.seq LIMIT 500)`, eventCutoff, eventCutoff)
 	deleteBatches(`DELETE FROM events WHERE seq IN (SELECT e.seq FROM events e JOIN jobs j ON j.id=e.job_id WHERE j.state IN ('failed','needs_review') AND j.updated_at<? AND e.time<? ORDER BY e.seq LIMIT 500)`, jobCutoff, jobCutoff)
 	deleteBatches(`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-180*24*time.Hour).Format(time.RFC3339Nano))
-	deleteBatches(`DELETE FROM decision_log WHERE id IN (SELECT id FROM decision_log WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-90*24*time.Hour).Format(time.RFC3339Nano))
 	deleteBatches(`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE state IN ('succeeded','cancelled','failed','needs_review') AND updated_at<? ORDER BY updated_at LIMIT 500)`, jobCutoff)
 	deleteBatches(`DELETE FROM import_meta WHERE id IN (SELECT id FROM import_meta WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, jobCutoff)
 	l.mu.Lock()

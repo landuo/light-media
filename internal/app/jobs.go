@@ -706,12 +706,6 @@ func (a *App) jobAPI(w http.ResponseWriter, r *http.Request, p string) (any, err
 			return nil, rowErr
 		}
 		decisions := []json.RawMessage{}
-		if j.WorkflowID != "" {
-			decisions, e = a.decisionRecords(r.Context(), j.WorkflowID)
-			if e != nil {
-				return nil, e
-			}
-		}
 		view, e := a.jobView(r.Context(), j)
 		if e != nil {
 			return nil, e
