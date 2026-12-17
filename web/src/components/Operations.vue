@@ -977,7 +977,8 @@ onUnmounted(() => {
     </div></template
   >
   <template v-else-if="view === 'jobs'"
-    ><div class="table-wrap job-queue-table">
+    ><p v-if="loading && !data" class="hint">正在加载任务队列…</p>
+    <div class="table-wrap job-queue-table">
       <table>
         <thead>
           <tr>

@@ -904,7 +904,7 @@ func (a *App) apiWorkflowRoutes(w http.ResponseWriter, r *http.Request, ctx cont
 	case strings.HasPrefix(p, "assets/"):
 		out, e = a.assetAPI(w, r, strings.TrimPrefix(p, "assets/"))
 	case p == "jobs" && method == "GET":
-		out, e = a.jobQueue(ctx)
+		out, e = a.jobQueueForDisplay(ctx)
 	case strings.HasPrefix(p, "jobs/"):
 		out, e = a.jobAPI(w, r, strings.TrimPrefix(p, "jobs/"))
 	case p == "notifications" && method == "GET":

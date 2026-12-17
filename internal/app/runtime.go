@@ -97,6 +97,7 @@ type App struct {
 	recognitionMatcher              atomic.Pointer[words.Matcher]
 	directoryFileMu                 [32]sync.Mutex
 	jobDisplayCache                 atomic.Pointer[jobQueueDisplay]
+	jobDisplayRefresh               atomic.Bool
 	historyPageCache                atomic.Pointer[historyPageDisplay]
 	historyCountCache               atomic.Pointer[historyCountDisplay]
 	brushInventoryCache             atomic.Pointer[brushSiteDisplay]

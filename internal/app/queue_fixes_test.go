@@ -202,3 +202,28 @@ func TestJobAPICancelCancelsOwnerAndRemovesIndex(t *testing.T) {
 		t.Fatalf("cancel left index depth %d", depth)
 	}
 }
+
+func TestJobQueueDisplayReturnsSnapshotForLargeRevisionGap(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	summaryJob(t, a, "site_refresh", map[string]string{"id": "first"}, "")
+	if _, err := a.jobQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	summaryJob(t, a, "site_refresh", map[string]string{"id": "second"}, "")
+	if _, err := a.Store.DB.ExecContext(ctx, `UPDATE navigation_list_versions SET version=version+200 WHERE name='jobs'`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.jobQueueForDisplay(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("stale display snapshot = %d rows, %v", len(rows), err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cached := a.jobDisplayCache.Load(); cached != nil && len(cached.rows) == 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("background job queue refresh did not complete")
+}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"light-media/internal/catalog"
 )
@@ -56,7 +57,7 @@ const jobSummaryColumns = jobSummarySubject + `,old_asset.payload,COALESCE(lates
 const jobSummaryReferenceID = `CASE WHEN j.id=j.ref_owner AND json_valid(j.payload) THEN NULLIF(json_extract(j.payload,'$.id'),'') END`
 
 const jobSummaryJoins = `
- LEFT JOIN events latest ON latest.seq=(SELECT seq FROM events WHERE job_id=j.id ORDER BY seq DESC LIMIT 1)
+ LEFT JOIN events latest ON latest.seq=(SELECT max(seq) FROM events WHERE job_id=j.id)
  LEFT JOIN downloadhistory subject_dl ON j.kind IN ('download','lark_download','subscription_download','subscription_acquisition_receipt','native_download')
    AND subject_dl.uid=` + jobSummaryReferenceID + `
  LEFT JOIN subscribe subject_sub ON j.kind='subscription'
@@ -75,6 +76,30 @@ const jobDisplayPriority = `CASE
    WHEN state IN ` + activeOrganizeStates + ` AND kind NOT IN ('import','organize_file') THEN 1
    WHEN state IN ` + activeOrganizeStates + ` THEN 2
    ELSE 3 END`
+
+// jobQueueForDisplay protects the task page from the expensive full rebuild
+// after a bulk history cleanup has advanced the navigation revision by more
+// than the incremental-change ring can cover. Small gaps still refresh
+// synchronously; a large gap serves the previous snapshot and refreshes it in
+// the background.
+func (a *App) jobQueueForDisplay(ctx context.Context) ([]jobView, error) {
+	cached := a.jobDisplayCache.Load()
+	if cached != nil && cached.settings == a.settingsSnapshot() {
+		var version int64
+		if err := a.Store.reader().QueryRowContext(ctx, `SELECT version FROM navigation_list_versions WHERE name='jobs'`).Scan(&version); err == nil && version-cached.version > 128 {
+			if a.jobDisplayRefresh.CompareAndSwap(false, true) {
+				go func() {
+					defer a.jobDisplayRefresh.Store(false)
+					refreshCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					_, _ = a.jobQueue(refreshCtx)
+				}()
+			}
+			return cached.rows, nil
+		}
+	}
+	return a.jobQueue(ctx)
+}
 
 func (a *App) jobQueue(ctx context.Context) ([]jobView, error) {
 	// Limit before reading payloads. Running and other pending work stay
