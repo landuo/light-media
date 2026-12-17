@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-17",
+  "feature": "日志页简化为关键词筛选并移除技术ID展示",
+  "changes": {
+    "filters": "前端日志页只保留关键词输入与查询/导出/实时跟随按钮；移除级别、站点、模块、任务 ID、开始时间、结束时间筛选控件，logParams 只发送 q。",
+    "live_stream": "实时 SSE 客户端只按当前关键词过滤；不再按级别、站点、模块、时间或任务 ID 过滤。",
+    "log_rows": "移除 logDetails 技术明细行，不再显示流程 ID、任务 ID、请求 ID、插件 ID、站点 ID、HTTP 方法/状态码、耗时或错误码；保留时间、中文级别、中文模块与可读操作消息，仅在 message 未包含时补充操作/对象/结果/详情。",
+    "job_link": "任务详情“查看关联日志”将任务 ID 作为关键词带入日志页；后端关键词查询仍覆盖 job_id/workflow_id，因此关联日志仍可查到，但不在行内显示 ID。",
+    "api_compatibility": "后端日志筛选参数继续保留以兼容既有接口/链接；前端日志页不再生成这些筛选条件。"
+  },
+  "verification": {
+    "frontend": "npx vue-tsc --noEmit、npm run build、npm test（667 项）通过",
+    "tests_added": "operations-log-query.test.mjs 断言 logParams 仅含 q，且 logDetails 不再暴露",
+    "health": "0.58.132 /healthz status=ok"
+  },
+  "deployments": {
+    "version": "0.58.132",
+    "build": "nas-manual-c6096c8f",
+    "commit": "c6096c8f",
+    "binary_sha256": "c028be618504dc5e153aeef94cda64ec3e2b7f01824dc276450ef93e59c143ea",
+    "compose_before_sha256": "2dc744cf65f8813a3f55d1747bdbc754fa791f38886257d7df90a015d93b7b71",
+    "compose_after_sha256": "15265758ff2fdfb3dabdf66c1b12fd9d4fcef07a220ebc73ad824546b8f7ebf9",
+    "container_id": "b38921cf55671f6b3234d3cd1234210427605c59d45170e84984eb4307ec6223"
+  }
+}
