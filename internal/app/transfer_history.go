@@ -211,13 +211,13 @@ func (a *App) transferHistoryDeleteSelection(ctx context.Context, id string) (tr
 		where = transferHistoryFileIDExpr + "=? ORDER BY id DESC LIMIT 1"
 	}
 	var row transferHistoryMPRow
-	var dest []byte
-	fields := append(row.scanFields(), &dest)
-	if err := a.Store.reader().QueryRowContext(ctx, `SELECT `+transferHistoryMPColumns+`,dest_fileitem FROM transferhistory WHERE `+where, id).Scan(fields...); err != nil {
+	var srcItem, dest []byte
+	fields := append(row.scanFields(), &srcItem, &dest)
+	if err := a.Store.reader().QueryRowContext(ctx, `SELECT `+transferHistoryMPColumns+`,src_fileitem,dest_fileitem FROM transferhistory WHERE `+where, id).Scan(fields...); err != nil {
 		return transferHistoryItem{}, err
 	}
 	item := row.item()
-	item.deleteFiles = &historyStoredFileSelection{source: historyHasFileItem(row.SrcFileItem), target: historyHasFileItem(dest)}
+	item.deleteFiles = &historyStoredFileSelection{source: historyHasFileItem(srcItem), target: historyHasFileItem(dest)}
 	return item, nil
 }
 

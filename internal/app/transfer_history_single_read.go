@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -11,13 +10,23 @@ import (
 	"light-media/internal/catalog"
 )
 
-const transferHistoryMPColumns = `id,src,src_fileitem,dest,mode,type,category,title,year,
+const transferHistoryMPColumns = `id,src,
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END,''),
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.file_id') END,''),
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.asset_id') END,''),
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END,''),
+COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.size') END,0),
+dest,mode,type,category,title,year,
 tmdbid,media_source,media_id,seasons,episodes,status,errmsg,date,episode_group`
 
 type transferHistoryMPRow struct {
 	ID           int64
 	Src          string
-	SrcFileItem  []byte
+	PlanID       string
+	FileID       string
+	AssetID      string
+	JobID        string
+	Size         int64
 	Dest         sql.NullString
 	Mode         sql.NullString
 	Type         sql.NullString
@@ -64,14 +73,6 @@ func transferHistoryMPEpisodeRange(text string) []int {
 }
 
 func (row transferHistoryMPRow) item() transferHistoryItem {
-	var internal struct {
-		PlanID  string `json:"plan_id"`
-		FileID  string `json:"file_id"`
-		AssetID string `json:"asset_id"`
-		JobID   string `json:"job_id"`
-		Size    int64  `json:"size"`
-	}
-	_ = json.Unmarshal(row.SrcFileItem, &internal)
 	kind := "movie"
 	if row.Type.String == "电视剧" {
 		kind = "tv"
@@ -88,10 +89,10 @@ func (row transferHistoryMPRow) item() transferHistoryItem {
 	created := row.Date
 	media := catalog.Media{ID: row.TMDBID.Int64, MediaType: kind, Title: row.Title.String, Year: func() int { year, _ := strconv.Atoi(row.Year.String); return year }(), ProviderSource: row.MediaSource.String, ProviderID: row.MediaID.String}
 	item := transferHistoryItem{
-		ID: strconv.FormatInt(row.ID, 10), FileID: internal.FileID, ResourceSource: row.Src,
-		PlanID: internal.PlanID, JobID: internal.JobID, JobState: map[bool]string{true: "succeeded", false: "failed"}[row.Status == 1], Media: media, Category: row.Category.String,
+		ID: strconv.FormatInt(row.ID, 10), FileID: row.FileID, ResourceSource: row.Src,
+		PlanID: row.PlanID, JobID: row.JobID, JobState: map[bool]string{true: "succeeded", false: "failed"}[row.Status == 1], Media: media, Category: row.Category.String,
 		EpisodeGroup: row.EpisodeGroup.String, Season: season, Episodes: episodes,
-		Source: row.Src, Target: row.Dest.String, Mode: row.Mode.String, Size: internal.Size,
+		Source: row.Src, Target: row.Dest.String, Mode: row.Mode.String, Size: row.Size,
 		Status: status, FileStatus: fileStatus, Error: row.Errmsg.String,
 		CreatedAt: created, UpdatedAt: created, CanRetry: row.Status == 0,
 		CanRecognize: row.Src != "",
@@ -101,7 +102,7 @@ func (row transferHistoryMPRow) item() transferHistoryItem {
 }
 
 func (value *transferHistoryMPRow) scanFields() []any {
-	return []any{&value.ID, &value.Src, &value.SrcFileItem, &value.Dest,
+	return []any{&value.ID, &value.Src, &value.PlanID, &value.FileID, &value.AssetID, &value.JobID, &value.Size, &value.Dest,
 		&value.Mode, &value.Type, &value.Category, &value.Title, &value.Year, &value.TMDBID,
 		&value.MediaSource, &value.MediaID, &value.Seasons, &value.Episodes, &value.Status,
 		&value.Errmsg, &value.Date, &value.EpisodeGroup}
@@ -193,17 +194,11 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		predicates = append(predicates, "status=0")
 	}
 	if query != "" {
-		predicates = append(predicates, `(lower(COALESCE(title,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(src,'')) LIKE lower(?) ESCAPE '\' OR lower(COALESCE(dest,'')) LIKE lower(?) ESCAPE '\')`)
+		// Search the tiny projection, never the transferhistory rows themselves:
+		// archived execution metadata in src_fileitem made direct scans slow and
+		// trigram FTS cannot serve 1-2 character queries (common for Chinese).
+		predicates = append(predicates, `transferhistory.id IN (SELECT id FROM history_search_terms WHERE lower(title) LIKE lower(?) ESCAPE '\' OR lower(src) LIKE lower(?) ESCAPE '\' OR lower(dest) LIKE lower(?) ESCAPE '\')`)
 		args = append(args, pattern, pattern, pattern)
-		// Trigram LIKE is a safe prefilter for plain queries. The original
-		// lower()/ESCAPE predicate above still makes the final decision. The
-		// subquery keeps FTS column names from making the selected columns
-		// ambiguous while still using the trigram index for row ids.
-		if a.Store.transferSearchReady.Load() && historyFTSQuerySafe(query) {
-			lowerPattern := strings.ToLower(pattern)
-			predicates = append(predicates, `transferhistory.id IN (SELECT rowid FROM history_search_fts WHERE title LIKE ? OR src LIKE ? OR dest LIKE ?)`)
-			args = append(args, lowerPattern, lowerPattern, lowerPattern)
-		}
 	}
 	where := ""
 	if len(predicates) > 0 {
@@ -233,13 +228,6 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		items = append(items, item)
 	}
 	return items, total, rows.Err()
-}
-
-func historyFTSQuerySafe(query string) bool {
-	if len([]rune(query)) < 3 {
-		return false
-	}
-	return !strings.ContainsAny(query, "%_*?\\")
 }
 
 func (a *App) transferHistoryMPByID(ctx context.Context, id string) (transferHistoryItem, bool, error) {

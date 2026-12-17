@@ -79,6 +79,24 @@ CREATE TRIGGER history_search_fts_au AFTER UPDATE OF title,src,dest ON transferh
  INSERT INTO history_search_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
 END;
 CREATE TABLE IF NOT EXISTS history_search_fts_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
+-- Small projection for LIKE searches. Searching the transferhistory rows
+-- directly would also read large archived execution metadata embedded in
+-- src_fileitem; this table keeps title/path substring queries O(history) over
+-- tiny rows and supports <3-rune queries that a trigram index cannot serve.
+CREATE TABLE IF NOT EXISTS history_search_terms(id INTEGER PRIMARY KEY,title TEXT NOT NULL,src TEXT NOT NULL,dest TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS history_search_terms_ai AFTER INSERT ON transferhistory BEGIN
+ INSERT INTO history_search_terms(id,title,src,dest) VALUES(new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
+END;
+CREATE TRIGGER IF NOT EXISTS history_search_terms_ad AFTER DELETE ON transferhistory BEGIN
+ DELETE FROM history_search_terms WHERE id=old.id;
+END;
+DROP TRIGGER IF EXISTS history_search_terms_au;
+CREATE TRIGGER history_search_terms_au AFTER UPDATE OF title,src,dest ON transferhistory BEGIN
+ INSERT INTO history_search_terms(id,title,src,dest) VALUES(new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''))
+ ON CONFLICT(id) DO UPDATE SET title=excluded.title,src=excluded.src,dest=excluded.dest;
+END;
+INSERT OR IGNORE INTO history_search_terms(id,title,src,dest)
+ SELECT id,COALESCE(title,''),src,COALESCE(dest,'') FROM transferhistory;
 `
 }
 
