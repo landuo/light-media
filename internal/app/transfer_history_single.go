@@ -73,7 +73,8 @@ END;
 CREATE TRIGGER IF NOT EXISTS history_search_fts_ad AFTER DELETE ON transferhistory BEGIN
  INSERT INTO history_search_fts(history_search_fts,rowid,title,src,dest) VALUES ('delete',old.id,COALESCE(old.title,''),old.src,COALESCE(old.dest,''));
 END;
-CREATE TRIGGER IF NOT EXISTS history_search_fts_au AFTER UPDATE ON transferhistory BEGIN
+DROP TRIGGER IF EXISTS history_search_fts_au;
+CREATE TRIGGER history_search_fts_au AFTER UPDATE OF title,src,dest ON transferhistory BEGIN
  INSERT INTO history_search_fts(history_search_fts,rowid,title,src,dest) VALUES ('delete',old.id,COALESCE(old.title,''),old.src,COALESCE(old.dest,''));
  INSERT INTO history_search_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
 END;
