@@ -374,3 +374,47 @@ func TestSystemMessageAbsoluteTimestampPreservesSourceDate(t *testing.T) {
 		})
 	}
 }
+
+func TestSystemMessageSSEAcceptsSameOriginRefererOnly(t *testing.T) {
+	a := newTestApp(t)
+	cookie := setupTestAdmin(t, a)
+	server := httptest.NewServer(a.Handler())
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 3 * time.Second
+	for _, referer := range []string{"https://foreign.invalid/page", "http://user:pass@" + strings.TrimPrefix(server.URL, "http://") + "/", "javascript:alert(1)"} {
+		req, err := http.NewRequest("GET", server.URL+"/api/system/message", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(cookie)
+		req.Header.Set("Referer", referer)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("unsafe referer accepted: %q status=%d", referer, resp.StatusCode)
+		}
+	}
+	a.systemMessages.put("system", nil, "referer-ok", nil, time.Now())
+	req, err := http.NewRequest("GET", server.URL+"/api/system/message", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	req.Header.Set("Referer", server.URL+"/logs")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("same-origin referer rejected: %d", resp.StatusCode)
+	}
+	var message systemMessage
+	if raw := readSystemFrame(t, bufio.NewReader(resp.Body)); json.Unmarshal([]byte(raw), &message) != nil || message.Text != "referer-ok" {
+		t.Fatalf("same-origin referer did not consume one message: %s", raw)
+	}
+}

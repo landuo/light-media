@@ -156,8 +156,15 @@ func (a *App) systemMessageHTTP(w http.ResponseWriter, r *http.Request) {
 	// Origin: a cookie alone cannot distinguish native clients from old browser
 	// subresources. This deliberately rejects legitimate double-missing clients.
 	fetchSite := r.Header.Get("Sec-Fetch-Site")
-	if (fetchSite == "" && r.Header.Get("Origin") == "") ||
-		(fetchSite != "" && fetchSite != "same-origin" && fetchSite != "none") || !sameRequestOrigin(r) {
+	if fetchSite == "" && r.Header.Get("Origin") == "" {
+		// Older browsers omit Fetch Metadata for EventSource on plain HTTP.
+		// A matching same-origin Referer still distinguishes a page request
+		// from a sibling origin; clients with neither remain rejected.
+		if !sameRequestReferer(r) {
+			a.writeError(w, r, &APIError{"ORIGIN_REJECTED", "请求来源不匹配", 403})
+			return
+		}
+	} else if (fetchSite != "" && fetchSite != "same-origin" && fetchSite != "none") || !sameRequestOrigin(r) {
 		a.writeError(w, r, &APIError{"ORIGIN_REJECTED", "请求来源不匹配", 403})
 		return
 	}

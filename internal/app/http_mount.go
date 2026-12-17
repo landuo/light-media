@@ -73,3 +73,22 @@ func sameRequestOrigin(r *http.Request) bool {
 	}
 	return u.Scheme == scheme && strings.EqualFold(u.Host, r.Host)
 }
+
+// sameRequestReferer is the browser fallback for a same-origin GET whose
+// Fetch Metadata headers are unavailable. It only compares scheme and host;
+// credentials, foreign hosts and downgrades are rejected.
+func sameRequestReferer(r *http.Request) bool {
+	referer := strings.TrimSpace(r.Header.Get("Referer"))
+	if referer == "" {
+		return false
+	}
+	u, err := url.Parse(referer)
+	if err != nil || u.User != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	scheme := "http"
+	if onHTTPSMount(r) || r.TLS != nil {
+		scheme = "https"
+	}
+	return u.Scheme == scheme && strings.EqualFold(u.Host, r.Host)
+}
