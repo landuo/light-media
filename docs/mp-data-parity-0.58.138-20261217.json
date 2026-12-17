@@ -1,0 +1,44 @@
+{
+  "date": "2026-12-17",
+  "feature": "移除决策明细持久化，并核对 MoviePilot 的整理数据模型",
+  "decision_log_removal": {
+    "reason": "MoviePilot v2 backend 没有 decision_log 表或对应模型；候选过滤结果通过 logger.debug（logSearchDebug）记录，不写入数据库。",
+    "code_changes": [
+      "搜索完成只保留有界的筛选摘要日志，不再写 decision_log。",
+      "任务详情不再查询 decision_log，decisions 保持空数组以兼容现有响应结构。",
+      "移除 decision_log 的 schema、record kind、清理 SQL 和持久化测试。",
+      "增加一次性启动迁移 drop_decision_log_v1，删除已有 decision_log 表；迁移失败仅记录 stderr WARN，不阻止启动。"
+    ],
+    "production_effect": "0.58.138 启动后 decision_log 表及其索引均已从生产库消失。释放约 265070 个页面（约 1.03 GiB）到 SQLite free list；主文件仍约 1.7 GiB，需要后续离线 VACUUM 才能缩小文件。"
+  },
+  "moviepilot_import_storage": {
+    "does_mp_save_import_data": true,
+    "model": "MoviePilot 用 download_history（Go port 的 model.DownloadHistory，channel='transfer'）保存整理结果，另有 download_files 保存下载器文件清单。",
+    "per_transfer_fields": [
+      "path（源路径）、type、title、year、tmdbid、imdbid、tvdbid、doubanid、bangumiid、anilistid、media_source、media_id",
+      "seasons、episodes、image、poster、downloader、download_hash、torrent_name、torrent_description、torrent_site、userid、username、channel、custom_words、media_category、episode_group、date、created_at",
+      "note JSON：source/src_storage/src_fileitem、dest/dest_storage/dest_fileitem、mode、status、errmsg、files（源文件列表）、transferinfo 等最终整理结果信息"
+    ],
+    "download_files": "downloader、download_hash、fullpath、savepath、filepath、torrentname、state，用于按下载器哈希追踪文件清单。",
+    "not_saved": "MoviePilot 没有 import_meta 表；不会保存完整 import plan、原始命名基准、预览/覆盖策略、sidecar 计划等大块计划 JSON，也不会保存逐候选筛选决定。"
+  },
+  "light_media_comparison": {
+    "transferhistory": "light-media 已有独立 transferhistory，记录最终整理执行结果（plan/job/file/source/target/status 等）；它比 MoviePilot 的单条 download_history 更偏执行队列明细。",
+    "import_meta": "light-media 的 import_meta 是自定义恢复/回执数据，包含 original_naming_bases、original_transfer、overwrite、reorganize、root_path、methods、episodes、sidecars、extension_input_sha 等；生产库约 3363 行、平均约 100 KiB、合计约 324 MiB。MoviePilot 没有等价表。",
+    "decision": "本次仅按用户要求移除 decision_log；import_meta 仍被导入恢复、整理回执、历史重做和插件回调使用，未直接删除。若继续严格向 MP 对齐，应将其拆分为短暂的 in-flight 恢复状态和最终 transfer 历史，提交后瘦身或缩短保留期。"
+  },
+  "verification": {
+    "tests": "TestDecisionCandidatesAreNotPersisted、TestLegacyDecisionTableIsDroppedOnReopen、TestJobSummaryHTTPListAndDetailStayConsistent、TestJobQueue、TestQueueLaneQueriesUsePartialIndexes、TestPausedQueueStopsClaimsAndBlocksUntilResume、TestImportQueueSerializesSameTargetAndSkipsItForIndependentWork、TestDebugJobEventsAreDroppedUnlessModuleDebugIsEnabled、TestLoggingHistoricalCleanupPreservesPendingAndRecovery 通过；go vet ./... 通过。",
+    "production": "0.58.138 部署后 /healthz=ok；sqlite_master 中 decision_log 表与索引数量均为 0；freelist_count=265070；部署后日志仅既有插件 command_registration_unavailable WARN。"
+  },
+  "deployments": {
+    "version": "0.58.138",
+    "build": "nas-manual-bed3b821",
+    "commit": "bed3b821",
+    "binary_sha256": "215968444cded1194a8b4aeee0cf4b5a740ea4234f28fa1b28a7cce4ddd46294",
+    "compose_before_sha256": "1d42f18a9e0c3703a6634878f4c805703602bf24dbd707733a8f6b35bc3749c3",
+    "compose_after_sha256": "1112ff981423596b63c2f6288b15019b3b4c10919834cef4603558de8adf1556",
+    "container_id": "885df4a1e069a5d730f065e5a8a4db8cb56d0f3178754fcd7ec9518f4b8c59e7",
+    "health": "status=ok, version=0.58.138, build=nas-manual-bed3b821, automation=running"
+  }
+}
