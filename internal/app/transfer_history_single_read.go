@@ -206,8 +206,24 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		where = " WHERE " + strings.Join(predicates, " AND ")
 	}
 	from := " FROM transferhistory"
+	prefix := ""
+	if query != "" {
+		// Drive from the small search projection and then seek the exact history
+		// rows. Letting SQLite start at the status/date index instead scanned every
+		// successful history row for every search.
+		prefix = `WITH matched AS MATERIALIZED (SELECT id FROM history_search_terms WHERE lower(title) LIKE lower(?) ESCAPE '\' OR lower(src) LIKE lower(?) ESCAPE '\' OR lower(dest) LIKE lower(?) ESCAPE '\') `
+		from = " FROM matched JOIN transferhistory ON transferhistory.id=matched.id"
+		// The final three arguments belonged to the removed outer LIKE predicate.
+		args = append([]any{pattern, pattern, pattern}, args[:max(0, len(args)-3)]...)
+		predicates = predicates[1:] // the QUERY predicate became the matched CTE
+		if len(predicates) > 0 {
+			where = " WHERE " + strings.Join(predicates, " AND ")
+		} else {
+			where = ""
+		}
+	}
 	var total int
-	if err := a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
+	if err := a.Store.reader().QueryRowContext(ctx, prefix+`SELECT COUNT(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	if total == 0 {
@@ -215,7 +231,7 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 		// the history view rejects a non-iterable items field.
 		return []transferHistoryItem{}, 0, nil
 	}
-	rows, err := a.Store.reader().QueryContext(ctx, `SELECT `+transferHistoryMPColumns+from+where+` ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
+	rows, err := a.Store.reader().QueryContext(ctx, prefix+`SELECT `+transferHistoryMPColumns+from+where+` ORDER BY transferhistory.date DESC,transferhistory.id DESC LIMIT ? OFFSET ?`, append(args, size, (page-1)*size)...)
 	if err != nil {
 		return nil, 0, err
 	}
