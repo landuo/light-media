@@ -24,69 +24,77 @@ func ensureHistorySearchTerms(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
+func (a *App) historyIdle() bool {
+	last := a.historyAccess.Load()
+	return last == 0 || time.Since(time.Unix(0, last)) >= 3*time.Second
+}
+
+// warmHistorySearch touches the compact search tables and the small history
+// columns after startup. The NAS HDD can otherwise make the first cold history
+// search take seconds even though the tables involved are tiny.
+func (a *App) warmHistorySearch(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(4 * time.Second):
+	}
+	var n int
+	_ = a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM history_search_terms`).Scan(&n)
+	_ = a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM history_execution`).Scan(&n)
+	var total int64
+	_ = a.Store.reader().QueryRowContext(ctx, `SELECT COALESCE(SUM(
+		LENGTH(COALESCE(src,''))+LENGTH(COALESCE(dest,''))+LENGTH(COALESCE(mode,''))+
+		LENGTH(COALESCE(type,''))+LENGTH(COALESCE(category,''))+LENGTH(COALESCE(title,''))+
+		LENGTH(COALESCE(year,''))+LENGTH(COALESCE(media_source,''))+LENGTH(COALESCE(media_id,''))+
+		LENGTH(COALESCE(seasons,''))+LENGTH(COALESCE(episodes,''))+LENGTH(COALESCE(errmsg,''))+
+		LENGTH(COALESCE(date,''))+LENGTH(COALESCE(episode_group,''))+COALESCE(tmdbid,0)),0) FROM transferhistory`).Scan(&total)
+}
+
 func (a *App) runHistoryExecutionBackfill(ctx context.Context) {
 	select {
 	case <-ctx.Done():
 		return
-	case <-time.After(5 * time.Second):
+	case <-time.After(6 * time.Second):
 	}
-	rows, err := a.Store.reader().QueryContext(ctx, `SELECT t.id,t.src_fileitem FROM transferhistory t
-		LEFT JOIN history_execution e ON e.id=t.id WHERE e.id IS NULL`)
+	rows, err := a.Store.reader().QueryContext(ctx, `SELECT t.id FROM transferhistory t
+		LEFT JOIN history_execution e ON e.id=t.id WHERE e.id IS NULL ORDER BY t.id DESC`)
 	if err != nil {
 		return
 	}
-	type ref struct {
-		id                     int64
-		plan, file, asset, job string
-		size                   int64
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
 	}
-	batch := make([]ref, 0, 128)
-	flush := func() bool {
-		if len(batch) == 0 {
-			return true
-		}
-		tx, e := a.Store.DB.BeginTx(ctx, nil)
-		if e != nil {
-			return false
-		}
-		for _, item := range batch {
-			if _, e = tx.ExecContext(ctx, `INSERT INTO history_execution(id,plan_id,file_id,asset_id,job_id,size) VALUES(?,?,?,?,?,?)
-				ON CONFLICT(id) DO UPDATE SET plan_id=excluded.plan_id,file_id=excluded.file_id,asset_id=excluded.asset_id,job_id=excluded.job_id,size=excluded.size`,
-				item.id, item.plan, item.file, item.asset, item.job, item.size); e != nil {
-				_ = tx.Rollback()
-				return false
+	_ = rows.Close()
+	for _, id := range ids {
+		for ctx.Err() == nil && !a.historyIdle() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
 			}
 		}
-		if e = tx.Commit(); e != nil {
-			return false
-		}
-		batch = batch[:0]
-		return true
-	}
-	for rows.Next() {
 		if ctx.Err() != nil {
-			_ = rows.Close()
 			return
 		}
-		var id int64
-		var item []byte
-		if rows.Scan(&id, &item) != nil {
+		var raw []byte
+		if err = a.Store.reader().QueryRowContext(ctx, `SELECT src_fileitem FROM transferhistory WHERE id=?`, id).Scan(&raw); err != nil {
 			continue
 		}
 		var internal struct {
 			PlanID, FileID, AssetID, JobID string
 			Size                           int64
 		}
-		_ = json.Unmarshal(item, &internal)
-		batch = append(batch, ref{id, internal.PlanID, internal.FileID, internal.AssetID, internal.JobID, internal.Size})
-		if len(batch) >= 128 && !flush() {
-			_ = rows.Close()
+		_ = json.Unmarshal(raw, &internal)
+		_, err = a.Store.DB.ExecContext(ctx, `INSERT INTO history_execution(id,plan_id,file_id,asset_id,job_id,size) VALUES(?,?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET plan_id=excluded.plan_id,file_id=excluded.file_id,asset_id=excluded.asset_id,job_id=excluded.job_id,size=excluded.size`,
+			id, internal.PlanID, internal.FileID, internal.AssetID, internal.JobID, internal.Size)
+		if err != nil {
 			return
 		}
+		a.historyPageCache.Store(nil)
 	}
-	_ = rows.Close()
-	if !flush() {
-		return
-	}
-	time.Sleep(25 * time.Millisecond)
 }

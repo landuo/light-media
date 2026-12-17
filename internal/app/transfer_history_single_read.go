@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -258,6 +259,25 @@ func (a *App) transferHistoryMPByID(ctx context.Context, id string) (transferHis
 	}
 	if err != nil {
 		return transferHistoryItem{}, false, err
+	}
+	// The compact execution projection may not yet be backfilled for legacy
+	// rows. Resolve the execution references from this single row instead of
+	// forcing the history list/search read path to touch the large FileItem blob.
+	if item.PlanID == "" || item.FileID == "" {
+		var raw []byte
+		if qerr := a.Store.reader().QueryRowContext(ctx, `SELECT src_fileitem FROM transferhistory WHERE id=?`, number).Scan(&raw); qerr == nil {
+			var internal struct {
+				PlanID  string `json:"plan_id"`
+				FileID  string `json:"file_id"`
+				AssetID string `json:"asset_id"`
+				JobID   string `json:"job_id"`
+				Size    int64  `json:"size"`
+			}
+			if json.Unmarshal(raw, &internal) == nil {
+				item.PlanID, item.FileID = internal.PlanID, internal.FileID
+				item.JobID, item.Size = internal.JobID, internal.Size
+			}
+		}
 	}
 	return item, true, nil
 }
