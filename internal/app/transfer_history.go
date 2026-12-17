@@ -307,7 +307,7 @@ func (a *App) transferHistorySelections(ctx context.Context, ids []string) ([]tr
 	rows, err := a.Store.reader().QueryContext(ctx, `WITH selected(pos,history_key) AS MATERIALIZED (SELECT wanted.key,COALESCE(
    (SELECT id FROM transferhistory WHERE id=json_extract(wanted.value,'$.number') AND id>0),
    (SELECT id FROM transferhistory WHERE `+transferHistoryFileIDExpr+`=json_extract(wanted.value,'$.key') ORDER BY id DESC LIMIT 1)) FROM json_each(?) wanted)
- SELECT pos,`+transferHistoryMPColumns+` FROM selected CROSS JOIN transferhistory h ON h.id=history_key`, string(raw))
+ SELECT pos,`+transferHistoryMPColumns+` FROM selected CROSS JOIN transferhistory ON transferhistory.id=history_key`, string(raw))
 	if err != nil {
 		return nil, err
 	}

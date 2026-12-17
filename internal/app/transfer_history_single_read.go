@@ -10,14 +10,15 @@ import (
 	"light-media/internal/catalog"
 )
 
-const transferHistoryMPColumns = `id,src,
-COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END,''),
-COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.file_id') END,''),
-COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.asset_id') END,''),
-COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END,''),
-COALESCE(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.size') END,0),
-dest,mode,type,category,title,year,
-tmdbid,media_source,media_id,seasons,episodes,status,errmsg,date,episode_group`
+const transferHistoryMPColumns = `transferhistory.id,transferhistory.src,
+COALESCE((SELECT e.plan_id FROM history_execution e WHERE e.id=transferhistory.id),''),
+COALESCE((SELECT e.file_id FROM history_execution e WHERE e.id=transferhistory.id),''),
+COALESCE((SELECT e.asset_id FROM history_execution e WHERE e.id=transferhistory.id),''),
+COALESCE((SELECT e.job_id FROM history_execution e WHERE e.id=transferhistory.id),''),
+COALESCE((SELECT e.size FROM history_execution e WHERE e.id=transferhistory.id),0),
+transferhistory.dest,transferhistory.mode,transferhistory.type,transferhistory.category,transferhistory.title,transferhistory.year,
+transferhistory.tmdbid,transferhistory.media_source,transferhistory.media_id,transferhistory.seasons,transferhistory.episodes,
+transferhistory.status,transferhistory.errmsg,transferhistory.date,transferhistory.episode_group`
 
 type transferHistoryMPRow struct {
 	ID           int64

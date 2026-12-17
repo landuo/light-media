@@ -59,15 +59,6 @@ CREATE INDEX IF NOT EXISTS ix_transfer_history_download_hash ON transferhistory(
 CREATE INDEX IF NOT EXISTS ix_transfer_history_status_date ON transferhistory(status,date);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_date_id ON transferhistory(date,id);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_media_identity ON transferhistory(media_source,media_id);
--- Internal execution references live in the MP FileItem JSON extension. The
--- archive/retry paths look plans up by these keys, and without an index each
--- lookup scanned the whole history table.
-DROP INDEX IF EXISTS ix_transfer_history_plan_id;
-DROP INDEX IF EXISTS ix_transfer_history_job_id;
-CREATE INDEX ix_transfer_history_plan_id ON transferhistory(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END)
- WHERE (CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END) IS NOT NULL;
-CREATE INDEX ix_transfer_history_job_id ON transferhistory(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END)
- WHERE (CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END) IS NOT NULL;
 CREATE VIRTUAL TABLE IF NOT EXISTS history_search_fts USING fts5(title,src,dest,content='transferhistory',content_rowid='id',tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS history_search_fts_ai AFTER INSERT ON transferhistory BEGIN
  INSERT INTO history_search_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
@@ -75,6 +66,12 @@ END;
 CREATE TRIGGER IF NOT EXISTS history_search_fts_ad AFTER DELETE ON transferhistory BEGIN
  INSERT INTO history_search_fts(history_search_fts,rowid,title,src,dest) VALUES ('delete',old.id,COALESCE(old.title,''),old.src,COALESCE(old.dest,''));
 END;
+DROP INDEX IF EXISTS ix_transfer_history_plan_id;
+DROP INDEX IF EXISTS ix_transfer_history_job_id;
+CREATE INDEX ix_transfer_history_plan_id ON transferhistory(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END)
+ WHERE (CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END) IS NOT NULL;
+CREATE INDEX ix_transfer_history_job_id ON transferhistory(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END)
+ WHERE (CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END) IS NOT NULL;
 DROP TRIGGER IF EXISTS history_search_fts_au;
 CREATE TRIGGER history_search_fts_au AFTER UPDATE OF title,src,dest ON transferhistory BEGIN
  INSERT INTO history_search_fts(history_search_fts,rowid,title,src,dest) VALUES ('delete',old.id,COALESCE(old.title,''),old.src,COALESCE(old.dest,''));
@@ -87,6 +84,29 @@ CREATE TABLE IF NOT EXISTS history_search_fts_meta(id INTEGER PRIMARY KEY CHECK(
 -- tiny rows and supports <3-rune queries that a trigram index cannot serve.
 CREATE TABLE IF NOT EXISTS history_search_terms(id INTEGER PRIMARY KEY,title TEXT NOT NULL,src TEXT NOT NULL,dest TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS history_recovery(plan_id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated_at TEXT NOT NULL);
+-- Small, JSON-free projection of execution references. History list/search must
+-- not read src_fileitem: completed plans carry archived recovery blobs there.
+CREATE TABLE IF NOT EXISTS history_execution(id INTEGER PRIMARY KEY,plan_id TEXT NOT NULL DEFAULT '',file_id TEXT NOT NULL DEFAULT '',asset_id TEXT NOT NULL DEFAULT '',job_id TEXT NOT NULL DEFAULT '',size INTEGER NOT NULL DEFAULT 0);
+CREATE TRIGGER IF NOT EXISTS history_execution_ai AFTER INSERT ON transferhistory BEGIN
+ INSERT INTO history_execution(id,plan_id,file_id,asset_id,job_id,size) VALUES(new.id,
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.plan_id') END,''),
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.file_id') END,''),
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.asset_id') END,''),
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.job_id') END,''),
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.size') END,0))
+ ON CONFLICT(id) DO UPDATE SET plan_id=excluded.plan_id,file_id=excluded.file_id,asset_id=excluded.asset_id,job_id=excluded.job_id,size=excluded.size;
+END;
+CREATE TRIGGER IF NOT EXISTS history_execution_ad AFTER DELETE ON transferhistory BEGIN DELETE FROM history_execution WHERE id=old.id; END;
+DROP TRIGGER IF EXISTS history_execution_au;
+CREATE TRIGGER history_execution_au AFTER UPDATE OF src_fileitem ON transferhistory BEGIN
+ INSERT INTO history_execution(id,plan_id,file_id,asset_id,job_id,size) VALUES(new.id,
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.plan_id') END,''),
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.file_id') END,''),
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.asset_id') END,''),
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.job_id') END,''),
+  COALESCE(CASE WHEN json_valid(new.src_fileitem) THEN json_extract(new.src_fileitem,'$.size') END,0))
+ ON CONFLICT(id) DO UPDATE SET plan_id=excluded.plan_id,file_id=excluded.file_id,asset_id=excluded.asset_id,job_id=excluded.job_id,size=excluded.size;
+END;
 CREATE TRIGGER IF NOT EXISTS history_search_terms_ai AFTER INSERT ON transferhistory BEGIN
  INSERT INTO history_search_terms(id,title,src,dest) VALUES(new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
 END;
@@ -98,8 +118,6 @@ CREATE TRIGGER history_search_terms_au AFTER UPDATE OF title,src,dest ON transfe
  INSERT INTO history_search_terms(id,title,src,dest) VALUES(new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''))
  ON CONFLICT(id) DO UPDATE SET title=excluded.title,src=excluded.src,dest=excluded.dest;
 END;
-INSERT OR IGNORE INTO history_search_terms(id,title,src,dest)
- SELECT id,COALESCE(title,''),src,COALESCE(dest,'') FROM transferhistory;
 `
 }
 

@@ -172,6 +172,10 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("schema: %w", err))
 	}
+	if err = ensureHistorySearchTerms(context.Background(), db); err != nil {
+		db.Close()
+		return fail(fmt.Errorf("history search projection: %w", err))
+	}
 	if err = migrateRecordsV2(context.Background(), db); err != nil {
 		db.Close()
 		return fail(fmt.Errorf("records migration: %w", err))
@@ -179,15 +183,6 @@ func OpenStore(dir string) (*Store, error) {
 	if err = migrateRecordsV3(context.Background(), db); err != nil {
 		db.Close()
 		return fail(fmt.Errorf("download receipt migration: %w", err))
-	}
-	// Move the short-lived compressed recovery proof out of transferhistory
-	// rows. Keeping it in src_fileitem made history rows large and slowed
-	// search/list reads on the NAS HDD.
-	if _, err = runMaintenanceOnce(context.Background(), db, "move_import_recovery_out_of_history_v1", func() error {
-		return migrateLegacyImportMetaArchive(context.Background(), db)
-	}); err != nil {
-		db.Close()
-		return fail(fmt.Errorf("import recovery migration: %w", err))
 	}
 	if _, err = runMaintenanceOnce(context.Background(), db, "deleted_directory_sources_v1", func() error {
 		return migrateDeletedDirectorySources(context.Background(), db)
