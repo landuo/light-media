@@ -59,6 +59,13 @@ CREATE INDEX IF NOT EXISTS ix_transfer_history_download_hash ON transferhistory(
 CREATE INDEX IF NOT EXISTS ix_transfer_history_status_date ON transferhistory(status,date);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_date_id ON transferhistory(date,id);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_media_identity ON transferhistory(media_source,media_id);
+-- Internal execution references live in the MP FileItem JSON extension. The
+-- archive/retry paths look plans up by these keys, and without an index each
+-- lookup scanned the whole history table.
+CREATE INDEX IF NOT EXISTS ix_transfer_history_plan_id ON transferhistory(json_extract(src_fileitem,'$.plan_id'))
+ WHERE json_extract(src_fileitem,'$.plan_id') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_transfer_history_job_id ON transferhistory(json_extract(src_fileitem,'$.job_id'))
+ WHERE json_extract(src_fileitem,'$.job_id') IS NOT NULL;
 CREATE VIRTUAL TABLE IF NOT EXISTS history_search_fts USING fts5(title,src,dest,content='transferhistory',content_rowid='id',tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS history_search_fts_ai AFTER INSERT ON transferhistory BEGIN
  INSERT INTO history_search_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
