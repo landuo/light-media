@@ -52,8 +52,12 @@ func TestCompletedImportMetaIsCompressedIntoTransferHistory(t *testing.T) {
 		t.Fatalf("archived metadata changed: %+v", got)
 	}
 	var raw string
-	if err := a.Store.DB.QueryRow(`SELECT json_extract(src_fileitem,'$._import_meta') FROM transferhistory WHERE json_extract(src_fileitem,'$.plan_id')=? LIMIT 1`, planID).Scan(&raw); err != nil || raw == "" {
+	if err := a.Store.DB.QueryRow(`SELECT payload FROM history_recovery WHERE plan_id=?`, planID).Scan(&raw); err != nil || raw == "" {
 		t.Fatalf("history archive missing: %q, %v", raw, err)
+	}
+	var legacy int
+	if err := a.Store.DB.QueryRow(`SELECT COUNT(*) FROM transferhistory WHERE json_extract(src_fileitem,'$.plan_id')=? AND json_extract(src_fileitem,'$._import_meta') IS NOT NULL`, planID).Scan(&legacy); err != nil || legacy != 0 {
+		t.Fatalf("history row still carries recovery blob: %d, %v", legacy, err)
 	}
 	// A later history edit is written back to the same compressed proof and
 	// does not resurrect the old metadata table row.
@@ -131,5 +135,47 @@ func TestTerminalJobArchivesImportMetaAndQueuedRecoveryRemains(t *testing.T) {
 	var got importMetadata
 	if err := a.Store.Get(ctx, "import_meta", planID, &got); err != nil || got.RootPath != "/library" {
 		t.Fatalf("archived metadata unavailable after terminal job: %+v %v", got, err)
+	}
+}
+
+func TestLegacyImportRecoveryExtensionMovesToRecoveryTable(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	planID := "plan-legacy-recovery-extension"
+	meta := importMetadata{RootPath: "/legacy"}
+	if err := a.Store.Put(ctx, "import_meta", planID, meta); err != nil {
+		t.Fatal(err)
+	}
+	plan := ImportPlan{ID: planID, WorkflowID: "wf", RootID: "root", Mode: "hardlink",
+		Media: catalog.Media{ID: 11, MediaType: "movie", Title: "Legacy"},
+		Files: []PlanFile{{ID: "file-c", Source: "/src/c.mkv", Target: "/library/c.mkv", Method: "hardlink"}},
+	}
+	tx, err := a.Store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeTransferHistoryMPTx(ctx, tx, transferHistoryMPInput{Plan: plan, File: plan.Files[0], Job: Job{ID: "job-legacy"}, Success: true}); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a legacy row written by an older build.
+	if _, err = a.Store.DB.ExecContext(ctx, `UPDATE transferhistory
+		SET src_fileitem=json_set(src_fileitem,'$._import_meta',?)
+		WHERE json_extract(src_fileitem,'$.plan_id')=?`, "H4sIAAAAAAAA/w==", planID); err != nil {
+		t.Fatal(err)
+	}
+	if err = migrateLegacyImportMetaArchive(ctx, a.Store.DB); err != nil {
+		t.Fatal(err)
+	}
+	var recovered string
+	if err = a.Store.DB.QueryRow(`SELECT payload FROM history_recovery WHERE plan_id=?`, planID).Scan(&recovered); err != nil || recovered == "" {
+		t.Fatalf("recovery row missing: %q %v", recovered, err)
+	}
+	var legacy int
+	if err = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM transferhistory WHERE json_extract(src_fileitem,'$.plan_id')=? AND json_extract(src_fileitem,'$._import_meta') IS NOT NULL`, planID).Scan(&legacy); err != nil || legacy != 0 {
+		t.Fatalf("legacy extension remained: %d %v", legacy, err)
 	}
 }

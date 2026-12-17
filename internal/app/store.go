@@ -180,15 +180,14 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("download receipt migration: %w", err))
 	}
-	// Decision details are not a MoviePilot table; they were an early local
-	// addition. Drop the legacy table once so its multi-hundred-MB payload does
-	// not remain as dead storage. The file still needs an offline VACUUM to
-	// return freed pages to the filesystem.
-	if _, err = runMaintenanceOnce(context.Background(), db, "drop_decision_log_v1", func() error {
-		_, dropErr := db.Exec(`DROP TABLE IF EXISTS decision_log`)
-		return dropErr
+	// Move the short-lived compressed recovery proof out of transferhistory
+	// rows. Keeping it in src_fileitem made history rows large and slowed
+	// search/list reads on the NAS HDD.
+	if _, err = runMaintenanceOnce(context.Background(), db, "move_import_recovery_out_of_history_v1", func() error {
+		return migrateLegacyImportMetaArchive(context.Background(), db)
 	}); err != nil {
-		fmt.Fprintf(os.Stderr, "{\"level\":\"WARN\",\"event\":\"decision_log_drop_failed\",\"reason\":%q}\n", err.Error())
+		db.Close()
+		return fail(fmt.Errorf("import recovery migration: %w", err))
 	}
 	if _, err = runMaintenanceOnce(context.Background(), db, "deleted_directory_sources_v1", func() error {
 		return migrateDeletedDirectorySources(context.Background(), db)
@@ -399,9 +398,8 @@ func (s *Store) Put(ctx context.Context, kind, key string, value any) error {
 		if qerr := s.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_meta WHERE id=?)`, key).Scan(&exists); qerr == nil && exists == 0 {
 			if archived, aerr := archivedImportMetaRaw(ctx, s.reader(), key); aerr == nil && len(archived) >= 0 {
 				if encoded, encErr := encodeImportMetaArchive(b); encErr == nil {
-					if _, updateErr := s.DB.ExecContext(ctx, `UPDATE transferhistory
-						SET src_fileitem=json_set(src_fileitem,'$.`+importMetaArchiveKey+`',?)
-						WHERE json_extract(src_fileitem,'$.plan_id')=?`, encoded, key); updateErr == nil {
+					if _, updateErr := s.DB.ExecContext(ctx, `INSERT INTO history_recovery(plan_id,payload,updated_at) VALUES(?,?,?)
+						ON CONFLICT(plan_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`, key, encoded, now()); updateErr == nil {
 						return nil
 					}
 				}

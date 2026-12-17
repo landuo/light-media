@@ -16,9 +16,9 @@ import (
 const importMetaArchiveKey = "_import_meta"
 
 // Completed import plans no longer keep a full import_meta row. The fields
-// needed by history and retry operations are kept as a compressed internal
-// extension on the MP-shaped transferhistory row. Active/queued plans keep the
-// normal import_meta row so restart recovery still works exactly as before.
+// needed by history and retry operations are kept in the compact
+// history_recovery table, keyed by plan id. Active/queued plans keep the normal
+// import_meta row so restart recovery still works exactly as before.
 func encodeImportMetaArchive(raw []byte) (string, error) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
@@ -53,7 +53,13 @@ func archivedImportMetaRaw(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, planID string) ([]byte, error) {
 	var encoded sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT json_extract(src_fileitem,'$.`+importMetaArchiveKey+`')
+	err := q.QueryRowContext(ctx, `SELECT payload FROM history_recovery WHERE plan_id=?`, planID).Scan(&encoded)
+	if err == nil && encoded.Valid && encoded.String != "" {
+		return decodeImportMetaArchive(encoded.String)
+	}
+	// Transitional read for databases not yet compacted by the startup
+	// migration. New archives never write this extension again.
+	err = q.QueryRowContext(ctx, `SELECT json_extract(src_fileitem,'$.`+importMetaArchiveKey+`')
 		FROM transferhistory
 		WHERE json_extract(src_fileitem,'$.plan_id')=? AND json_extract(src_fileitem,'$.`+importMetaArchiveKey+`') IS NOT NULL
 		LIMIT 1`, planID).Scan(&encoded)
@@ -83,6 +89,23 @@ func decodeImportMetaJSON(raw []byte, dst any) error {
 // history extension. If no history row exists, deleteWithoutHistory controls
 // whether the now-terminal metadata is discarded; failed/partial plans keep it
 // so the existing retry/review flow remains recoverable.
+// migrateLegacyImportMetaArchive moves recovery proofs from the old src_fileitem
+// JSON extension into the compact history_recovery table. Keeping them in the
+// history row made every list/search read large and broke the 1s response budget.
+func migrateLegacyImportMetaArchive(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `INSERT INTO history_recovery(plan_id,payload,updated_at)
+		SELECT json_extract(src_fileitem,'$.plan_id'),json_extract(src_fileitem,'$._import_meta'),COALESCE(date,'')
+		FROM transferhistory
+		WHERE json_extract(src_fileitem,'$._import_meta') IS NOT NULL
+		ON CONFLICT(plan_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `UPDATE transferhistory
+		SET src_fileitem=json_remove(src_fileitem,'$._import_meta')
+		WHERE json_extract(src_fileitem,'$._import_meta') IS NOT NULL`)
+	return err
+}
+
 func (a *App) archiveImportMetaTx(ctx context.Context, tx *sql.Tx, planID string, deleteWithoutHistory bool) (bool, error) {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT payload FROM import_meta WHERE id=?`, planID).Scan(&raw)
@@ -92,24 +115,26 @@ func (a *App) archiveImportMetaTx(ctx context.Context, tx *sql.Tx, planID string
 	if err != nil {
 		return false, err
 	}
-	encoded, err := encodeImportMetaArchive(raw)
-	if err != nil {
+	var hasHistory int
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM transferhistory WHERE json_extract(src_fileitem,'$.plan_id')=?)`, planID).Scan(&hasHistory); err != nil {
 		return false, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE transferhistory
-		SET src_fileitem=json_set(src_fileitem,'$.`+importMetaArchiveKey+`',?)
-		WHERE json_extract(src_fileitem,'$.plan_id')=?`, encoded, planID)
-	if err != nil {
-		return false, err
-	}
-	rows, _ := result.RowsAffected()
-	if rows == 0 && !deleteWithoutHistory {
+	if hasHistory != 0 {
+		encoded, encErr := encodeImportMetaArchive(raw)
+		if encErr != nil {
+			return false, encErr
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO history_recovery(plan_id,payload,updated_at) VALUES(?,?,?)
+			ON CONFLICT(plan_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`, planID, encoded, now()); err != nil {
+			return false, err
+		}
+	} else if !deleteWithoutHistory {
 		return false, nil
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM import_meta WHERE id=?`, planID); err != nil {
 		return false, err
 	}
-	return rows > 0, nil
+	return hasHistory != 0, nil
 }
 
 func (a *App) archiveImportMeta(ctx context.Context, planID string, deleteWithoutHistory bool) (bool, error) {

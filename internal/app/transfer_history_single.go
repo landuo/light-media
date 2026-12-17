@@ -62,10 +62,12 @@ CREATE INDEX IF NOT EXISTS ix_transfer_history_media_identity ON transferhistory
 -- Internal execution references live in the MP FileItem JSON extension. The
 -- archive/retry paths look plans up by these keys, and without an index each
 -- lookup scanned the whole history table.
-CREATE INDEX IF NOT EXISTS ix_transfer_history_plan_id ON transferhistory(json_extract(src_fileitem,'$.plan_id'))
- WHERE json_extract(src_fileitem,'$.plan_id') IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ix_transfer_history_job_id ON transferhistory(json_extract(src_fileitem,'$.job_id'))
- WHERE json_extract(src_fileitem,'$.job_id') IS NOT NULL;
+DROP INDEX IF EXISTS ix_transfer_history_plan_id;
+DROP INDEX IF EXISTS ix_transfer_history_job_id;
+CREATE INDEX ix_transfer_history_plan_id ON transferhistory(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END)
+ WHERE (CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.plan_id') END) IS NOT NULL;
+CREATE INDEX ix_transfer_history_job_id ON transferhistory(CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END)
+ WHERE (CASE WHEN json_valid(src_fileitem) THEN json_extract(src_fileitem,'$.job_id') END) IS NOT NULL;
 CREATE VIRTUAL TABLE IF NOT EXISTS history_search_fts USING fts5(title,src,dest,content='transferhistory',content_rowid='id',tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS history_search_fts_ai AFTER INSERT ON transferhistory BEGIN
  INSERT INTO history_search_fts(rowid,title,src,dest) VALUES (new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
@@ -84,6 +86,7 @@ CREATE TABLE IF NOT EXISTS history_search_fts_meta(id INTEGER PRIMARY KEY CHECK(
 -- src_fileitem; this table keeps title/path substring queries O(history) over
 -- tiny rows and supports <3-rune queries that a trigram index cannot serve.
 CREATE TABLE IF NOT EXISTS history_search_terms(id INTEGER PRIMARY KEY,title TEXT NOT NULL,src TEXT NOT NULL,dest TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS history_recovery(plan_id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS history_search_terms_ai AFTER INSERT ON transferhistory BEGIN
  INSERT INTO history_search_terms(id,title,src,dest) VALUES(new.id,COALESCE(new.title,''),new.src,COALESCE(new.dest,''));
 END;
