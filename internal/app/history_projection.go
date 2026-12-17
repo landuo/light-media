@@ -26,7 +26,7 @@ func ensureHistorySearchTerms(ctx context.Context, db *sql.DB) error {
 
 func (a *App) historyIdle() bool {
 	last := a.historyAccess.Load()
-	return last != 0 && time.Since(time.Unix(0, last)) >= 30*time.Second
+	return last != 0 && time.Since(time.Unix(0, last)) >= time.Second
 }
 
 // warmHistorySearch touches the compact search tables and the small history
