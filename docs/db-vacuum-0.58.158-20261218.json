@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-18",
+  "maintenance": "SQLite VACUUM 回收闲置页",
+  "downtime": "2026-12-18 00:59–01:15 Asia/Shanghai（容器停止，VACUUM INTO + 校验后切换）",
+  "before": {
+    "db_file_mib": 1718,
+    "page_count": 439651,
+    "freelist_count": 344056,
+    "live_pages_approx": 95595
+  },
+  "process": [
+    "停止 light-media 容器；确认无运行中的整理/导入任务。",
+    "使用 sqlite3 VACUUM INTO 生成独立压缩副本；原库保留用于比对。",
+    "compact 副本 PRAGMA integrity_check = ok；page_count=92657，freelist_count=0。",
+    "核对 transferhistory、downloadhistory、jobs、events、import_plan、import_meta、plugin_record、library_asset 等 15 张关键表行数，均与旧库一致。",
+    "原子替换主数据库，移走旧 WAL/SHM，启动容器；健康检查与历史 API 验证通过。",
+    "删除旧 1.7G 数据库文件，完成空间回收。"
+  ],
+  "after": {
+    "db_file_mib": 362,
+    "wal_mib": 4.1,
+    "page_count": 92675,
+    "freelist_count": 4,
+    "health": "status=ok, version=0.58.158, build=nas-manual-16863be6, automation=running",
+    "history_api": "200"
+  },
+  "remaining_backups": [
+    "/vol1/1000/docker/light-media/deployment-backups/history-recovery-before-0.58.158.db (71M, 旧恢复元数据备份)"
+  ]
+}
