@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-17",
+  "feature": "修复日志页点击任务队列后空白",
+  "symptom": "从日志菜单点击「任务队列」后页面空白；生产日志显示 GET /api/jobs 耗时 0.5-7.4 秒后被浏览器取消，返回 500/INTERNAL_ERROR（context canceled）。",
+  "root_cause": [
+    "任务列表每条记录的最新事件子查询使用 ORDER BY seq DESC LIMIT 1。SQLite 在该路径上无法利用 events_job 覆盖索引的最值优化，100 条任务产生明显随机扫描。",
+    "批量历史清理会让 navigation_list_versions 的 jobs 版本一次跳跃超过 128，任务列表缓存无法增量补齐，只能同步重建整个 100 行任务摘要。重建期间前端初始 jobs 页面只有表格和空状态，loading 时没有可见提示，因此表现为空白。"
+  ],
+  "fix": [
+    "最新事件子查询改为 SELECT max(seq) FROM events WHERE job_id=j.id，配合 events_job(job_id,seq) 使用索引最值优化。",
+    "新增 jobQueueForDisplay：当缓存设置未变且版本跳跃超过 128 时，先返回上一份任务快照，并在后台单次刷新缓存；小版本变化仍同步增量刷新，保持操作反馈最新。",
+    "jobs 页面首次加载且没有 data 时显示「正在加载任务队列…」，请求失败时显示已有错误提示，不再出现无反馈空白。"
+  ],
+  "verification": {
+    "backend_tests": "TestJobSummaryHTTPListAndDetailStayConsistent、TestJobQueueKeepsSubscriptionVisibleDuringBulkOrganize、TestJobQueueDisplayReturnsSnapshotForLargeRevisionGap、TestJobQueueIncrementReadsChangedSubjectAndNewMembership 等通过",
+    "frontend": "npm --prefix web test：667 passed / 0 failed；npm --prefix web run build 通过",
+    "vet": "go vet ./... 通过",
+    "production": "0.58.136 启动正常，/healthz=ok，部署后无 ERROR，仅既有 command_registration_unavailable WARN；线上首页已引用新构建的 index-TkjL3J7H.js 与 Operations-CfhWbS9b.js"
+  },
+  "deployments": {
+    "version": "0.58.136",
+    "build": "nas-manual-3e4aa4a7",
+    "commit": "3e4aa4a7",
+    "binary_sha256": "232d3ba7bd43058976cc596b8cd498e88d88f20acb0f3c2abffac28b23e54b7b",
+    "compose_before_sha256": "ad5c38c4661425b6e8533f17c36378e6c702b778fa015a09266129330fae5c51",
+    "compose_after_sha256": "6526aaf0acefddc7f4118fb2c31caa615d43c2a301be256bcdea0dd9759372d9",
+    "container_id": "8cb91f3b5a95a563f2f328f93f3b5c2db4b69d5bf6be9e6c3d7e544e822ea96f",
+    "health": "status=ok, version=0.58.136, build=nas-manual-3e4aa4a7, automation=running"
+  }
+}
