@@ -391,6 +391,23 @@ func (s *Store) Put(ctx context.Context, kind, key string, value any) error {
 	if e != nil {
 		return e
 	}
+	if kind == "import_meta" {
+		// Once a completed plan is compacted there is no import_meta row. Keep
+		// later history/retry adjustments in the same compressed history proof
+		// instead of recreating a second long-lived metadata row.
+		var exists int
+		if qerr := s.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_meta WHERE id=?)`, key).Scan(&exists); qerr == nil && exists == 0 {
+			if archived, aerr := archivedImportMetaRaw(ctx, s.reader(), key); aerr == nil && len(archived) >= 0 {
+				if encoded, encErr := encodeImportMetaArchive(b); encErr == nil {
+					if _, updateErr := s.DB.ExecContext(ctx, `UPDATE transferhistory
+						SET src_fileitem=json_set(src_fileitem,'$.`+importMetaArchiveKey+`',?)
+						WHERE json_extract(src_fileitem,'$.plan_id')=?`, encoded, key); updateErr == nil {
+						return nil
+					}
+				}
+			}
+		}
+	}
 	if siteAccountSnapshotKind(kind) {
 		b, e = s.sealSiteAccountSnapshot(kind, key, b)
 		if e != nil {
@@ -430,6 +447,17 @@ func (s *Store) writeRecord(ctx context.Context, kind string, write func(execer)
 func (s *Store) Get(ctx context.Context, kind, key string, dst any) error {
 	if kind == "cache" && len(key) <= 512 {
 		return s.readCatalogCache(ctx, key, dst)
+	}
+	if kind == "import_meta" {
+		var b []byte
+		e := s.reader().QueryRowContext(ctx, `SELECT payload FROM import_meta WHERE id=?`, key).Scan(&b)
+		if e == nil {
+			return decodeImportMetaJSON(b, dst)
+		}
+		if !errors.Is(e, sql.ErrNoRows) {
+			return fmt.Errorf("record %s/%s: %w", kind, key, e)
+		}
+		return s.getArchivedImportMeta(ctx, key, dst)
 	}
 	var b []byte
 	t, ok := recordTableFor(kind)

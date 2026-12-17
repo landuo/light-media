@@ -447,6 +447,7 @@ func (a *App) Start(parent context.Context) {
 	go func() { defer a.wg.Done(); a.runOriginalMarketRefresh(ctx) }()
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.runOriginalNoticeQueue(ctx) }()
+	go func() { defer a.wg.Done(); a.runImportMetaArchive(ctx) }()
 	if a.admitOriginalBackground() {
 		go func() { defer a.wg.Done(); a.synchronizeOriginalPluginsAtStartup(ctx) }()
 	}

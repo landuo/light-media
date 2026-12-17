@@ -119,6 +119,9 @@ func (a *App) finishJob(ctx context.Context, j Job, state, code, message string,
 		j2.UpdatedAt = now()
 		a.indexRefresh(j2)
 	}
+	if jobTerminal(state) {
+		a.archiveImportMetaForJob(ctx, j.ID)
+	}
 	if err := a.finishOriginalTransferTorrent(ctx, j, state); err != nil {
 		a.log("WARN", "imports", "torrent_completion_check_failed", a.clean(err.Error()), j.WorkflowID, j.ID)
 	}

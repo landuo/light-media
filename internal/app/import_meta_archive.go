@@ -1,0 +1,205 @@
+package app
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+)
+
+const importMetaArchiveKey = "_import_meta"
+
+// Completed import plans no longer keep a full import_meta row. The fields
+// needed by history and retry operations are kept as a compressed internal
+// extension on the MP-shaped transferhistory row. Active/queued plans keep the
+// normal import_meta row so restart recovery still works exactly as before.
+func encodeImportMetaArchive(raw []byte) (string, error) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(raw); err != nil {
+		_ = zw.Close()
+		return "", err
+	}
+	if err := zw.Close(); err != nil {
+		return "", err
+	}
+	return base64.RawStdEncoding.EncodeToString(buf.Bytes()), nil
+}
+
+func decodeImportMetaArchive(encoded string) ([]byte, error) {
+	compressed, err := base64.RawStdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, err
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	raw, err := io.ReadAll(io.LimitReader(zr, 16<<20))
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+func archivedImportMetaRaw(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, planID string) ([]byte, error) {
+	var encoded sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT json_extract(src_fileitem,'$.`+importMetaArchiveKey+`')
+		FROM transferhistory
+		WHERE json_extract(src_fileitem,'$.plan_id')=? AND json_extract(src_fileitem,'$.`+importMetaArchiveKey+`') IS NOT NULL
+		LIMIT 1`, planID).Scan(&encoded)
+	if err != nil {
+		return nil, err
+	}
+	if !encoded.Valid || encoded.String == "" {
+		return nil, sql.ErrNoRows
+	}
+	return decodeImportMetaArchive(encoded.String)
+}
+
+func (s *Store) getArchivedImportMeta(ctx context.Context, planID string, dst any) error {
+	raw, err := archivedImportMetaRaw(ctx, s.reader(), planID)
+	if err != nil {
+		return err
+	}
+	return decodeImportMetaJSON(raw, dst)
+}
+
+func decodeImportMetaJSON(raw []byte, dst any) error {
+	// The compacted archive contains the original importMetadata JSON object.
+	return json.Unmarshal(raw, dst)
+}
+
+// archiveImportMeta moves one completed plan's metadata into the transfer
+// history extension. If no history row exists, deleteWithoutHistory controls
+// whether the now-terminal metadata is discarded; failed/partial plans keep it
+// so the existing retry/review flow remains recoverable.
+func (a *App) archiveImportMeta(ctx context.Context, planID string, deleteWithoutHistory bool) (bool, error) {
+	// Recovery state for a queued/running import must survive even if an older
+	// terminal job for the same plan happens to finish first.
+	var active int
+	if err := a.Store.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs
+		WHERE state IN ('queued','running') AND json_extract(payload,'$.id')=?)`, planID).Scan(&active); err == nil && active != 0 {
+		return false, nil
+	}
+	var raw []byte
+	err := a.Store.DB.QueryRowContext(ctx, `SELECT payload FROM import_meta WHERE id=?`, planID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	encoded, err := encodeImportMetaArchive(raw)
+	if err != nil {
+		return false, err
+	}
+	result, err := a.Store.DB.ExecContext(ctx, `UPDATE transferhistory
+		SET src_fileitem=json_set(src_fileitem,'$.`+importMetaArchiveKey+`',?)
+		WHERE json_extract(src_fileitem,'$.plan_id')=?`, encoded, planID)
+	if err != nil {
+		return false, err
+	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 && !deleteWithoutHistory {
+		return false, nil
+	}
+	if _, err = a.Store.DB.ExecContext(ctx, `DELETE FROM import_meta WHERE id=?`, planID); err != nil {
+		return false, err
+	}
+	return rows > 0, nil
+}
+
+// archiveImportMetaForJob is called after a terminal job has committed its
+// transferhistory rows. It only removes import_meta rows that have a durable
+// history row to fall back on.
+func (a *App) archiveImportMetaForJob(ctx context.Context, jobID string) {
+	if jobID == "" {
+		return
+	}
+	archiveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	rows, err := a.Store.DB.QueryContext(archiveCtx, `SELECT DISTINCT json_extract(src_fileitem,'$.plan_id')
+		FROM transferhistory WHERE json_extract(src_fileitem,'$.job_id')=?`, jobID)
+	if err != nil {
+		return
+	}
+	var plans []string
+	for rows.Next() {
+		var planID sql.NullString
+		if rows.Scan(&planID) == nil && planID.String != "" {
+			plans = append(plans, planID.String)
+		}
+	}
+	_ = rows.Close()
+	for _, planID := range plans {
+		if _, err = a.archiveImportMeta(archiveCtx, planID, false); err != nil {
+			a.log("WARN", "imports", "import_meta_archive_failed", "整理完成后归档运行元数据失败，将在后续维护中重试", "", "")
+			return
+		}
+	}
+}
+
+// runImportMetaArchive is a startup catch-up for plans completed by older
+// builds or by a crash before the terminal archive hook ran. It deliberately
+// waits before touching the database and only processes terminal plans.
+func (a *App) runImportMetaArchive(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(60 * time.Second):
+	}
+	archived, processed := 0, 0
+	lastID := ""
+	for ctx.Err() == nil {
+		rows, err := a.Store.reader().QueryContext(ctx, `SELECT m.id, json_extract(p.payload,'$.state')
+			FROM import_meta m JOIN import_plan p ON p.id=m.id
+			WHERE json_extract(p.payload,'$.state') IN ('complete','failed','partial','superseded','cancelled')
+			AND m.id>?
+			ORDER BY m.id LIMIT 100`, lastID)
+		if err != nil {
+			return
+		}
+		type todo struct{ id, state string }
+		batch := []todo{}
+		for rows.Next() {
+			var item todo
+			if rows.Scan(&item.id, &item.state) == nil && item.id != "" {
+				batch = append(batch, item)
+			}
+		}
+		_ = rows.Close()
+		if len(batch) == 0 {
+			break
+		}
+		for _, item := range batch {
+			if ctx.Err() != nil {
+				return
+			}
+			lastID = item.id
+			deleteWithoutHistory := item.state == "complete" || item.state == "superseded" || item.state == "cancelled"
+			ok, err := a.archiveImportMeta(ctx, item.id, deleteWithoutHistory)
+			if err != nil {
+				a.log("WARN", "imports", "import_meta_archive_failed", "历史导入元数据归档失败，将在下次启动重试", "", "")
+				return
+			}
+			if ok {
+				archived++
+			}
+			processed++
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if archived > 0 || processed > 0 {
+		a.log("INFO", "imports", "import_meta_archived", fmt.Sprintf("已处理 %d 条旧整理运行记录，其中 %d 条归档到 MP 整理历史", processed, archived), "", "")
+	}
+}
