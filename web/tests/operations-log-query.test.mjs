@@ -163,3 +163,12 @@ test('structured log facts only supplement parts missing from the message', (t) 
   );
   assert.match(String(app.logLevelLabel('WARN')), /警告/);
 });
+test('log page keeps keyword as the only filter and does not render technical IDs', (t) => {
+  const { app } = mount(t);
+  app.logQuery.value = '  检查订阅  ';
+  assert.deepEqual([...app.logParams().keys()], ['q']);
+  assert.equal(app.logParams().get('q'), '检查订阅');
+  app.logQuery.value = '';
+  assert.deepEqual([...app.logParams().keys()], []);
+  assert.equal(app.logDetails, undefined);
+});

@@ -20,22 +20,6 @@ import {
 import DownloadReview from './DownloadReview.vue';
 import AppIcon from './AppIcon.vue';
 import { jobQueueInfo } from '../features/job-queue';
-function logDetails(entry: Record<string, any>) {
-  const parts = [];
-  if (entry.method) parts.push(entry.method);
-  const status = entry.http_status ?? entry.status_code;
-  if (status > 0) parts.push(`HTTP ${status}`);
-  if (entry.duration_ms != null && entry.event !== 'network_test')
-    parts.push(`${entry.duration_ms} ms`);
-  if (entry.error_code && entry.error_code !== 'none') parts.push(`错误码 ${entry.error_code}`);
-  if (entry.plugin_instance_id) parts.push(`插件 ${entry.plugin_instance_id}`);
-  if (entry.site_id) parts.push(`站点 ${entry.site_id}`);
-  if (entry.page) parts.push(`页面 ${entry.page}`);
-  if (entry.job_id) parts.push(`任务 ${entry.job_id}`);
-  if (entry.workflow_id) parts.push(`流程 ${entry.workflow_id}`);
-  if (entry.request_id) parts.push(`请求 ${entry.request_id}`);
-  return parts.join(' · ');
-}
 function logLevelLabel(level: any) {
   return (
     {
@@ -81,13 +65,7 @@ const props = defineProps<{ view: string; initialJob?: string }>(),
   removePreview = ref<any>(null),
   jobDetail = ref<any>(null),
   downloadReview = ref<any>(null),
-  logLevel = ref(''),
-  logModule = ref(''),
-  logSite = ref(''),
   logQuery = ref(''),
-  logFrom = ref(''),
-  logTo = ref(''),
-  logJob = ref(''),
   live = ref(false),
   logGap = ref(''),
   assetQuery = ref(''),
@@ -136,15 +114,8 @@ let sse: EventSource | null = null,
   logRequest: AbortController | undefined;
 let logSnapshotQuery: string | undefined;
 function logParams() {
-  return new URLSearchParams({
-    level: logLevel.value,
-    module: logModule.value,
-    site_id: logSite.value,
-    q: logQuery.value,
-    from: logFrom.value ? new Date(logFrom.value).toISOString() : '',
-    to: logTo.value ? new Date(logTo.value).toISOString() : '',
-    job_id: logJob.value,
-  });
+  const keyword = logQuery.value.trim();
+  return new URLSearchParams(keyword ? { q: keyword } : {});
 }
 async function load(silent = false) {
   if (props.view === 'jobs') return loadJobs(silent);
@@ -554,20 +525,8 @@ function stream() {
     sse.onmessage = (e) => {
       try {
         const entry = JSON.parse(e.data);
-        if (
-          (logSite.value && entry.site_id !== logSite.value) ||
-          (logLevel.value && !String(entry.level).includes(logLevel.value)) ||
-          (logModule.value && !String(entry.module).includes(logModule.value)) ||
-          (logQuery.value &&
-            !JSON.stringify(entry).toLowerCase().includes(logQuery.value.toLowerCase()))
-        )
-          return;
-        const at = new Date(entry.time).getTime();
-        if (
-          (logFrom.value && at < new Date(logFrom.value).getTime()) ||
-          (logTo.value && at > new Date(logTo.value).getTime())
-        )
-          return;
+        const needle = logQuery.value.trim().toLowerCase();
+        if (needle && !JSON.stringify(entry).toLowerCase().includes(needle)) return;
         if (!data.value) data.value = { entries: [] };
         if (entry.id && data.value.entries.some((x: any) => x.id === entry.id)) return;
         data.value.entries.unshift(entry);
@@ -591,7 +550,7 @@ function stream() {
 onMounted(() => {
   root.value = ui.settings?.default_root || ui.settings?.roots?.[0]?.id || '';
   if (props.view === 'logs' && props.initialJob)
-    logJob.value = decodeURIComponent(props.initialJob);
+    logQuery.value = decodeURIComponent(props.initialJob);
   load();
   if (props.view === 'jobs' && props.initialJob)
     inspectJob({ id: decodeURIComponent(props.initialJob) });
@@ -1089,38 +1048,10 @@ onUnmounted(() => {
   <template v-else-if="view === 'logs'"
     ><section class="panel logs-filter">
       <form class="form-grid" @submit.prevent="load()">
-        <VSelect
-          v-model="logLevel"
-          label="级别"
-          :items="[
-            { title: '全部级别', value: '' },
-            { title: 'DEBUG', value: 'DEBUG' },
-            { title: 'INFO', value: 'INFO' },
-            { title: 'WARN', value: 'WARN' },
-            { title: 'ERROR', value: 'ERROR' },
-          ]"
-        /><VSelect
-          v-model="logSite"
-          label="站点"
-          :items="[
-            { title: '全部站点', value: '' },
-            ...(ui.settings?.sites || []).map((s: any) => ({
-              title: String(s.name || s.id).trim(),
-              value: s.id,
-            })),
-          ]"
-        /><VTextField
-          v-model="logModule"
-          placeholder="如 import、download、fnos"
-          label="模块"
-        /><VTextField v-model="logJob" placeholder="精确关联任务" label="任务 ID" /><VTextField
+        <VTextField
           v-model="logQuery"
-          placeholder="日志内容、操作、对象、结果、请求或流程 ID"
-          label="关键词 / 请求 ID"
-        /><VTextField v-model="logFrom" type="datetime-local" label="开始时间" /><VTextField
-          v-model="logTo"
-          type="datetime-local"
-          label="结束时间"
+          placeholder="操作、对象、结果或关联 ID"
+          label="关键词"
         />
         <div class="button-row">
           <button type="button" class="button" @click="go('jobs')">任务队列</button
@@ -1173,7 +1104,6 @@ onUnmounted(() => {
               >{{ fact.label }}：{{ fact.value }}</span
             ></small
           >
-          <small>{{ logDetails(entry) }}</small>
         </span>
       </div>
       <div v-if="!data?.entries?.length && !loading" class="empty-state">
