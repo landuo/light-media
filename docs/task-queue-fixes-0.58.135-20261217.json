@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-17",
+  "feature": "任务队列调度、取消、暂停与领取性能修复",
+  "fixed": [
+    "暂停自动化不再被内存索引或 import claim 绕过：indexDue 和 claimImportJob 与 SQL fallback 使用一致的暂停规则；暂停期间仅允许显式 asset_check，恢复时唤醒本地/远程/订阅/导入四类 worker。",
+    "空闲 worker 的等待时间改为按 lane 计算；暂停时不再对不可领取的 queued 行做 50ms 轮询。",
+    "导入 worker 领取改为 created_at/id keyset 分页，每批最多 64 条；scope 读取移出 importAdmissionsMu，锁只覆盖冲突判断、条件更新和登记。",
+    "内存索引不再每次 claim 全量扫描：新增 all/general/local/external/subscription 的就绪堆，按 run_at/created_at 懒校验弹出候选；保留索引中的权威 entries。",
+    "订阅下载优先逻辑每次 claim 只执行一次，不再对每个整理候选重复扫描；过滤未到 run_at 的任务和普通搜索内部下载，批量查询缺失的订阅意向。",
+    "SQL fallback 的订阅下载优先子查询改用 downloadhistory.uid，修复 intent.id 无法匹配字符串意向 ID 的问题。",
+    "新增 subscriptionWake 独立通道；chat refresh 直接唤醒订阅 worker；resume 同时唤醒 import/subscription/general。",
+    "jobAPI 取消会取消正在运行任务的 context，并从索引移除；retry 会从当前 row 重建索引并唤醒对应 lane；finishJob 更新行数为 0 时按数据库当前行重建索引，避免 running 僵尸条目。",
+    "subjectBusy 从每次遍历索引并 JSON 反序列化改为 kind+subject 计数 map，批量 enqueue 的 O(N²) 退化消除。",
+    "site_refresh/site_cookiecloud_sync 移入独立 external lane，运行时使用 2 个 local worker + 1 个 external worker；通用 general lane 保留用于兼容和测试。",
+    "任务增加保守执行上限（站点/订阅类 30 分钟、站点/下载/刮削类 2 小时、导入整理类 24 小时），超时转为可诊断的 JOB_TIMEOUT；明确取消仍可立即取消运行 context。",
+    "失败/待核对任务及事件从永久保留改为 365 天后清理；成功/取消任务事件 90 天、任务 365 天的原有规则保留。"
+  ],
+  "design_notes": [
+    "未给所有任务设置短硬超时，避免误杀合法的大文件整理/复制；超时上限按任务类别保守设置。",
+    "运行时 worker 从 2 general 改为 2 local + 1 external；general lane 仅保留兼容查询路径，既有 claimJob(generalJobs) 行为不变。",
+    "队列仍以 SQLite 行为持久记录，内存索引只负责调度；取消/重试后的索引以数据库当前 row 重新对齐。"
+  ],
+  "verification": {
+    "tests": "queue_fixes_test.go 新增暂停、lane、订阅唤醒、取消 context、索引同步、未来订阅下载不抢占、job API 取消、外部 lane 等测试；原有 JobIndex/JobSubject/ImportQueue/JobSummary/JobQueue/日志清理测试通过",
+    "other": "internal/storetest 通过；internal/plugins 全包通过；go vet ./... 通过",
+    "production": "0.58.135 启动后 /healthz=ok；部署后无 ERROR，仅保留既有的 command_registration_unavailable WARN",
+    "known_baseline": "internal/app 全量测试中的旧 download/subscription fixture 顺序失败仍存在，不作为本次通过证据"
+  },
+  "deployments": {
+    "version": "0.58.135",
+    "build": "nas-manual-7de03bfc",
+    "commit": "7de03bfc",
+    "binary_sha256": "c3b2406f5e93f7ed6c12663354f87f856198e7215a0e104755809e17a6ccc046",
+    "compose_before_sha256": "ec6e08de9c35370093230cd0716e208061d8337ff50c244e6818294ae0051e8c",
+    "compose_after_sha256": "ad5c38c4661425b6e8533f17c36378e6c702b778fa015a09266129330fae5c51",
+    "container_id": "e58d156d5e51fdf6103a5514ab242b0d52019cddba9dc534531bbe271419b50c",
+    "health": "status=ok, version=0.58.135, build=nas-manual-7de03bfc, automation=running"
+  }
+}
