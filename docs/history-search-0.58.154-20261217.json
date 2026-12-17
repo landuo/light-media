@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-17",
+  "issue": "整理历史搜索慢或超时（生产出现 29.9s/30.5s/30.8s 后 500/504）",
+  "root_cause": [
+    "历史搜索通过 transitionhistory 的 FTS5 外部内容表执行 title/src/dest 三列 OR LIKE；该写法退化为联邦表扫描，并重新读取历史行。",
+    "已完成任务的压缩恢复元数据被写入 transferhistory.src_fileitem 的 _import_meta 扩展，单行最大约 124KB；历史列表/搜索读取 src_fileitem 时产生大量随机小 IO。",
+    "中文 1-2 字查询无法使用 trigram FTS，原先回退到对带大 JSON 的 transferhistory 全表 LIKE。"
+  ],
+  "fixes": [
+    "新增 history_search_terms 轻量投影表，由触发器与 transferhistory 同步；搜索使用该表做 jieba 风格的 LIKE 匹配，支持 1-2 字中文。",
+    "新增 history_execution 轻量投影表，保存 plan_id/file_id/asset_id/job_id/size；历史列表/搜索查询不再读取 src_fileitem。",
+    "搜索使用 MATERIALIZED 匹配集合并以 CROSS JOIN 驱动 transferhistory 主键查询；查询计划为小表扫描后按 rowid 精确查找。",
+    "过滤搜索把总数与分页结果合并为一次 COUNT(*) OVER() 查询，减少一次冷盘往返。",
+    "启动后 4 秒预热历史搜索投影与小字段页；执行引用回填使用空闲窗口并跳过已有记录，详情接口对未回填行提供单行兜底。",
+    "移除启动时重建 transferhistory 大型表达式索引的 DDL；保留单行紧凑索引投影用于恢复查询。"
+  ],
+  "production_result": {
+    "version": "0.58.154",
+    "build": "nas-manual-98af5518",
+    "commit": "98af5518",
+    "binary_sha256": "59c6cef3e3bb7bc46001cd92cf8439491d9d0d04ec3fe238d3ca880d0bb28f60",
+    "compose_before_sha256": "970e250f7d139ebca00d1769be899c5f924aecc61cb2258ee6642ec036a0203d",
+    "compose_after_sha256": "ff1d52ce8af69755ec4da361e0ce8ff41e5785fa0194652c29becc74411757e4",
+    "container_id": "c6c6f0119c8693cb06ad83cd76e4e1c6de57003a1dc1a26253f7a5a12dc585e7",
+    "health": "status=ok, version=0.58.154, build=nas-manual-98af5518, automation=running",
+    "history_rows": 1675,
+    "history_search_terms_rows": 1675,
+    "history_execution_rows": 1675,
+    "benchmark": "生产只读 SQL，q=诛仙，status=success：首次冷查询 0.844s，后续 0.009s/0.008s（同一合并且 COUNT(*) OVER() 查询）；修复前同一请求 29.9s–30.8s 并返回 500/504。"
+  },
+  "verification": [
+    "TestHistorySearchWords、TestHistoryParityV031SupportsThousandRowPages、TestHistoryDeleteLegacyAliasUsesIndex、TestCompletedImportMetaIsCompressedIntoTransferHistory、TestTerminalJobArchivesImportMetaAndQueuedRecoveryRemains 通过。",
+    "internal/storetest 通过；go vet ./... 通过。",
+    "生产 history_execution 已补齐 1675/1675 行；history_search_terms 1675/1675 行。"
+  ],
+  "notes": [
+    "为确保历史重做/删除/插件回调仍可读取旧恢复元数据，旧 src_fileitem._import_meta 数据仍保留；搜索与列表路径已不再读取该大字段。",
+    "数据库物理文件仍约 1.8 GiB，历史归档大字段清理与 VACUUM 仍需单独安排低峰维护；不影响本次搜索响应。"
+  ]
+}
