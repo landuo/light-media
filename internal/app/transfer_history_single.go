@@ -75,7 +75,6 @@ CREATE INDEX IF NOT EXISTS ix_transfer_history_download_hash ON transferhistory(
 CREATE INDEX IF NOT EXISTS ix_transfer_history_status_date ON transferhistory(status,date);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_date_id ON transferhistory(date,id);
 CREATE INDEX IF NOT EXISTS ix_transfer_history_media_identity ON transferhistory(media_source,media_id);
-CREATE TABLE IF NOT EXISTS history_recovery(plan_id TEXT PRIMARY KEY,payload TEXT NOT NULL,updated_at TEXT NOT NULL);
 `
 }
 

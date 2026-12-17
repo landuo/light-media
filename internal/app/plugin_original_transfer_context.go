@@ -23,7 +23,7 @@ import (
 type originalTransferFileContext struct {
 	Item     *plugins.ModuleFileItem `json:"fileitem,omitempty"`
 	Meta     json.RawMessage         `json:"meta"`
-	Media    json.RawMessage         `json:"mediainfo"`
+	Media    json.RawMessage         `json:"mediainfo,omitempty"`
 	Episodes json.RawMessage         `json:"episodes_info,omitempty"`
 }
 

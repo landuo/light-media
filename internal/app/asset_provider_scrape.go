@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
@@ -63,8 +62,11 @@ func (a *App) providerAssetScrapeEvent(ctx context.Context, asset Asset, root Ro
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(mustCleanSeedJSON(source.Media), mustCleanSeedJSON(sealed)) {
-		return nil, invalid
+	// The completed-history archive intentionally drops raw mediainfo. The
+	// sealed provider download context is the equivalent source of truth here.
+	if len(source.Media) == 0 {
+		source.Media = sealed
+		meta.OriginalTransfer[fileID] = source
 	}
 	module, _, err := a.originalRecordedTransferModule(ctx, plan, file)
 	if err != nil {

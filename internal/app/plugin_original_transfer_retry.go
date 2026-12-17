@@ -114,27 +114,8 @@ func (a *App) recognizeOriginalTransferRetry(ctx context.Context, path string, p
 	if err != nil {
 		return nil, err
 	}
-	if prior.RootID != "" {
-		var priorMeta importMetadata
-		if err := a.Store.Get(ctx, "import_meta", prior.ID, &priorMeta); err != nil {
-			return nil, err
-		}
-		source := priorMeta.OriginalTransfer[file.ID]
-		if file.ParentFileID != "" {
-			for _, sidecar := range priorMeta.Sidecars[file.ParentFileID] {
-				if sidecar.Source == file.Source && sidecar.Original != nil {
-					source = *sidecar.Original
-					break
-				}
-			}
-		}
-		if len(source.Media) != 0 {
-			value, err := decodeSourceJSON(source.Media)
-			if err != nil {
-				return nil, err
-			}
-			meta.Set("episode_group", sourceMap(value)["episode_group"])
-		}
+	if prior.RootID != "" && prior.EpisodeGroup != "" {
+		meta.Set("episode_group", prior.EpisodeGroup)
 	}
 	return a.originalCatalogRecognizeByMetaMethod(ctx, "recognize_media", meta, func(meta *releasemeta.MetaObject) (json.RawMessage, error) {
 		return a.originalMetadataRecognizeNative(ctx, meta)

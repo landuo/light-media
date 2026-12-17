@@ -359,9 +359,10 @@ func (s *Store) Put(ctx context.Context, kind, key string, value any) error {
 		var exists int
 		if qerr := s.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM import_meta WHERE id=?)`, key).Scan(&exists); qerr == nil && exists == 0 {
 			if archived, aerr := archivedImportMetaRaw(ctx, s.reader(), key); aerr == nil && len(archived) >= 0 {
-				if encoded, encErr := encodeImportMetaArchive(b); encErr == nil {
-					if _, updateErr := s.DB.ExecContext(ctx, `INSERT INTO history_recovery(plan_id,payload,updated_at) VALUES(?,?,?)
-						ON CONFLICT(plan_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`, key, encoded, now()); updateErr == nil {
+				if encoded, encErr := encodeImportMetaForHistory(b); encErr == nil {
+					if _, updateErr := s.DB.ExecContext(ctx, `UPDATE transferhistory
+						SET src_fileitem=json_set(src_fileitem,'$.`+importMetaArchiveKey+`',?)
+						WHERE json_extract(src_fileitem,'$.plan_id')=?`, encoded, key); updateErr == nil {
 						return nil
 					}
 				}

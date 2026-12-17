@@ -15,10 +15,10 @@ import (
 
 const importMetaArchiveKey = "_import_meta"
 
-// Completed import plans no longer keep a full import_meta row. The fields
-// needed by history and retry operations are kept in the compact
-// history_recovery table, keyed by plan id. Active/queued plans keep the normal
-// import_meta row so restart recovery still works exactly as before.
+// Completed import plans keep no full import_meta row and no separate history
+// metadata table. A small, trimmed execution context is kept in the history
+// row's internal FileItem extension for local redo/plugin hooks. Active/queued
+// plans keep the normal import_meta row so restart recovery works as before.
 func encodeImportMetaArchive(raw []byte) (string, error) {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
@@ -49,27 +49,70 @@ func decodeImportMetaArchive(encoded string) ([]byte, error) {
 	return raw, nil
 }
 
+// trimImportMetadataForHistory drops the two bulk recognition payloads that
+// MoviePilot history does not persist. The remaining fields are small execution
+// references needed by local history redo/plugin hooks; the bulk media/episode
+// data is re-recognized when a later operation actually needs it.
+func trimImportMetadataForHistory(meta importMetadata) importMetadata {
+	if meta.OriginalTransfer != nil {
+		trimmed := make(map[string]originalTransferFileContext, len(meta.OriginalTransfer))
+		for id, source := range meta.OriginalTransfer {
+			source.Media = nil
+			source.Episodes = nil
+			trimmed[id] = source
+		}
+		meta.OriginalTransfer = trimmed
+	}
+	if meta.Sidecars != nil {
+		trimmed := make(map[string][]importSidecar, len(meta.Sidecars))
+		for parent, sides := range meta.Sidecars {
+			copied := make([]importSidecar, len(sides))
+			for i, side := range sides {
+				if side.Original != nil {
+					original := *side.Original
+					original.Media = nil
+					original.Episodes = nil
+					side.Original = &original
+				}
+				copied[i] = side
+			}
+			trimmed[parent] = copied
+		}
+		meta.Sidecars = trimmed
+	}
+	return meta
+}
+
+func encodeImportMetaForHistory(raw []byte) (string, error) {
+	var meta importMetadata
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return "", err
+	}
+	slim, err := json.Marshal(trimImportMetadataForHistory(meta))
+	if err != nil {
+		return "", err
+	}
+	return encodeImportMetaArchive(slim)
+}
+
 func archivedImportMetaRaw(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, planID string) ([]byte, error) {
 	var encoded sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT payload FROM history_recovery WHERE plan_id=?`, planID).Scan(&encoded)
-	if err == nil && encoded.Valid && encoded.String != "" {
-		return decodeImportMetaArchive(encoded.String)
-	}
-	// Transitional read for databases not yet compacted by the startup
-	// migration. New archives never write this extension again.
-	err = q.QueryRowContext(ctx, `SELECT json_extract(src_fileitem,'$.`+importMetaArchiveKey+`')
+	err := q.QueryRowContext(ctx, `SELECT json_extract(src_fileitem,'$.`+importMetaArchiveKey+`')
 		FROM transferhistory
 		WHERE json_extract(src_fileitem,'$.plan_id')=? AND json_extract(src_fileitem,'$.`+importMetaArchiveKey+`') IS NOT NULL
 		LIMIT 1`, planID).Scan(&encoded)
-	if err != nil {
-		return nil, err
+	if err == nil && encoded.Valid && encoded.String != "" {
+		return decodeImportMetaArchive(encoded.String)
 	}
-	if !encoded.Valid || encoded.String == "" {
-		return nil, sql.ErrNoRows
+	// Transitional read for databases not yet migrated by the startup
+	// maintenance job. Once migration finishes the table is dropped.
+	var legacy sql.NullString
+	if legacyErr := q.QueryRowContext(ctx, `SELECT payload FROM history_recovery WHERE plan_id=?`, planID).Scan(&legacy); legacyErr == nil && legacy.Valid && legacy.String != "" {
+		return decodeImportMetaArchive(legacy.String)
 	}
-	return decodeImportMetaArchive(encoded.String)
+	return nil, sql.ErrNoRows
 }
 
 func (s *Store) getArchivedImportMeta(ctx context.Context, planID string, dst any) error {
@@ -89,22 +132,6 @@ func decodeImportMetaJSON(raw []byte, dst any) error {
 // history extension. If no history row exists, deleteWithoutHistory controls
 // whether the now-terminal metadata is discarded; failed/partial plans keep it
 // so the existing retry/review flow remains recoverable.
-// migrateLegacyImportMetaArchive moves recovery proofs from the old src_fileitem
-// JSON extension into the compact history_recovery table. Keeping them in the
-// history row made every list/search read large and broke the 1s response budget.
-func migrateLegacyImportMetaArchive(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, `INSERT INTO history_recovery(plan_id,payload,updated_at)
-		SELECT json_extract(src_fileitem,'$.plan_id'),json_extract(src_fileitem,'$._import_meta'),COALESCE(date,'')
-		FROM transferhistory
-		WHERE json_extract(src_fileitem,'$._import_meta') IS NOT NULL
-		ON CONFLICT(plan_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`); err != nil {
-		return err
-	}
-	_, err := db.ExecContext(ctx, `UPDATE transferhistory
-		SET src_fileitem=json_remove(src_fileitem,'$._import_meta')
-		WHERE json_extract(src_fileitem,'$._import_meta') IS NOT NULL`)
-	return err
-}
 
 func (a *App) archiveImportMetaTx(ctx context.Context, tx *sql.Tx, planID string, deleteWithoutHistory bool) (bool, error) {
 	var raw []byte
@@ -120,12 +147,13 @@ func (a *App) archiveImportMetaTx(ctx context.Context, tx *sql.Tx, planID string
 		return false, err
 	}
 	if hasHistory != 0 {
-		encoded, encErr := encodeImportMetaArchive(raw)
+		encoded, encErr := encodeImportMetaForHistory(raw)
 		if encErr != nil {
 			return false, encErr
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO history_recovery(plan_id,payload,updated_at) VALUES(?,?,?)
-			ON CONFLICT(plan_id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at`, planID, encoded, now()); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE transferhistory
+			SET src_fileitem=json_set(src_fileitem,'$.`+importMetaArchiveKey+`',?)
+			WHERE json_extract(src_fileitem,'$.plan_id')=?`, encoded, planID); err != nil {
 			return false, err
 		}
 	} else if !deleteWithoutHistory {
@@ -267,5 +295,101 @@ func (a *App) runImportMetaArchive(ctx context.Context) {
 	}
 	if archived > 0 || processed > 0 {
 		a.log("INFO", "imports", "import_meta_archived", fmt.Sprintf("已处理 %d 条旧整理运行记录，其中 %d 条归档到 MP 整理历史", processed, archived), "", "")
+	}
+}
+
+// runHistoryRecoveryMigration converts the temporary history_recovery table
+// into trimmed per-history-row metadata, then removes the table. The history
+// list/search snapshot never reads this table; migration can run in background.
+func (a *App) runHistoryRecoveryMigration(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(30 * time.Second):
+	}
+	a.migrateHistoryRecovery(ctx)
+}
+
+func (a *App) migrateHistoryRecovery(ctx context.Context) {
+	var exists int
+	if err := a.Store.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_recovery')`).Scan(&exists); err != nil || exists == 0 {
+		return
+	}
+	historyIDs := map[string][]int64{}
+	rows, err := a.Store.reader().QueryContext(ctx, `SELECT id,COALESCE(json_extract(src_fileitem,'$.plan_id'),'') FROM transferhistory`)
+	if err != nil {
+		return
+	}
+	for rows.Next() {
+		var id int64
+		var planID string
+		if rows.Scan(&id, &planID) == nil && planID != "" {
+			historyIDs[planID] = append(historyIDs[planID], id)
+		}
+	}
+	_ = rows.Close()
+	lastID := ""
+	for ctx.Err() == nil {
+		recoveryRows, err := a.Store.reader().QueryContext(ctx, `SELECT plan_id,payload FROM history_recovery WHERE plan_id>? ORDER BY plan_id LIMIT 100`, lastID)
+		if err != nil {
+			return
+		}
+		type item struct {
+			plan    string
+			payload string
+		}
+		batch := []item{}
+		for recoveryRows.Next() {
+			var value item
+			if recoveryRows.Scan(&value.plan, &value.payload) == nil && value.plan != "" {
+				batch = append(batch, value)
+			}
+		}
+		_ = recoveryRows.Close()
+		if len(batch) == 0 {
+			break
+		}
+		tx, err := a.Store.DB.BeginTx(ctx, nil)
+		if err != nil {
+			return
+		}
+		for _, value := range batch {
+			lastID = value.plan
+			raw, decodeErr := decodeImportMetaArchive(value.payload)
+			if decodeErr != nil {
+				_ = tx.Rollback()
+				return
+			}
+			encoded, encodeErr := encodeImportMetaForHistory(raw)
+			if encodeErr != nil {
+				_ = tx.Rollback()
+				return
+			}
+			if len(historyIDs[value.plan]) == 0 {
+				// Keep terminal failure metadata that has no history row yet; it
+				// must stay available to the retry/review flow.
+				continue
+			}
+			for _, id := range historyIDs[value.plan] {
+				if _, err = tx.ExecContext(ctx, `UPDATE transferhistory SET src_fileitem=json_set(src_fileitem,'$.`+importMetaArchiveKey+`',?) WHERE id=?`, encoded, id); err != nil {
+					_ = tx.Rollback()
+					return
+				}
+			}
+			if _, err = tx.ExecContext(ctx, `DELETE FROM history_recovery WHERE plan_id=?`, value.plan); err != nil {
+				_ = tx.Rollback()
+				return
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ctx.Err() == nil {
+		var remaining int
+		if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_recovery`).Scan(&remaining); err == nil && remaining == 0 {
+			_, _ = a.Store.DB.ExecContext(ctx, `DROP TABLE IF EXISTS history_recovery`)
+		}
 	}
 }
