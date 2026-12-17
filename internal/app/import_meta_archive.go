@@ -83,16 +83,9 @@ func decodeImportMetaJSON(raw []byte, dst any) error {
 // history extension. If no history row exists, deleteWithoutHistory controls
 // whether the now-terminal metadata is discarded; failed/partial plans keep it
 // so the existing retry/review flow remains recoverable.
-func (a *App) archiveImportMeta(ctx context.Context, planID string, deleteWithoutHistory bool) (bool, error) {
-	// Recovery state for a queued/running import must survive even if an older
-	// terminal job for the same plan happens to finish first.
-	var active int
-	if err := a.Store.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs
-		WHERE state IN ('queued','running') AND json_extract(payload,'$.id')=?)`, planID).Scan(&active); err == nil && active != 0 {
-		return false, nil
-	}
+func (a *App) archiveImportMetaTx(ctx context.Context, tx *sql.Tx, planID string, deleteWithoutHistory bool) (bool, error) {
 	var raw []byte
-	err := a.Store.DB.QueryRowContext(ctx, `SELECT payload FROM import_meta WHERE id=?`, planID).Scan(&raw)
+	err := tx.QueryRowContext(ctx, `SELECT payload FROM import_meta WHERE id=?`, planID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -103,7 +96,7 @@ func (a *App) archiveImportMeta(ctx context.Context, planID string, deleteWithou
 	if err != nil {
 		return false, err
 	}
-	result, err := a.Store.DB.ExecContext(ctx, `UPDATE transferhistory
+	result, err := tx.ExecContext(ctx, `UPDATE transferhistory
 		SET src_fileitem=json_set(src_fileitem,'$.`+importMetaArchiveKey+`',?)
 		WHERE json_extract(src_fileitem,'$.plan_id')=?`, encoded, planID)
 	if err != nil {
@@ -113,10 +106,33 @@ func (a *App) archiveImportMeta(ctx context.Context, planID string, deleteWithou
 	if rows == 0 && !deleteWithoutHistory {
 		return false, nil
 	}
-	if _, err = a.Store.DB.ExecContext(ctx, `DELETE FROM import_meta WHERE id=?`, planID); err != nil {
+	if _, err = tx.ExecContext(ctx, `DELETE FROM import_meta WHERE id=?`, planID); err != nil {
 		return false, err
 	}
 	return rows > 0, nil
+}
+
+func (a *App) archiveImportMeta(ctx context.Context, planID string, deleteWithoutHistory bool) (bool, error) {
+	// Recovery state for a queued/running import must survive even if an older
+	// terminal job for the same plan happens to finish first.
+	var active int
+	if err := a.Store.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs
+		WHERE state IN ('queued','running') AND json_extract(payload,'$.id')=?)`, planID).Scan(&active); err == nil && active != 0 {
+		return false, nil
+	}
+	tx, err := a.Store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	ok, err := a.archiveImportMetaTx(ctx, tx, planID, deleteWithoutHistory)
+	if err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return ok, nil
 }
 
 // archiveImportMetaForJob is called after a terminal job has committed its
@@ -181,22 +197,47 @@ func (a *App) runImportMetaArchive(ctx context.Context) {
 		if len(batch) == 0 {
 			break
 		}
-		for _, item := range batch {
-			if ctx.Err() != nil {
-				return
+		active := map[string]bool{}
+		activeRows, aerr := a.Store.reader().QueryContext(ctx, `SELECT DISTINCT json_extract(payload,'$.id') FROM jobs WHERE state IN ('queued','running')`)
+		if aerr == nil {
+			for activeRows.Next() {
+				var id sql.NullString
+				if activeRows.Scan(&id) == nil && id.String != "" {
+					active[id.String] = true
+				}
 			}
+			_ = activeRows.Close()
+		}
+		tx, txErr := a.Store.DB.BeginTx(ctx, nil)
+		if txErr != nil {
+			a.log("WARN", "imports", "import_meta_archive_failed", "历史导入元数据归档失败，将在下次启动重试", "", "")
+			return
+		}
+		batchArchived := 0
+		batchProcessed := 0
+		for _, item := range batch {
 			lastID = item.id
+			if active[item.id] {
+				continue
+			}
 			deleteWithoutHistory := item.state == "complete" || item.state == "superseded" || item.state == "cancelled"
-			ok, err := a.archiveImportMeta(ctx, item.id, deleteWithoutHistory)
+			ok, err := a.archiveImportMetaTx(ctx, tx, item.id, deleteWithoutHistory)
 			if err != nil {
+				_ = tx.Rollback()
 				a.log("WARN", "imports", "import_meta_archive_failed", "历史导入元数据归档失败，将在下次启动重试", "", "")
 				return
 			}
 			if ok {
-				archived++
+				batchArchived++
 			}
-			processed++
+			batchProcessed++
 		}
+		if txErr = tx.Commit(); txErr != nil {
+			a.log("WARN", "imports", "import_meta_archive_failed", "历史导入元数据归档失败，将在下次启动重试", "", "")
+			return
+		}
+		archived += batchArchived
+		processed += batchProcessed
 		time.Sleep(25 * time.Millisecond)
 	}
 	if archived > 0 || processed > 0 {
