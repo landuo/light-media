@@ -154,8 +154,11 @@ func (a *App) enqueue(ctx context.Context, kind string, payload any, wf string) 
 // Signal after commit so an idle worker can see the new row when it wakes.
 func (a *App) wakeQueuedJob(kind string) {
 	wake := a.jobWake
-	if kind == "import" {
+	switch kind {
+	case "import":
 		wake = a.importWake
+	case "subscription":
+		wake = a.subscriptionWake
 	}
 	select {
 	case wake <- struct{}{}:
@@ -228,7 +231,21 @@ const (
 	generalJobs
 	subscriptionJobs
 	importJobs
+	localJobs
+	externalJobs
 )
+
+// Kinds whose work is dominated by remote HTTP/site waiting. They get their own
+// worker so a slow site refresh cannot occupy both general slots.
+const externalJobKindsSQL = `('site_refresh','site_cookiecloud_sync')`
+
+func externalJobKind(kind string) bool {
+	switch kind {
+	case "site_refresh", "site_cookiecloud_sync":
+		return true
+	}
+	return false
+}
 
 func (a *App) claim(ctx context.Context) (Job, error) {
 	return a.claimJob(ctx, allJobs)
@@ -286,9 +303,14 @@ func (a *App) claimJobByQuery(ctx context.Context, lane jobLane) (Job, error) {
 		j, e = find(` AND kind='subscription'`)
 	case generalJobs:
 		j, e = find(` AND kind NOT IN ('subscription','import')`)
-		if e != nil {
-			break
-		}
+	case localJobs:
+		j, e = find(` AND kind NOT IN ('subscription','import') AND kind NOT IN ` + externalJobKindsSQL)
+	case externalJobs:
+		j, e = find(` AND kind IN ` + externalJobKindsSQL)
+	default:
+		j, e = find("")
+	}
+	if e == nil && (lane == generalJobs || lane == localJobs) {
 		// Subscription downloads keep the existing file safety checks, but
 		// can submit ahead of bulk organizing. Preserve FIFO for other work.
 		// Look up the intent so jobs already queued by older builds also qualify.
@@ -296,7 +318,7 @@ func (a *App) claimJobByQuery(ctx context.Context, lane jobLane) (Job, error) {
 		case "organize_prepare", "organize_file", "reorganize_cleanup", "quality_cleanup", "scrape", "fnos_sync":
 			download, err := find(` AND kind='download' AND EXISTS (
 				SELECT 1 FROM downloadhistory AS intent WHERE intent.record_kind='intent'
-				AND intent.id=json_extract(jobs.payload,'$.id')
+				AND intent.uid=json_extract(jobs.payload,'$.id')
 				AND COALESCE(json_extract(intent.payload,'$.subscription_id'),'')!='')`)
 			if err == nil {
 				j = download
@@ -304,8 +326,6 @@ func (a *App) claimJobByQuery(ctx context.Context, lane jobLane) (Job, error) {
 				return Job{}, err
 			}
 		}
-	default:
-		j, e = find("")
 	}
 	if e != nil {
 		return Job{}, e
@@ -333,7 +353,7 @@ func (a *App) jobWorker(ctx context.Context, lane jobLane) {
 	if lane == importJobs {
 		wake = a.importWake
 	} else if lane == subscriptionJobs {
-		wake = nil // Leave general job wakeups for the workers that can claim them.
+		wake = a.subscriptionWake
 	}
 	for {
 		if ctx.Err() != nil {
@@ -347,7 +367,7 @@ func (a *App) jobWorker(ctx context.Context, lane jobLane) {
 		if ctx.Err() != nil {
 			return
 		}
-		delay := a.nextQueueDelay(ctx)
+		delay := a.nextQueueDelayForLane(ctx, lane)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -363,10 +383,42 @@ func (a *App) jobWorker(ctx context.Context, lane jobLane) {
 // nextQueueDelay reports how long until the earliest queued row is due, bounded
 // so a clock change or a row inserted by another path is still picked up.
 func (a *App) nextQueueDelay(ctx context.Context) time.Duration {
+	return a.nextQueueDelayForLane(ctx, allJobs)
+}
+
+// nextQueueDelayForLane bounds an idle worker's wait to work that its own lane
+// can claim. Paused automation only waits for explicit asset checks; resume
+// wakes every lane instead of waiting for a queue poll.
+func (a *App) nextQueueDelayForLane(ctx context.Context, lane jobLane) time.Duration {
+	paused := a.paused()
+	if paused && lane != generalJobs && lane != allJobs && lane != localJobs {
+		return 30 * time.Second
+	}
+	query := `SELECT MIN(run_at) FROM jobs WHERE state='queued'`
+	switch lane {
+	case subscriptionJobs:
+		query += ` AND kind='subscription'`
+	case importJobs:
+		query += ` AND kind='import'`
+	case generalJobs:
+		query += ` AND kind NOT IN ('subscription','import','lark_download','subscription_download')`
+	case localJobs:
+		query += ` AND kind NOT IN ('subscription','import','lark_download','subscription_download') AND kind NOT IN ` + externalJobKindsSQL
+	case externalJobs:
+		query += ` AND kind IN ` + externalJobKindsSQL
+	default:
+		query += ` AND kind NOT IN ('lark_download','subscription_download')`
+	}
+	if paused {
+		query += ` AND kind='asset_check'`
+	}
+	query += ` AND (kind!='download' OR COALESCE(json_extract(payload,'$._ordinary_search_attempt'),'')='')`
 	var runAt sql.NullInt64
-	err := a.Store.DB.QueryRowContext(ctx,
-		`SELECT MIN(run_at) FROM jobs WHERE state='queued'`).Scan(&runAt)
+	err := a.Store.DB.QueryRowContext(ctx, query).Scan(&runAt)
 	if err != nil || !runAt.Valid {
+		if paused {
+			return 30 * time.Second
+		}
 		return 2 * time.Second
 	}
 	wait := time.Until(time.Unix(runAt.Int64, 0))
@@ -379,6 +431,22 @@ func (a *App) nextQueueDelay(ctx context.Context) time.Duration {
 	return wait
 }
 
+// jobExecutionTimeout bounds accidental hangs without putting a short limit on
+// legitimate large media operations. Cancellation from the API still cancels
+// the same context immediately.
+func jobExecutionTimeout(kind string) time.Duration {
+	switch kind {
+	case "site_refresh", "site_cookiecloud_sync", "subscription_add", "subscription_stats", "subscription_completion_prepare", "subscription_completion":
+		return 30 * time.Minute
+	case "download", "native_download", "download_file_deleted", "scrape", "fnos_sync", "library_scan", "asset_check", "directory_check":
+		return 2 * time.Hour
+	case "import", "organize_prepare", "organize_file", "reorganize_cleanup", "quality_cleanup":
+		return 24 * time.Hour
+	default:
+		return 6 * time.Hour
+	}
+}
+
 func (a *App) runClaimedJob(ctx context.Context, j Job) {
 	if j.Kind == "import" || j.Kind == "organize_file" {
 		defer a.organizeLive.copies.Delete(j.ID)
@@ -388,12 +456,21 @@ func (a *App) runClaimedJob(ctx context.Context, j Job) {
 	if j.importRun != nil {
 		defer j.importRun.release()
 	}
-	meta := a.jobLogMeta(ctx, j)
-	ctx = withJobLogMeta(ctx, meta)
-	a.eventResult(ctx, j, "INFO", j.Kind, "started", logResultStarted, "")
-	e := a.safeRun(a.traceContext(ctx, j.WorkflowID, j.ID, j.RequestID), j)
+	jobCtx, cancel := context.WithTimeout(ctx, jobExecutionTimeout(j.Kind))
+	defer cancel()
+	a.registerRunningJob(j.ID, cancel)
+	defer a.unregisterRunningJob(j.ID)
+	meta := a.jobLogMeta(jobCtx, j)
+	jobCtx = withJobLogMeta(jobCtx, meta)
+	a.eventResult(jobCtx, j, "INFO", j.Kind, "started", logResultStarted, "")
+	e := a.safeRun(a.traceContext(jobCtx, j.WorkflowID, j.ID, j.RequestID), j)
 	if ctx.Err() != nil {
 		return
+	}
+	if errors.Is(jobCtx.Err(), context.DeadlineExceeded) {
+		if e == nil || errors.Is(e, context.DeadlineExceeded) {
+			e = bad("JOB_TIMEOUT", "任务执行超过允许时间，已停止")
+		}
 	}
 	var currentState string
 	var currentGeneration int
@@ -617,6 +694,7 @@ func (a *App) jobAPI(w http.ResponseWriter, r *http.Request, p string) (any, err
 		return a.organizeJobResult(r.Context(), j, result)
 	}
 	if len(parts) == 2 && r.Method == "POST" {
+		action := parts[1]
 		var result sql.Result
 		switch parts[1] {
 		case "retry":
@@ -641,16 +719,23 @@ func (a *App) jobAPI(w http.ResponseWriter, r *http.Request, p string) (any, err
 		if n, _ := result.RowsAffected(); n != 1 {
 			return nil, bad("JOB_CHANGED", "任务状态已变化，请刷新后操作")
 		}
+		if action == "cancel" {
+			a.cancelRunningJob(j.ID)
+			a.indexRemove(j.ID)
+		} else {
+			a.syncIndexFromRow(r.Context(), j.ID)
+			a.wakeQueuedJob(j.Kind)
+		}
 		if (j.Kind == "import" || j.Kind == "organize_file" || j.Kind == "reorganize_cleanup" || j.Kind == "quality_cleanup") && parts[1] == "cancel" {
 			if e = a.closeOriginalScrapeBatch(r.Context(), originalScrapeBatchID(j), false); e != nil {
 				return nil, e
 			}
 		}
-		action := "已重新加入队列"
+		description := "已重新加入队列"
 		if parts[1] == "cancel" {
-			action = "已取消"
+			description = "已取消"
 		}
-		a.event(r.Context(), j, "INFO", "jobs", parts[1], jobActionLabel(j.Kind)+"："+action)
+		a.event(r.Context(), j, "INFO", "jobs", parts[1], jobActionLabel(j.Kind)+"："+description)
 		return map[string]bool{"accepted": true}, nil
 	}
 	return nil, &APIError{"NOT_FOUND", "接口不存在", 404}

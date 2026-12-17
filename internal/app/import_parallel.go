@@ -58,76 +58,96 @@ func (run *importAdmission) release() {
 
 // Claim in queue order, but skip jobs whose scope is busy. A younger job
 // may only pass a waiting job when it also has no conflict with that job.
+const importClaimBatch = 64
+
 func (a *App) claimImportJob(ctx context.Context) (Job, error) {
-	a.importAdmissionsMu.Lock()
-	defer a.importAdmissionsMu.Unlock()
-	at := time.Now()
-	jobs, err := a.queryJobs(ctx, `SELECT `+jobColumns+` FROM jobs
- WHERE kind='import' AND state='queued'
- ORDER BY created_at,id`)
-	if err != nil {
-		return Job{}, err
-	}
-	if len(jobs) == 0 {
+	if a.paused() {
 		return Job{}, sql.ErrNoRows
 	}
-	var waiting []*importAdmission
+	at := time.Now()
 	native := a.canFreezeNativeImport()
-	for _, job := range jobs {
-		if err := ctx.Err(); err != nil {
+	var waiting []*importAdmission
+	lastCreated, lastID := "", ""
+	for {
+		jobs, err := a.queryJobs(ctx, `SELECT `+jobColumns+` FROM jobs
+ WHERE kind='import' AND state='queued'
+ AND (created_at>? OR (created_at=? AND id>?))
+ ORDER BY created_at,id LIMIT ?`, lastCreated, lastCreated, lastID, importClaimBatch)
+		if err != nil {
 			return Job{}, err
 		}
-		run := a.importJobScope(ctx, job, native)
-		if job.RunAt > at.Unix() {
-			// A deferred retry keeps its place for the same known paths and
-			// slots without holding an import worker or blocking unrelated work.
-			if !run.exclusive {
+		if len(jobs) == 0 {
+			break
+		}
+		for _, job := range jobs {
+			if err := ctx.Err(); err != nil {
+				return Job{}, err
+			}
+			run := a.importJobScope(ctx, job, native)
+			if job.RunAt > at.Unix() {
+				// A deferred retry keeps its place for the same known paths and
+				// slots without holding an import worker or blocking unrelated work.
+				if !run.exclusive {
+					waiting = append(waiting, run)
+				}
+				continue
+			}
+			// Scope reads happen outside the admission lock. Only the final
+			// conflict check and conditional row claim need the lock.
+			a.importAdmissionsMu.Lock()
+			busy := false
+			for _, active := range a.importAdmissions {
+				if run.conflicts(active) {
+					busy = true
+					break
+				}
+			}
+			for _, older := range waiting {
+				if run.conflicts(older) {
+					busy = true
+					break
+				}
+			}
+			if busy {
+				a.importAdmissionsMu.Unlock()
+				if run.exclusive {
+					return Job{}, sql.ErrNoRows // Let active work drain before an exclusive operation.
+				}
 				waiting = append(waiting, run)
+				continue
 			}
-			continue
-		}
-		busy := false
-		for _, active := range a.importAdmissions {
-			if run.conflicts(active) {
-				busy = true
-				break
-			}
-		}
-		for _, older := range waiting {
-			if run.conflicts(older) {
-				busy = true
-				break
-			}
-		}
-		if busy {
-			if run.exclusive {
-				break // Let active work drain before an exclusive operation.
-			}
-			waiting = append(waiting, run)
-			continue
-		}
-		job.UpdatedAt = now()
-		result, err := a.Store.DB.ExecContext(ctx, `UPDATE jobs
+			job.UpdatedAt = now()
+			result, err := a.Store.DB.ExecContext(ctx, `UPDATE jobs
  SET state='running',attempt=attempt+1,generation=generation+1,updated_at=?
  WHERE id=? AND kind='import' AND generation=? AND state=? AND run_at<=?`,
-			job.UpdatedAt, job.ID, job.Generation, job.State, at.Unix())
-		if err != nil {
-			return Job{}, err
+				job.UpdatedAt, job.ID, job.Generation, job.State, at.Unix())
+			if err != nil {
+				a.importAdmissionsMu.Unlock()
+				return Job{}, err
+			}
+			changed, err := result.RowsAffected()
+			if err != nil {
+				a.importAdmissionsMu.Unlock()
+				return Job{}, err
+			}
+			if changed == 0 {
+				a.importAdmissionsMu.Unlock()
+				continue
+			}
+			job.State, job.Attempt, job.Generation = "running", job.Attempt+1, job.Generation+1
+			if a.importAdmissions == nil {
+				a.importAdmissions = make(map[string]*importAdmission)
+			}
+			a.importAdmissions[job.ID] = run
+			job.importRun = run
+			a.importAdmissionsMu.Unlock()
+			return job, nil
 		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return Job{}, err
+		last := jobs[len(jobs)-1]
+		lastCreated, lastID = last.CreatedAt, last.ID
+		if len(jobs) < importClaimBatch {
+			break
 		}
-		if changed == 0 {
-			continue
-		}
-		job.State, job.Attempt, job.Generation = "running", job.Attempt+1, job.Generation+1
-		if a.importAdmissions == nil {
-			a.importAdmissions = make(map[string]*importAdmission)
-		}
-		a.importAdmissions[job.ID] = run
-		job.importRun = run
-		return job, nil
 	}
 	return Job{}, sql.ErrNoRows
 }

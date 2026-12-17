@@ -67,7 +67,14 @@ func (a *App) finishJob(ctx context.Context, j Job, state, code, message string,
 	}
 	changed, _ := result.RowsAffected()
 	if changed != 1 {
-		return false, tx.Commit()
+		if e := tx.Commit(); e != nil {
+			return false, e
+		}
+		// A cancel/retry may have moved the row while this execution was
+		// running. Reconcile the index from the authoritative row instead of
+		// leaving a stale running entry behind.
+		a.syncIndexFromRow(ctx, j.ID)
+		return false, nil
 	}
 	if state == "succeeded" && j.Kind == "subscription" {
 		if e = a.finishOriginalChatRSSQualityRootTx(ctx, tx, j); e != nil {

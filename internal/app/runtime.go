@@ -150,6 +150,9 @@ type App struct {
 	authAttempts                    map[string][]time.Time
 	jobWake                         chan struct{}
 	importWake                      chan struct{}
+	subscriptionWake                chan struct{}
+	jobRunningMu                    sync.Mutex
+	jobRunning                      map[string]context.CancelFunc
 	wg                              sync.WaitGroup
 	importMu                        sync.RWMutex
 	importTargetProbe               importTargetProbe
@@ -221,7 +224,7 @@ func New(opts Options) (*App, error) {
 	if e != nil {
 		return nil, e
 	}
-	a := &App{pluginDeveloperMode: opts.PluginDeveloperMode, bigMemoryMode: opts.BigMemoryMode, safeMode: opts.SafeMode, RestartRequested: make(chan struct{}, 1), Store: s, Dir: opts.DataDir, web: opts.Web, control: "running", authAttempts: map[string][]time.Time{}, jobWake: make(chan struct{}, 1), importWake: make(chan struct{}, importWorkerCount), materials: map[string][]byte{}}
+	a := &App{pluginDeveloperMode: opts.PluginDeveloperMode, bigMemoryMode: opts.BigMemoryMode, safeMode: opts.SafeMode, RestartRequested: make(chan struct{}, 1), Store: s, Dir: opts.DataDir, web: opts.Web, control: "running", authAttempts: map[string][]time.Time{}, jobWake: make(chan struct{}, 1), importWake: make(chan struct{}, importWorkerCount), subscriptionWake: make(chan struct{}, 1), materials: map[string][]byte{}}
 	a.frontendVersion = opts.FrontendVersion
 	a.originalHostDouban.searchStamp = time.Now().Format("20060102")
 	a.originalHostOCRHost = originalHostOCRStartupHost(os.LookupEnv)
@@ -417,8 +420,10 @@ func (a *App) Start(parent context.Context) {
 	}
 	for i := 0; i < 2; i++ {
 		a.wg.Add(1)
-		go func() { defer a.wg.Done(); a.jobWorker(ctx, generalJobs) }()
+		go func() { defer a.wg.Done(); a.jobWorker(ctx, localJobs) }()
 	}
+	a.wg.Add(1)
+	go func() { defer a.wg.Done(); a.jobWorker(ctx, externalJobs) }()
 	for i := 0; i < importWorkerCount; i++ {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); a.jobWorker(ctx, importJobs) }()

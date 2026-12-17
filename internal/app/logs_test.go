@@ -494,3 +494,26 @@ func TestHistoricalCleanupPrunesExpiredAuditRowsAndJobs(t *testing.T) {
 		t.Fatalf("active job was removed: %d, %v", running, err)
 	}
 }
+
+func TestHistoricalCleanupPrunesOneYearFailedAndReviewJobs(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	old := time.Now().Add(-400 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	for _, state := range []string{"failed", "needs_review"} {
+		id := "job_old_" + state
+		if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO jobs(id,workflow_id,kind,state,payload,run_at,created_at,updated_at) VALUES(?,?,?,?,?,0,?,?)`, id, "wf", "scrape", state, []byte(`{}`), old, old); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Store.DB.ExecContext(ctx, `INSERT INTO events(time,workflow_id,job_id,level,module,event,message) VALUES(?,?,?,?,?,?,?)`, old, "wf", id, "INFO", "test", "fixture", "old"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.logs.cleanupHistory()
+	var jobs, events int
+	if err := a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE id LIKE 'job_old_%'`).Scan(&jobs); err != nil || jobs != 0 {
+		t.Fatalf("expired unresolved jobs = %d, %v", jobs, err)
+	}
+	if err := a.Store.DB.QueryRow(`SELECT COUNT(*) FROM events WHERE job_id LIKE 'job_old_%'`).Scan(&events); err != nil || events != 0 {
+		t.Fatalf("expired unresolved events = %d, %v", events, err)
+	}
+}

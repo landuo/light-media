@@ -583,8 +583,10 @@ func (l *runtimeLogger) pruneFilesBudget(days, total int) {
 func (l *runtimeLogger) cleanupHistory() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	// Only final successful/cancelled tasks are eligible. Failed/review/running tasks
-	// retain their diagnostic events until explicitly resolved; recovery state is never deleted.
+	// Successful/cancelled diagnostics are kept for 90 days; unresolved
+	// failed/needs_review records stay for a year so they remain actionable, but
+	// are eventually bounded instead of accumulating forever. Running work and
+	// recovery state are never deleted.
 	var cleanupErr error
 	deleteBatches := func(query string, args ...any) {
 		if cleanupErr != nil {
@@ -606,11 +608,13 @@ func (l *runtimeLogger) cleanupHistory() {
 	}
 	now := time.Now().UTC()
 	eventCutoff := now.Add(-90 * 24 * time.Hour).Format(time.RFC3339Nano)
+	jobCutoff := now.Add(-365 * 24 * time.Hour).Format(time.RFC3339Nano)
 	deleteBatches(`DELETE FROM events WHERE seq IN (SELECT e.seq FROM events e JOIN jobs j ON j.id=e.job_id WHERE j.state IN ('succeeded','cancelled') AND j.updated_at<? AND e.time<? ORDER BY e.seq LIMIT 500)`, eventCutoff, eventCutoff)
+	deleteBatches(`DELETE FROM events WHERE seq IN (SELECT e.seq FROM events e JOIN jobs j ON j.id=e.job_id WHERE j.state IN ('failed','needs_review') AND j.updated_at<? AND e.time<? ORDER BY e.seq LIMIT 500)`, jobCutoff, jobCutoff)
 	deleteBatches(`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-180*24*time.Hour).Format(time.RFC3339Nano))
 	deleteBatches(`DELETE FROM decision_log WHERE id IN (SELECT id FROM decision_log WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-90*24*time.Hour).Format(time.RFC3339Nano))
-	deleteBatches(`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE state IN ('succeeded','cancelled') AND updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-365*24*time.Hour).Format(time.RFC3339Nano))
-	deleteBatches(`DELETE FROM import_meta WHERE id IN (SELECT id FROM import_meta WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-365*24*time.Hour).Format(time.RFC3339Nano))
+	deleteBatches(`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE state IN ('succeeded','cancelled','failed','needs_review') AND updated_at<? ORDER BY updated_at LIMIT 500)`, jobCutoff)
+	deleteBatches(`DELETE FROM import_meta WHERE id IN (SELECT id FROM import_meta WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, jobCutoff)
 	l.mu.Lock()
 	if cleanupErr != nil {
 		l.cleanupError = "历史任务或操作记录清理尚未完成"

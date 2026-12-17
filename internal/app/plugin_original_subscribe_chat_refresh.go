@@ -354,10 +354,7 @@ func (a *App) originalChatLatestPublish(ctx context.Context, subs []Subscription
 		return err
 	}
 	if len(queued) != 0 {
-		select {
-		case a.jobWake <- struct{}{}:
-		default:
-		}
+		a.wakeQueuedJob("subscription")
 	}
 	for _, id := range queued {
 		state, err := a.awaitOriginalChatSubscriptionJob(ctx, id)
@@ -426,10 +423,7 @@ func (a *App) enqueueOriginalChatRSSMatch(ctx context.Context, sub Subscription,
 	if err := tx.Commit(); err != nil {
 		return Job{}, err
 	}
-	select {
-	case a.jobWake <- struct{}{}:
-	default:
-	}
+	a.wakeQueuedJob("subscription")
 	return job, nil
 }
 
