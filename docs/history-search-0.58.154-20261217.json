@@ -2,7 +2,7 @@
   "date": "2026-12-17",
   "issue": "整理历史搜索慢或超时（生产出现 29.9s/30.5s/30.8s 后 500/504）",
   "root_cause": [
-    "历史搜索通过 transitionhistory 的 FTS5 外部内容表执行 title/src/dest 三列 OR LIKE；该写法退化为联邦表扫描，并重新读取历史行。",
+    "历史搜索通过 transferhistory 的 FTS5 外部内容表执行 title/src/dest 三列 OR LIKE；该写法退化为联邦表扫描，并重新读取历史行。",
     "已完成任务的压缩恢复元数据被写入 transferhistory.src_fileitem 的 _import_meta 扩展，单行最大约 124KB；历史列表/搜索读取 src_fileitem 时产生大量随机小 IO。",
     "中文 1-2 字查询无法使用 trigram FTS，原先回退到对带大 JSON 的 transferhistory 全表 LIKE。"
   ],
