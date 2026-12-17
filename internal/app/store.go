@@ -138,6 +138,13 @@ func OpenStore(dir string) (*Store, error) {
  CREATE INDEX IF NOT EXISTS jobs_kind_created ON jobs(kind,created_at DESC);
  CREATE INDEX IF NOT EXISTS jobs_organize_parent ON jobs(json_extract(payload,'$._parent_job_id'),state) WHERE kind IN ('organize_file','import');
  CREATE INDEX IF NOT EXISTS jobs_pending_scrape_batch ON jobs(json_extract(payload,'$.original_scrape_batch')) WHERE ` + pendingScrapeJobs + `;
+ -- Queue-lane partial indexes keep idle workers from scanning the historical
+ -- import/subscription rows on every wakeup or SQL fallback attempt.
+ CREATE INDEX IF NOT EXISTS jobs_local_queued ON jobs(run_at,created_at) WHERE state='queued' AND kind NOT IN ('subscription','import','lark_download','subscription_download','site_refresh','site_cookiecloud_sync');
+ CREATE INDEX IF NOT EXISTS jobs_subscription_queued ON jobs(run_at,created_at) WHERE state='queued' AND kind='subscription';
+ CREATE INDEX IF NOT EXISTS jobs_external_queued ON jobs(run_at,created_at) WHERE state='queued' AND kind IN ('site_refresh','site_cookiecloud_sync');
+ CREATE INDEX IF NOT EXISTS jobs_import_queued ON jobs(created_at,id) WHERE state='queued' AND kind='import';
+ CREATE INDEX IF NOT EXISTS jobs_import_queued_due ON jobs(run_at) WHERE state='queued' AND kind='import';
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,time TEXT NOT NULL,workflow_id TEXT NOT NULL,job_id TEXT NOT NULL,level TEXT NOT NULL,module TEXT NOT NULL,event TEXT NOT NULL,message TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS events_job ON events(job_id,seq);
  CREATE TABLE IF NOT EXISTS reservations(media_key TEXT NOT NULL,season INTEGER NOT NULL,episode INTEGER NOT NULL,intent_id TEXT NOT NULL,PRIMARY KEY(media_key,season,episode));

@@ -238,6 +238,7 @@ const (
 // Kinds whose work is dominated by remote HTTP/site waiting. They get their own
 // worker so a slow site refresh cannot occupy both general slots.
 const externalJobKindsSQL = `('site_refresh','site_cookiecloud_sync')`
+const localQueueKindsSQL = `('subscription','import','lark_download','subscription_download','site_refresh','site_cookiecloud_sync')`
 
 func externalJobKind(kind string) bool {
 	switch kind {
@@ -272,6 +273,32 @@ func (a *App) claimJob(ctx context.Context, lane jobLane) (Job, error) {
 	}
 	return j, err
 }
+
+// queueLaneIndexHint makes the planner use the small partial index for the
+// lane instead of the broad state index, which still contains queued work for
+// every other lane. Without the hint a busy import batch made subscription and
+// local workers scan thousands of unrelated queued rows on every wakeup.
+func queueLaneIndexHint(lane jobLane) string {
+	switch lane {
+	case localJobs:
+		return " INDEXED BY jobs_local_queued"
+	case subscriptionJobs:
+		return " INDEXED BY jobs_subscription_queued"
+	case externalJobs:
+		return " INDEXED BY jobs_external_queued"
+	case importJobs:
+		return " INDEXED BY jobs_import_queued_due"
+	}
+	return ""
+}
+
+func queueClaimIndexHint(lane jobLane) string {
+	if lane == importJobs {
+		return " INDEXED BY jobs_import_queued"
+	}
+	return queueLaneIndexHint(lane)
+}
+
 func (a *App) claimJobByQuery(ctx context.Context, lane jobLane) (Job, error) {
 	if lane == importJobs {
 		return a.claimImportJob(ctx)
@@ -284,8 +311,7 @@ func (a *App) claimJobByQuery(ctx context.Context, lane jobLane) (Job, error) {
 	// One pending state. Delayed work waits in "queued" behind run_at instead of
 	// a separate "retry_wait", and a paused automation simply stops claiming
 	// instead of parking rows in "waiting_paused".
-	const due = `SELECT ` + jobColumns + ` FROM jobs WHERE state='queued'
-		AND kind NOT IN ('lark_download','subscription_download')
+	due := `SELECT ` + jobColumns + ` FROM jobs` + queueClaimIndexHint(lane) + ` WHERE state='queued'
 		AND (kind!='download' OR COALESCE(json_extract(payload,'$._ordinary_search_attempt'),'')='')
 		AND run_at<=?
 		AND (kind='asset_check' OR ?)`
@@ -294,22 +320,22 @@ func (a *App) claimJobByQuery(ctx context.Context, lane jobLane) (Job, error) {
 	if !a.paused() {
 		runnable = 1
 	}
-	find := func(filter string) (Job, error) {
-		return scanJob(tx.QueryRowContext(ctx, due+filter+` ORDER BY run_at,created_at LIMIT 1`, claimAt.Unix(), runnable))
-	}
-	var j Job
+	laneFilter := ` AND kind NOT IN ('lark_download','subscription_download')`
 	switch lane {
 	case subscriptionJobs:
-		j, e = find(` AND kind='subscription'`)
+		laneFilter = ` AND kind='subscription'`
 	case generalJobs:
-		j, e = find(` AND kind NOT IN ('subscription','import')`)
+		laneFilter = ` AND kind NOT IN ('subscription','import','lark_download','subscription_download')`
 	case localJobs:
-		j, e = find(` AND kind NOT IN ('subscription','import') AND kind NOT IN ` + externalJobKindsSQL)
+		laneFilter = ` AND kind NOT IN ` + localQueueKindsSQL
 	case externalJobs:
-		j, e = find(` AND kind IN ` + externalJobKindsSQL)
-	default:
-		j, e = find("")
+		laneFilter = ` AND kind IN ` + externalJobKindsSQL
 	}
+	find := func(filter string) (Job, error) {
+		return scanJob(tx.QueryRowContext(ctx, due+laneFilter+filter+` ORDER BY run_at,created_at LIMIT 1`, claimAt.Unix(), runnable))
+	}
+	var j Job
+	j, e = find("")
 	if e == nil && (lane == generalJobs || lane == localJobs) {
 		// Subscription downloads keep the existing file safety checks, but
 		// can submit ahead of bulk organizing. Preserve FIFO for other work.
@@ -394,7 +420,7 @@ func (a *App) nextQueueDelayForLane(ctx context.Context, lane jobLane) time.Dura
 	if paused && lane != generalJobs && lane != allJobs && lane != localJobs {
 		return 30 * time.Second
 	}
-	query := `SELECT MIN(run_at) FROM jobs WHERE state='queued'`
+	query := `SELECT MIN(run_at) FROM jobs` + queueLaneIndexHint(lane) + ` WHERE state='queued'`
 	switch lane {
 	case subscriptionJobs:
 		query += ` AND kind='subscription'`
@@ -403,7 +429,7 @@ func (a *App) nextQueueDelayForLane(ctx context.Context, lane jobLane) time.Dura
 	case generalJobs:
 		query += ` AND kind NOT IN ('subscription','import','lark_download','subscription_download')`
 	case localJobs:
-		query += ` AND kind NOT IN ('subscription','import','lark_download','subscription_download') AND kind NOT IN ` + externalJobKindsSQL
+		query += ` AND kind NOT IN ` + localQueueKindsSQL
 	case externalJobs:
 		query += ` AND kind IN ` + externalJobKindsSQL
 	default:
@@ -745,6 +771,8 @@ func (a *App) scheduler(ctx context.Context) {
 	defer ticker.Stop()
 	lastPoll := time.Time{}
 	lastMaterialCleanup := time.Time{}
+	lastMonitorReconcile := time.Time{}
+	lastPeriodicSchedule := time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -762,7 +790,11 @@ func (a *App) scheduler(ctx context.Context) {
 				a.log("WARN", "downloads", "poll_failed", "轮询下载任务失败："+e.Error(), "", "")
 			}
 			if !a.paused() {
-				if e := a.pollDirectoryFiles(ctx); e != nil {
+				// Downloader rules have no inotify feed and keep their 30-second
+				// inventory cadence. Monitor rules are driven by directory events;
+				// a full recursive reconciliation every 30 seconds was the largest
+				// idle CPU consumer in the production profile.
+				if e := a.pollDirectoryFilesFor(ctx, "downloader"); e != nil {
 					a.log("WARN", "directories", "poll_failed", "轮询受监控目录失败："+e.Error(), "", "")
 				}
 			}
@@ -771,11 +803,23 @@ func (a *App) scheduler(ctx context.Context) {
 		if a.paused() {
 			continue
 		}
-		if err := a.scheduleSiteDataRefresh(ctx, time.Now()); err != nil {
-			a.log("ERROR", "site", "refresh_schedule_failed", "站点数据刷新调度失败，已保留原调度状态", "", "")
+		if time.Since(lastMonitorReconcile) >= 5*time.Minute {
+			if e := a.pollDirectoryFilesFor(ctx, "monitor"); e != nil {
+				a.log("WARN", "directories", "poll_failed", "轮询受监控目录失败："+e.Error(), "", "")
+			}
+			lastMonitorReconcile = time.Now()
 		}
-		if err := a.scheduleCookieCloudSync(ctx, time.Now()); err != nil {
-			a.log("ERROR", "site", "cookiecloud_schedule_failed", "CookieCloud 站点同步调度失败，已保留原调度状态", "", "")
+		// Site refresh and CookieCloud clocks move in hours or minutes. Polling
+		// them every 15 seconds only opened two unnecessary SQLite write
+		// transactions per tick.
+		if time.Since(lastPeriodicSchedule) >= 5*time.Minute {
+			if err := a.scheduleSiteDataRefresh(ctx, time.Now()); err != nil {
+				a.log("ERROR", "site", "refresh_schedule_failed", "站点数据刷新调度失败，已保留原调度状态", "", "")
+			}
+			if err := a.scheduleCookieCloudSync(ctx, time.Now()); err != nil {
+				a.log("ERROR", "site", "cookiecloud_schedule_failed", "CookieCloud 站点同步调度失败，已保留原调度状态", "", "")
+			}
+			lastPeriodicSchedule = time.Now()
 		}
 	}
 }

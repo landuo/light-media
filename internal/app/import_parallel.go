@@ -69,7 +69,7 @@ func (a *App) claimImportJob(ctx context.Context) (Job, error) {
 	var waiting []*importAdmission
 	lastCreated, lastID := "", ""
 	for {
-		jobs, err := a.queryJobs(ctx, `SELECT `+jobColumns+` FROM jobs
+		jobs, err := a.queryJobs(ctx, `SELECT `+jobColumns+` FROM jobs INDEXED BY jobs_import_queued
  WHERE kind='import' AND state='queued'
  AND (created_at>? OR (created_at=? AND id>?))
  ORDER BY created_at,id LIMIT ?`, lastCreated, lastCreated, lastID, importClaimBatch)

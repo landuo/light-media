@@ -517,3 +517,21 @@ func TestHistoricalCleanupPrunesOneYearFailedAndReviewJobs(t *testing.T) {
 		t.Fatalf("expired unresolved events = %d, %v", events, err)
 	}
 }
+
+func TestDebugJobEventsAreDroppedUnlessModuleDebugIsEnabled(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	job := summaryJob(t, a, "subscription", map[string]string{"id": "debug-event-sub"}, "wf-debug")
+	a.event(ctx, job, "DEBUG", "subscriptions", "candidate_rejected", "candidate detail")
+	var count int
+	if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE job_id=? AND level='DEBUG'`, job.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("unscoped debug event stored: %d, %v", count, err)
+	}
+	a.logs.mu.Lock()
+	a.logs.overrides["module:subscriptions"] = debugOverride{Scope: "module", ID: "subscriptions", ExpiresAt: time.Now().Add(time.Minute)}
+	a.logs.mu.Unlock()
+	a.event(ctx, job, "DEBUG", "subscriptions", "candidate_rejected", "candidate detail")
+	if err := a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE job_id=? AND level='DEBUG'`, job.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("scoped debug event missing: %d, %v", count, err)
+	}
+}

@@ -133,6 +133,36 @@ func (l *runtimeLogger) health() logHealth {
 	defer l.mu.Unlock()
 	return logHealth{QueuedBytes: l.queueBytes, RingBytes: l.ringBytes, DroppedDebug: l.dropped[0], DroppedInfo: l.dropped[1], DroppedWarn: l.dropped[2], DroppedError: l.dropped[3], WriteError: l.writeError, StdoutError: l.stdoutError, CleanupError: l.cleanupError, RetentionError: l.retentionError, LastWriteAt: l.lastWrite, Sequence: l.seq}
 }
+
+// debugModuleEnabled reports whether a DEBUG job event is currently visible.
+// Job events are persisted independently of the file logger, so without this
+// check every rejected subscription candidate would still write a database row
+// and advance the navigation revision even though the file log drops it.
+func (l *runtimeLogger) debugModuleEnabled(module string) bool {
+	if l == nil {
+		return false
+	}
+	l.app.cfgMu.RLock()
+	configured := l.app.config.LogLevel
+	l.app.cfgMu.RUnlock()
+	if logPriority(configured) == 0 {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	for _, d := range l.overrides {
+		if !d.ExpiresAt.After(now) {
+			delete(l.overrides, d.Scope+":"+d.ID)
+			continue
+		}
+		if d.Scope == "module" && (module == d.ID || strings.HasPrefix(module, d.ID+".")) {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *runtimeLogger) enabled(entry map[string]any, c Settings) bool {
 	level, _ := entry["level"].(string)
 	min := 1

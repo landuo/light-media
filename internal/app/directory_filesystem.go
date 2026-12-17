@@ -108,10 +108,14 @@ func (a *App) listDirectoryFiles(ctx context.Context, ruleID string) ([]Director
 	return out, rows.Err()
 }
 func (a *App) pollDirectoryFiles(ctx context.Context) error {
+	return a.pollDirectoryFilesFor(ctx, "")
+}
+
+func (a *App) pollDirectoryFilesFor(ctx context.Context, monitorType string) error {
 	ctx = withDirectoryDownloaderCycle(ctx)
 	rules := []DirectoryRule{}
 	for _, r := range a.Settings().Directories {
-		if r.Enabled && (r.MonitorType == "monitor" || r.MonitorType == "downloader") {
+		if r.Enabled && (r.MonitorType == "monitor" || r.MonitorType == "downloader") && (monitorType == "" || r.MonitorType == monitorType) {
 			rules = append(rules, r)
 		}
 	}

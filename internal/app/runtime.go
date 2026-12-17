@@ -857,11 +857,21 @@ func (a *App) writeLog(entry map[string]any) {
 		a.logs.enqueue(entry)
 	}
 }
+func (a *App) debugJobEventEnabled(module string) bool {
+	return a.logs != nil && a.logs.debugModuleEnabled(module)
+}
+
 func (a *App) recordJobEvent(ctx context.Context, j Job, level, module, event, message, action, target, result, detail string) {
+	if level == "DEBUG" && !a.debugJobEventEnabled(module) {
+		return
+	}
 	_, _ = a.Store.DB.ExecContext(ctx, `INSERT INTO events(time,workflow_id,job_id,level,module,event,message) VALUES(?,?,?,?,?,?,?)`, now(), j.WorkflowID, j.ID, level, module, event, message)
 	a.writeLog(a.logEntry(level, module, event, message, action, target, result, detail, j.WorkflowID, j.ID, nil))
 }
 func (a *App) event(ctx context.Context, j Job, level, module, event, message string) {
+	if level == "DEBUG" && !a.debugJobEventEnabled(module) {
+		return
+	}
 	meta := jobLogMetaFromContext(ctx)
 	action := logEventAction(module, event, meta.Action)
 	if action == "" {
@@ -880,6 +890,9 @@ func (a *App) event(ctx context.Context, j Job, level, module, event, message st
 // caller. The event message and the structured application log share the
 // exact same sentence.
 func (a *App) eventResult(ctx context.Context, j Job, level, module, event, result, detail string) {
+	if level == "DEBUG" && !a.debugJobEventEnabled(module) {
+		return
+	}
 	meta := jobLogMetaFromContext(ctx)
 	action := logEventAction(module, event, meta.Action)
 	if action == "" {
