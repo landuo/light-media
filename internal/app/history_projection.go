@@ -83,6 +83,10 @@ func (a *App) runHistoryExecutionBackfill(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		var exists int
+		if err = a.Store.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM history_execution WHERE id=?)`, id).Scan(&exists); err == nil && exists != 0 {
+			continue
+		}
 		var raw []byte
 		if err = a.Store.reader().QueryRowContext(ctx, `SELECT src_fileitem FROM transferhistory WHERE id=?`, id).Scan(&raw); err != nil {
 			continue
