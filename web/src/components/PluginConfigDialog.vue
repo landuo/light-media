@@ -26,6 +26,7 @@ import PluginDialogCloseBtn from "./PluginDialogCloseBtn.vue";
 import PluginFormRenderer from "./PluginFormRenderer.vue";
 import { loadPluginRemote } from "../features/plugin-federation";
 import { createPluginRemoteAPI } from "../features/plugin-remote-api";
+import { announcePluginConfigSaved, onPluginConfigChanged } from "../features/plugin-config-sync";
 
 const props = defineProps<{ plugin: PluginCard }>();
 const emit = defineEmits<{ close: []; saved: []; switch: []; changed: [] }>();
@@ -36,6 +37,8 @@ const remoteMaxWidth = ref<string>();
 const controller = new AbortController();
 const remoteAPI = shallowRef<ReturnType<typeof createPluginRemoteAPI>>();
 let active = true;
+let loadedModel = "";
+let stopConfigWatch: (() => void) | undefined;
 const nodes = ref<PluginFormNode[]>([]),
   model = ref<Record<string, any>>({}),
   revision = ref(0);
@@ -74,7 +77,16 @@ function focusAfterClick(event: MouseEvent) {
     if (control?.isConnected) control.focus({ preventScroll: true });
   });
 }
-async function load() {
+function modelIsClean() {
+  return JSON.stringify(model.value) === loadedModel;
+}
+// A clean open dialog follows saves made from another tab; a form with
+// unsaved edits is left alone. This is why MergeSiteSwitch's peer edits
+// become visible without closing and reopening the target plugin dialog.
+async function load(background = false) {
+  if (saving.value) return;
+  if (background && (loading.value || renderMode.value !== "vuetify" || !modelIsClean())) return;
+  if (!background) loading.value = true;
   try {
     const form = await api(base + "/form", undefined, undefined, controller.signal);
     if (!active) return;
@@ -85,7 +97,9 @@ async function load() {
     renderMode.value = form.render_mode;
     nodes.value = form.conf || [];
     model.value = form.model;
+    loadedModel = JSON.stringify(model.value);
     revision.value = form.revision;
+    if (!background) error.value = "";
     if (renderMode.value === "vue") {
       const { component, descriptor } = await loadPluginRemote(
         props.plugin.instance_id,
@@ -98,9 +112,9 @@ async function load() {
       remote.value = markRaw(component);
     }
   } catch (e) {
-    if (active) error.value = errorText(e);
+    if (active && !background) error.value = errorText(e);
   } finally {
-    if (active) loading.value = false;
+    if (active && !background) loading.value = false;
   }
 }
 async function save() {
@@ -120,6 +134,7 @@ async function save() {
     if (accepted?.success !== true)
       throw new Error(accepted?.message || "插件配置保存失败");
     if (!active) return;
+    announcePluginConfigSaved(props.plugin.instance_id);
     toast(props.plugin.name + "配置已保存");
     emit("saved");
   } catch (e) {
@@ -132,9 +147,15 @@ async function saveRemote(config: Record<string, any>) {
   model.value = config;
   await save();
 }
-onMounted(load);
+onMounted(() => {
+  stopConfigWatch = onPluginConfigChanged(() => {
+    if (renderMode.value === "vuetify") void load(true);
+  });
+  void load();
+});
 onUnmounted(() => {
   active = false;
+  stopConfigWatch?.();
   controller.abort();
 });
 </script>
