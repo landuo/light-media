@@ -48,6 +48,25 @@ test('full original MergeMessageNotify forms retain literal dotted keys, tabs an
   assert.equal(draft['custom.email.from_name'], 'MoviePilot');
 });
 
+test('manual site-list edits clear the matching MergeSiteSwitch follow switch', () => {
+  const draft = reactive({
+    search_sites: [1, 2],
+    search_follow_enable_sites: true,
+    rss_sites: [3],
+    rss_follow_enable_sites: false,
+  });
+  const field = pluginFieldProps({ model: 'search_sites' }, draft);
+  assert.equal(field.modelValue, draft.search_sites);
+  field['onUpdate:modelValue']([1]);
+  assert.deepEqual(draft.search_sites, [1]);
+  assert.equal(draft.search_follow_enable_sites, false);
+  assert.equal(draft.rss_follow_enable_sites, false);
+  // A normal site list with no companion switch keeps its old behavior.
+  const plain = pluginFieldProps({ model: 'sign_sites' }, draft);
+  plain['onUpdate:modelValue']([9]);
+  assert.deepEqual(draft.sign_sites, [9]);
+});
+
 test('plugin literal model binding cannot access prototypes and links cannot execute scripts', () => {
   for (const key of [
     '__proto__',

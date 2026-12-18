@@ -324,6 +324,14 @@ export function pluginFieldProps(
       bound[name] = Object.hasOwn(model, value) ? current : undefined;
       bound['onUpdate:' + name] = (updated: any) => {
         model[value] = updated;
+        // MergeSiteSwitch keeps an explicit "follow enabled sites" switch next
+        // to each target site list. Editing that list is a manual override:
+        // release follow so the selected sites survive the save. Other forms
+        // have no matching follow key and are unaffected.
+        if (typeof value === "string" && value.endsWith("_sites")) {
+          const follow = value.slice(0, -6) + "_follow_enable_sites";
+          if (Object.hasOwn(model, follow) && model[follow] === true) model[follow] = false;
+        }
       };
     } else if (passwordAction && key === 'type') {
       bound.type = 'text';
