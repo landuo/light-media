@@ -137,6 +137,25 @@ func siteList(raw json.RawMessage) ([]json.RawMessage, error) {
 	err := json.Unmarshal(raw, &ids)
 	return ids, err
 }
+func sameSiteSelection(a, b json.RawMessage) (bool, error) {
+	left, err := siteList(a)
+	if err != nil {
+		return false, err
+	}
+	right, err := siteList(b)
+	if err != nil {
+		return false, err
+	}
+	if len(left) != len(right) {
+		return false, nil
+	}
+	for i := range left {
+		if !sameID(left[i], right[i]) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
 
 func sameID(a, b json.RawMessage) bool {
 	a = bytes.TrimSpace(a)
@@ -222,9 +241,31 @@ func (p *Plugin) save(ctx context.Context, host sdk.HostCaller) error {
 	if err = call(ctx, host, request{Action: "custom"}, &custom); err != nil {
 		return err
 	}
+	installedIDs, err := installed(ctx, host)
+	if err != nil {
+		return err
+	}
 	for _, s := range selections {
 		if !truth(config[s.follow()]) {
 			continue
+		}
+		// A client may have edited the visible site list while leaving the
+		// follow switch on (older browser builds did exactly that). Compare the
+		// submitted selection with the target's currently stored selection: a
+		// difference is an explicit manual override, so release follow instead
+		// of overwriting the operator's selection with the enabled-site list.
+		// An omitted/null field keeps the original follow-only behavior.
+		if submitted, ok := config[s.field]; ok {
+			submitted = bytes.TrimSpace(submitted)
+			if len(submitted) > 0 && !bytes.Equal(submitted, []byte("null")) &&
+				(s.plugin == "" || s.applies(installedIDs)) {
+				if current, getErr := get(ctx, host, s.field); getErr == nil {
+					if same, compareErr := sameSiteSelection(submitted, current); compareErr == nil && !same {
+						config[s.follow()] = json.RawMessage(`false`)
+						continue
+					}
+				}
+			}
 		}
 		ids := slices.Clone(enabled)
 		if s.custom {
@@ -253,12 +294,8 @@ func (p *Plugin) save(ctx context.Context, host sdk.HostCaller) error {
 			return err
 		}
 	}
-	ids, err := installed(ctx, host)
-	if err != nil {
-		return err
-	}
 	for _, s := range selections {
-		if s.plugin != "" && s.applies(ids) {
+		if s.plugin != "" && s.applies(installedIDs) {
 			if err := set(ctx, host, s.field, config[s.field]); err != nil {
 				return err
 			}
