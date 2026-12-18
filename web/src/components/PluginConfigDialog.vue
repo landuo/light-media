@@ -26,7 +26,61 @@ import PluginDialogCloseBtn from "./PluginDialogCloseBtn.vue";
 import PluginFormRenderer from "./PluginFormRenderer.vue";
 import { loadPluginRemote } from "../features/plugin-federation";
 import { createPluginRemoteAPI } from "../features/plugin-remote-api";
-import { announcePluginConfigSaved, onPluginConfigChanged } from "../features/plugin-config-sync";
+type PluginConfigSaved = { instance_id: string; at: number };
+function pluginConfigChannelName() {
+  return `light-media-plugin-config:${window.location.origin}${window.location.pathname}`;
+}
+function isPluginConfigSaved(value: unknown): value is PluginConfigSaved {
+  return !!value && typeof value === "object" && typeof (value as any).at === "number";
+}
+function announcePluginConfigSaved(instanceID: string) {
+  if (typeof window === "undefined") return;
+  const payload: PluginConfigSaved = { instance_id: instanceID, at: Date.now() };
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(pluginConfigChannelName());
+      channel.postMessage(payload);
+      channel.close();
+      return;
+    }
+  } catch {
+    // Fall back to the storage event below.
+  }
+  try {
+    if (typeof localStorage !== "undefined")
+      localStorage.setItem(pluginConfigChannelName(), JSON.stringify(payload));
+  } catch {
+    /* Storage can be disabled; an open dialog simply keeps its last value. */
+  }
+}
+function onPluginConfigChanged(handler: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  let channel: BroadcastChannel | undefined;
+  const onMessage = (event: MessageEvent) => {
+    if (isPluginConfigSaved(event.data)) handler();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== pluginConfigChannelName()) return;
+    try {
+      if (isPluginConfigSaved(JSON.parse(event.newValue || "null"))) handler();
+    } catch {
+      /* Ignore malformed values written by another script. */
+    }
+  };
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(pluginConfigChannelName());
+      channel.addEventListener("message", onMessage);
+    }
+  } catch {
+    channel = undefined;
+  }
+  window.addEventListener("storage", onStorage);
+  return () => {
+    channel?.close();
+    window.removeEventListener("storage", onStorage);
+  };
+}
 
 const props = defineProps<{ plugin: PluginCard }>();
 const emit = defineEmits<{ close: []; saved: []; switch: []; changed: [] }>();
