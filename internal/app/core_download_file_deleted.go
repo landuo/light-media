@@ -76,8 +76,13 @@ func coreDeleteSettingsDigest(c Settings) string {
 	return coreDeleteDigest(b)
 }
 
-// The client cannot introduce a hash in a history-delete request. Resolve only
-// the actual linked import intent and its authenticated accepted download fact.
+// The client cannot introduce a hash in a history-delete request. Resolve the
+// linked import intent and its authenticated accepted download fact when one
+// exists. MoviePilot's deleteHistoryOriginal publishes the history row's own
+// download_hash and never requires an accepted fact, so an older intent that
+// predates the accepted event and sealed receipt falls back to the intent's
+// persisted hash. No hash is ever derived from a path, and the accepted receipt
+// is still verified strictly whenever it exists.
 func (a *App) historyDownloadIdentity(ctx context.Context, item transferHistoryItem) (historyDownloadIdentity, error) {
 	var out historyDownloadIdentity
 	var plan ImportPlan
@@ -92,15 +97,36 @@ func (a *App) historyDownloadIdentity(ctx context.Context, item transferHistoryI
 		return out, nil
 	}
 	var in Intent
-	if err := a.Store.Get(ctx, "intent", plan.IntentID, &in); err != nil {
+	if err := a.Store.Get(ctx, "intent", plan.IntentID, &in); errors.Is(err, sql.ErrNoRows) {
+		// The linked download history is truly missing. Its own hash cannot be
+		// recovered, so publish the source event with an empty hash and let the
+		// record deletion finish, as MoviePilot does. No downloader cleanup is
+		// inferred from the path or the client request.
+		return out, nil
+	} else if err != nil {
 		return out, err
 	}
-	if validImportIntent(plan, in) != nil || in.ImportPlanID != plan.ID || in.Hash == "" {
+	if validImportIntent(plan, in) != nil || in.ImportPlanID != plan.ID {
 		return out, coreDeleteInvalid()
 	}
 	acceptedID := domainEventID("download.accepted", in.ID)
 	var eventRaw, sealed []byte
-	if err := a.Store.DB.QueryRowContext(ctx, `SELECT payload FROM domain_events WHERE event_id=?`, acceptedID).Scan(&eventRaw); err != nil {
+	eventErr := a.Store.DB.QueryRowContext(ctx, `SELECT payload FROM domain_events WHERE event_id=?`, acceptedID).Scan(&eventRaw)
+	sealedErr := a.Store.DB.QueryRowContext(ctx, `SELECT payload FROM download_accepted WHERE id=?`, acceptedID).Scan(&sealed)
+	if errors.Is(eventErr, sql.ErrNoRows) && errors.Is(sealedErr, sql.ErrNoRows) {
+		// Legacy intent: it predates both halves of the accepted fact. Use only
+		// its own persisted hash (possibly empty, which means no cleanup).
+		return historyDownloadIdentity{Hash: in.Hash}, nil
+	}
+	if eventErr != nil && !errors.Is(eventErr, sql.ErrNoRows) {
+		return out, eventErr
+	}
+	if sealedErr != nil && !errors.Is(sealedErr, sql.ErrNoRows) {
+		return out, sealedErr
+	}
+	if eventErr != nil || sealedErr != nil {
+		// One half of the accepted fact exists. Never downgrade partial evidence
+		// to the legacy fallback; strict verification applies.
 		return out, coreDeleteInvalid()
 	}
 	var event DomainEvent
@@ -110,9 +136,6 @@ func (a *App) historyDownloadIdentity(ctx context.Context, item transferHistoryI
 	accepted, err := a.downloadAddedSnapshot(ctx, event)
 	if err != nil || accepted.DownloadKind != "intent" || accepted.DownloadID != in.ID || !sameHash(accepted.Hash, in.Hash) {
 		return out, coreDeleteInvalid()
-	}
-	if err = a.Store.DB.QueryRowContext(ctx, `SELECT payload FROM download_accepted WHERE id=?`, acceptedID).Scan(&sealed); err != nil {
-		return out, err
 	}
 	return historyDownloadIdentity{Hash: accepted.Hash, AcceptedID: acceptedID, AcceptedDigest: coreDeleteDigest(sealed)}, nil
 }
@@ -293,9 +316,11 @@ func (p *PluginStore) historyDownloadFileFact(ctx context.Context, q pluginRemov
 	if json.Unmarshal(removalRaw, &removal) != nil || removal.HistoryID != f.FileID || !removal.succeeded() || removal.File.DirectoryRetained != f.DirectoryRetained || removal.File.Snapshot != f.Snapshot || removal.File.Path != f.Src {
 		return f, coreDeleteInvalid()
 	}
-	if f.Identity.Hash != "" {
+	switch {
+	case f.Identity.AcceptedID != "" || f.Identity.AcceptedDigest != "":
+		// The accepted receipt is present. Keep the full strict verification.
 		var acceptedSealed, eventRaw, intentRaw []byte
-		if f.Identity.AcceptedID != domainEventID("download.accepted", plan.IntentID) || plan.IntentID == "" {
+		if f.Identity.Hash == "" || f.Identity.AcceptedID != domainEventID("download.accepted", plan.IntentID) || plan.IntentID == "" {
 			return f, coreDeleteInvalid()
 		}
 		if err = q.QueryRowContext(ctx, `SELECT payload FROM download_accepted WHERE id=?`, f.Identity.AcceptedID).Scan(&acceptedSealed); err != nil {
@@ -326,8 +351,21 @@ func (p *PluginStore) historyDownloadFileFact(ctx context.Context, q pluginRemov
 		if json.Unmarshal(intentRaw, &in) != nil || in.ID != accepted.DownloadID || !sameHash(in.Hash, f.Identity.Hash) {
 			return f, coreDeleteInvalid()
 		}
-	} else if f.Identity.AcceptedID != "" || f.Identity.AcceptedDigest != "" {
-		return f, coreDeleteInvalid()
+	case f.Identity.Hash != "":
+		// Legacy source deletion: this intent predates the accepted event and
+		// sealed receipt. The authenticated fact is bound only to the persisted
+		// intent's own hash, never to a client-supplied or path-derived hash.
+		if plan.IntentID == "" {
+			return f, coreDeleteInvalid()
+		}
+		var intentRaw []byte
+		if err = q.QueryRowContext(ctx, `SELECT payload FROM downloadhistory WHERE uid=?`, plan.IntentID).Scan(&intentRaw); err != nil {
+			return f, err
+		}
+		var in Intent
+		if json.Unmarshal(intentRaw, &in) != nil || in.ID != plan.IntentID || !sameHash(in.Hash, f.Identity.Hash) {
+			return f, coreDeleteInvalid()
+		}
 	}
 	return f, nil
 }
