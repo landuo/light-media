@@ -57,11 +57,10 @@ func TestEpisodeRecommendRulesAPIPersistenceAndConsumer(t *testing.T) {
 	if err != nil || len(saved.Rules) != 1 || saved.Rules[0].Pattern != rule.Pattern {
 		t.Fatalf("read=%+v %v", saved, err)
 	}
-	rows := recordRows(t, a.Store.DB, organizeEpisodeRulesKind)
-	if len(rows) != 1 {
-		t.Fatalf("rules rows=%d", len(rows))
+	var persisted []byte
+	if err = a.Store.DB.QueryRow(`SELECT payload FROM plugin_record WHERE kind=? AND id='main'`, organizeEpisodeRulesKind).Scan(&persisted); err != nil {
+		t.Fatalf("rules row: %v", err)
 	}
-	persisted := rows[0]
 	if strings.Contains(string(persisted), rule.Pattern) || strings.Contains(string(persisted), rule.Name) {
 		t.Fatal("rules were persisted as plaintext")
 	}

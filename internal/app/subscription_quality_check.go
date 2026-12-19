@@ -120,7 +120,7 @@ func (a *App) checkQualitySubscription(ctx context.Context, j Job, s Subscriptio
 	if err = a.markSubscriptionSearchAttempt(ctx, s); err != nil {
 		return err
 	}
-	created, err := a.runSubscriptionAcquisition(ctx, j, s, request, result.Candidates, state, available)
+	created, err := a.runSubscriptionAcquisition(ctx, j, s, request, result.Candidates)
 	if err != nil {
 		return err
 	}

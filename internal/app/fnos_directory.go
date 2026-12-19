@@ -22,10 +22,9 @@ func matchFNOSDirectory(source, actual string, libraries []fnos.ServiceLibrary) 
 			if e := safeRoot(directory); e != nil {
 				continue
 			}
-			candidate, depth := "", -1
+			candidate := ""
 			if within(directory, actual) {
 				candidate = actual
-				depth = len(directory)
 			}
 			// Docker bind aliases can expose the same NAS directory under both
 			// container and host paths; compare inode identities before translating.
@@ -37,7 +36,6 @@ func matchFNOSDirectory(source, actual string, libraries []fnos.ServiceLibrary) 
 						rel, e := filepath.Rel(ancestor, source)
 						if e == nil && filepath.IsLocal(rel) {
 							candidate = filepath.Join(directory, rel)
-							depth = len(ancestor)
 						}
 						break
 					}
@@ -52,7 +50,7 @@ func matchFNOSDirectory(source, actual string, libraries []fnos.ServiceLibrary) 
 			if e != nil || !filepath.IsLocal(rel) {
 				continue
 			}
-			depth = -len(strings.Split(rel, string(filepath.Separator)))
+			depth := -len(strings.Split(rel, string(filepath.Separator)))
 			if depth > best.depth {
 				best = match{library.GUID, candidate, depth}
 				ambiguous = false

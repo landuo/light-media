@@ -13,8 +13,8 @@ import (
 
 // The dispatch index holds every non-terminal job in memory. Workers claim from
 // it instead of scanning the table, so a busy queue costs one primary-key update
-// per task and an idle queue costs nothing at all. The row remains the durable
-// record used for restart recovery and audit; it is never the thing that decides
+// per task and an idle queue needs no per-worker table scan. The row remains
+// the durable record used for restart recovery and audit; it is never the thing that decides
 // what runs next.
 //
 // Two invariants keep the index honest:
@@ -265,6 +265,23 @@ func (h *jobCandidateMaxHeap) Pop() any {
 	item := old[last]
 	*h = old[:last]
 	return item
+}
+
+// indexDueKind reports a due queued job of one kind. The import claim has its
+// own admission and ordering rules, so it cannot use a lane heap.
+func (a *App) indexDueKind(kind string, at time.Time) bool {
+	ix := a.index()
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	if a.paused() {
+		return false
+	}
+	for _, j := range ix.entries {
+		if j.State == "queued" && j.Kind == kind && j.RunAt <= at.Unix() {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) indexDue(lane jobLane, at time.Time, limit int) []Job {

@@ -16,6 +16,9 @@ import (
 // Exercise the documented packager and the real installer, SDK, encrypted
 // persistence and public routes. This does not substitute a mock host for Base.
 func TestHelloExampleLocalInstallRunCloneRestartResetUninstall(t *testing.T) {
+	// The example is installed from a local repository as an external worker;
+	// cold restart must reload that package rather than the built-in catalog.
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off")
 	project, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)

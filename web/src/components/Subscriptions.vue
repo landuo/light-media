@@ -783,7 +783,8 @@ watch(() => props.view, applyView);
                       (s.missing_episodes || []).filter(
                         (e: number) =>
                           !(s.unreleased_episodes || []).includes(e) &&
-                          !(s.unknown_airdate_episodes || []).includes(e),
+                          !(s.unknown_airdate_episodes || []).includes(e) &&
+                          !(s.pending_import_episodes || []).includes(e),
                       ).length
                     }}
                   </dd>

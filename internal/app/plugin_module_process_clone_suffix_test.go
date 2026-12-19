@@ -29,6 +29,7 @@ import (
 // Fixed clone/reload/start/uninstall functions supply the success/loading and
 // partial code/config side effects, including Unicode/Python import boundaries.
 func TestPluginCloneSuffixProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	server, worker := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY"), os.Getenv("OWNED_CATALOG_MODULE_PROCESS_BINARY")
 	if server == "" || worker == "" {
 		t.Skip("unverified: production main and actual snapshot-enabled catalog worker required")

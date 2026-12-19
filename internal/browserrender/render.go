@@ -124,9 +124,7 @@ func (c Config) render(ctx context.Context, request Request, sourceValue bool) (
 					out.HTML = &text
 				}
 				if sourceValue {
-					fields := map[string]json.RawMessage{}
-					var fieldErr error
-					fields, fieldErr = sourceFSJSONFields(solution.raw)
+					fields, fieldErr := sourceFSJSONFields(solution.raw)
 					if fieldErr != nil {
 						return PageResult{}, &Error{Code: "browser_flaresolverr_response_failed"}
 					}

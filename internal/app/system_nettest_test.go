@@ -56,7 +56,8 @@ func TestSystemNetTestRoutes(t *testing.T) {
 	settings := a.Settings()
 	settings.ProxyHost = proxy.URL
 	settings.TMDB.APIKey = "fixture-tmdb-secret"
-	a.settingsCache.Store(&settings)
+	a.config = settings
+	a.invalidateSettings()
 	w = callTest(t, h, "GET", probe+"?target_id=tmdb_api", "", cookie, "")
 	var outcome struct{ Data systemNetTestResult }
 	if err := json.Unmarshal(w.Body.Bytes(), &outcome); err != nil || w.Code != 200 || calls.Load() != 1 ||

@@ -37,7 +37,7 @@ func TestDisplayReadsUseSelectiveIndexes(t *testing.T) {
 	a := newTestApp(t)
 	for _, kind := range []string{"asset", "subscription", "intent"} {
 		table := recordTableForTest(t, kind)
-		plan := displayQueryPlan(t, a, `SELECT payload FROM `+table.name+` WHERE record_kind=? AND (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')) IN (?,?)`, kind, "tv:1", "movie:2")
+		plan := displayQueryPlan(t, a, `SELECT payload FROM `+table.name+` INDEXED BY `+kind+`_media_key_status WHERE record_kind='`+kind+`' AND (json_extract(payload,'$.media.media_type')||':'||json_extract(payload,'$.media.id')) IN (?,?)`, "tv:1", "movie:2")
 		if !strings.Contains(plan, kind+"_media_key") || !strings.Contains(plan, "<expr>=?") {
 			t.Fatalf("media lookup is not an indexed seek: %s", plan)
 		}
@@ -244,19 +244,23 @@ func BenchmarkDecorateMediaIndexed100k(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	stmt, err := tx.Prepare(`INSERT INTO plugin_record VALUES(?,?,?,?)`)
-	if err != nil {
-		b.Fatal(err)
-	}
 	for _, kind := range []string{"asset", "subscription", "intent"} {
+		table, ok := recordTableFor(kind)
+		if !ok {
+			b.Fatalf("missing feature table for %s", kind)
+		}
+		stmt, err := tx.Prepare(recordInsertSQL(kind, table))
+		if err != nil {
+			b.Fatal(err)
+		}
 		for i := 1; i <= 100000; i++ {
 			payload := fmt.Sprintf(`{"id":"%d","media":{"id":%d,"media_type":"movie"},"state":"present"}`, i, i)
-			if _, err = stmt.Exec(kind, fmt.Sprint(i), []byte(payload), "now"); err != nil {
+			if _, err = stmt.Exec(fmt.Sprintf("%s:%d", kind, i), []byte(payload), "now"); err != nil {
 				b.Fatal(err)
 			}
 		}
+		stmt.Close()
 	}
-	stmt.Close()
 	if err = tx.Commit(); err != nil {
 		b.Fatal(err)
 	}

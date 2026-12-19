@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestDomainEventSharesBusinessCommitAndRollback(t *testing.T) {
 		t.Fatal("uncommitted event escaped", page, e)
 	}
 	var state any
-	if e = a.Store.Get(ctx, "intent", "intent_fixture", &state); e != sql.ErrNoRows {
+	if e = a.Store.Get(ctx, "intent", "intent_fixture", &state); !errors.Is(e, sql.ErrNoRows) {
 		t.Fatal("business transaction was not rolled back", e)
 	}
 	tx, e = a.Store.DB.BeginTx(ctx, nil)

@@ -32,6 +32,7 @@ import (
 // Expected transitions come from fixed plugin.py:72,121,156,641 and plugin API
 // endpoints:576,739,933,975,992. Only the repository and plugin are synthetic.
 func TestPluginModuleProductionProcessLifecycle(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	serverBinary := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY")
 	v1Binary, v2Binary := os.Getenv("OWNED_STANDARD_FIXTURE_BINARY"), os.Getenv("OWNED_STANDARD_FIXTURE_V2_BINARY")
 	if serverBinary == "" {

@@ -229,8 +229,8 @@ func (a *App) publishDirectoryMergeMember(ctx context.Context, receipt *importRe
 			if e = check(); e != nil {
 				return e
 			}
-			current, e := snapshotPath(target)
-			if e != nil || current != *child.Before {
+			current, snapshotErr := snapshotPath(target)
+			if snapshotErr != nil || current != *child.Before {
 				return bad("REVIEW_DIRECTORY_MERGE", "待替换叶项已变化")
 			}
 			if e = importRenameExclusive(int(parent.Fd()), filepath.Base(target), child.Backup); e != nil {

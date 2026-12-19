@@ -225,7 +225,7 @@ func New(opts Options) (*App, error) {
 	if e != nil {
 		return nil, e
 	}
-	a := &App{pluginDeveloperMode: opts.PluginDeveloperMode, bigMemoryMode: opts.BigMemoryMode, safeMode: opts.SafeMode, RestartRequested: make(chan struct{}, 1), Store: s, Dir: opts.DataDir, web: opts.Web, control: "running", authAttempts: map[string][]time.Time{}, jobWake: make(chan struct{}, 1), importWake: make(chan struct{}, importWorkerCount), subscriptionWake: make(chan struct{}, 1), materials: map[string][]byte{}}
+	a := &App{pluginDeveloperMode: opts.PluginDeveloperMode, bigMemoryMode: opts.BigMemoryMode, safeMode: opts.SafeMode, RestartRequested: make(chan struct{}, 1), Store: s, Dir: opts.DataDir, web: opts.Web, control: "running", authAttempts: map[string][]time.Time{}, jobWake: make(chan struct{}, generalWakeWorkers), importWake: make(chan struct{}, importWorkerCount), subscriptionWake: make(chan struct{}, subscriptionWorkerCount), materials: map[string][]byte{}}
 	a.frontendVersion = opts.FrontendVersion
 	a.originalHostDouban.searchStamp = time.Now().Format("20060102")
 	a.originalHostOCRHost = originalHostOCRStartupHost(os.LookupEnv)
@@ -420,7 +420,7 @@ func (a *App) Start(parent context.Context) {
 	if err := a.recoverOriginalScrapeBatches(ctx); err != nil {
 		a.log("ERROR", "import", "scrape_batch_recovery_failed", "整理刮削批次恢复失败，请检查任务状态", "", "")
 	}
-	for i := 0; i < 2; i++ {
+	for i := 0; i < localWorkerCount; i++ {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); a.jobWorker(ctx, localJobs) }()
 	}
@@ -430,10 +430,12 @@ func (a *App) Start(parent context.Context) {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); a.jobWorker(ctx, importJobs) }()
 	}
-	for i := 0; i < 2; i++ {
+	for i := 0; i < subscriptionWorkerCount; i++ {
 		a.wg.Add(1)
 		go func() { defer a.wg.Done(); a.jobWorker(ctx, subscriptionJobs) }()
 	}
+	a.wg.Add(1)
+	go func() { defer a.wg.Done(); a.queuePoller(ctx) }()
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.scheduler(ctx) }()
 	a.wg.Add(1)
@@ -448,6 +450,7 @@ func (a *App) Start(parent context.Context) {
 	go func() { defer a.wg.Done(); a.runOriginalMarketRefresh(ctx) }()
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.runOriginalNoticeQueue(ctx) }()
+	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.runImportMetaArchive(ctx) }()
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.runHistoryRecoveryMigration(ctx) }()
@@ -536,18 +539,27 @@ func (a *App) Close() error {
 }
 func (a *App) Settings() Settings { return *a.settingsSnapshot() }
 
+// settingsCacheDisabledForTests lets package tests mutate a.config directly
+// without reading a stale derived snapshot. TestMain enables it for the test
+// binary; production keeps the cache and covers invalidation explicitly.
+var settingsCacheDisabledForTests atomic.Bool
+
 func (a *App) settingsSnapshot() *Settings {
 	// Settings is read on hot paths such as the directory monitor, where the
 	// JSON round trip and per-site credential decoding used to dominate CPU.
 	// The cached value is only read by callers; slices are never mutated in
 	// place, so sharing them keeps the copy cheap.
-	if cached := a.settingsCache.Load(); cached != nil {
-		return cached
+	if !settingsCacheDisabledForTests.Load() {
+		if cached := a.settingsCache.Load(); cached != nil {
+			return cached
+		}
 	}
 	a.cfgMu.Lock()
 	defer a.cfgMu.Unlock()
-	if cached := a.settingsCache.Load(); cached != nil {
-		return cached
+	if !settingsCacheDisabledForTests.Load() {
+		if cached := a.settingsCache.Load(); cached != nil {
+			return cached
+		}
 	}
 	b, _ := json.Marshal(a.config)
 	var c Settings
@@ -568,7 +580,9 @@ func (a *App) settingsSnapshot() *Settings {
 	for _, site := range c.Sites {
 		c.siteAccountKeys[site.ID] = tokenHash(string(mustCleanSeedJSON(site)))
 	}
-	a.settingsCache.Store(&c)
+	if !settingsCacheDisabledForTests.Load() {
+		a.settingsCache.Store(&c)
+	}
 	return &c
 }
 
@@ -758,10 +772,7 @@ func (a *App) setControl(ctx context.Context, pause bool) error {
 	if !pause {
 		// Rows parked by older builds are released with the rest of the queue.
 		_, _ = a.Store.DB.ExecContext(ctx, `UPDATE jobs SET state='queued',run_at=unixepoch() WHERE state IN ('waiting_paused','retry_wait')`)
-		select {
-		case a.jobWake <- struct{}{}:
-		default:
-		}
+		a.wakeAllQueues()
 	}
 	a.log("INFO", "control", state, map[string]string{"running": "全局自动化已运行", "paused": "全局自动化已暂停", "pausing": "正在暂停全局自动化，等待当前写入结束"}[state], "", "")
 	return nil

@@ -280,6 +280,10 @@ func TestDirectoryHistoryDeletionUpgradeStopsPreexistingAutomaticJobs(t *testing
 			if err = a.Store.DB.QueryRow(`SELECT state FROM jobs WHERE id=? AND kind=?`, jobID, phase).Scan(&state); err != nil || state != "queued" {
 				t.Fatalf("pre-upgrade %s job was not queued: %s %v", phase, state, err)
 			}
+			// Simulate a database created before the source-identity migration.
+			if _, err = a.Store.DB.Exec(`DELETE FROM runtime_maintenance WHERE key='deleted_directory_sources_v1'`); err != nil {
+				t.Fatal(err)
+			}
 			fresh := reopenDirectoryHistoryApp(t, a)
 			remounted := stamp
 			remounted.Device++

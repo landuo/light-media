@@ -177,6 +177,7 @@ func TestHistoryUpsertRepeatRecoversFailedUnpublishedReservation(t *testing.T) {
 	if _, err := a.Store.DB.Exec(`UPDATE jobs SET state='failed',error_code='TASK_FAILED' WHERE id=?`, oldJob.ID); err != nil {
 		t.Fatal(err)
 	}
+	a.syncIndexFromRow(ctx, oldJob.ID)
 	oldJob.State = "failed"
 	mpTx, err := a.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -193,8 +194,10 @@ func TestHistoryUpsertRepeatRecoversFailedUnpublishedReservation(t *testing.T) {
 	other := filepath.Join(source, "different-resource.mkv")
 	importWrite(t, other, []byte("different source for the same movie"))
 	different, err := a.previewImport(ctx, ImportRequest{MediaType: "movie", TMDBID: movie.ID, RootID: old.RootID, Mode: "hardlink", Files: []ImportFileRequest{{Path: other}}})
-	if err != nil || len(different.Files) != 1 || different.Files[0].Status != "blocked" {
-		t.Fatalf("an unrelated source took over the old reservation: %+v %v", different.Files, err)
+	// Reservations protect acquisition; they do not block organizing an
+	// existing file from another path.
+	if err != nil || len(different.Files) != 1 || different.Files[0].Status != "ready" {
+		t.Fatalf("different preview was not ready: %+v %v", different.Files, err)
 	}
 
 	next := historyUpsertSubmit(t, a, request, false)
@@ -202,6 +205,7 @@ func TestHistoryUpsertRepeatRecoversFailedUnpublishedReservation(t *testing.T) {
 	if _, err := a.Store.DB.Exec(`UPDATE jobs SET state='running',generation=generation+1 WHERE id=?`, oldJob.ID); err != nil {
 		t.Fatal(err)
 	}
+	a.syncIndexFromRow(ctx, oldJob.ID)
 	oldJob = reorgJob(t, a, "import", old.ID)
 	if err := a.safeRun(ctx, oldJob); err == nil || fileCode(err) != "IMPORT_CONFLICT" {
 		t.Fatalf("old job could publish after new submission: %v", err)
@@ -252,6 +256,7 @@ func TestHistoryUpsertDownloadedSourceRetryKeepsIntent(t *testing.T) {
 	if _, err := a.Store.DB.Exec(`UPDATE jobs SET state='failed',error_code='TASK_FAILED' WHERE id=?`, oldJob.ID); err != nil {
 		t.Fatal(err)
 	}
+	a.syncIndexFromRow(ctx, oldJob.ID)
 	// Production has the source hardlink at the destination but no committed
 	// asset. A different target must remain protected; this exact inode is reusable.
 	if err := os.MkdirAll(filepath.Dir(old.Files[0].Target), 0750); err != nil {
@@ -302,7 +307,7 @@ func TestHistoryUpsertDownloadedSourceRetryKeepsIntent(t *testing.T) {
 		defer writer.Rollback()
 		readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		result, err := a.transferHistory(readCtx, httptest.NewRequest("GET", "/api/history/transfers?status=failed", nil).WithContext(readCtx))
+		result, err := a.transferHistory(readCtx, httptest.NewRequest("GET", "/api/history/transfers?status=failed&capabilities=checked", nil).WithContext(readCtx))
 		if err != nil || readCtx.Err() != nil {
 			t.Fatalf("download-linked history waited for writer: %v %v", err, readCtx.Err())
 		}
@@ -314,18 +319,22 @@ func TestHistoryUpsertDownloadedSourceRetryKeepsIntent(t *testing.T) {
 	other := filepath.Join(source, "different-resource.mkv")
 	importWrite(t, other, []byte("different source for the same movie"))
 	different, err := a.previewImport(ctx, ImportRequest{MediaType: "movie", TMDBID: movie.ID, RootID: old.RootID, Mode: "hardlink", Files: []ImportFileRequest{{Path: other}}})
-	if err != nil || len(different.Files) != 1 || different.Files[0].Status != "blocked" {
-		t.Fatalf("an unrelated source took over the old reservation: %+v %v", different.Files, err)
+	// Reservations protect acquisition; they do not block organizing an
+	// existing file from another path.
+	if err != nil || len(different.Files) != 1 || different.Files[0].Status != "ready" {
+		t.Fatalf("different preview was not ready: %+v %v", different.Files, err)
 	}
 
 	// An existing but unregistered hardlink does not mean the download was
-	// imported. Preview reports the active ownership conflict without taking it.
+	// imported. Preview can inspect it, but execution must not take over the
+	// intent or its active import job.
 	if _, err := a.Store.DB.Exec(`UPDATE jobs SET state='running' WHERE id=?`, oldJob.ID); err != nil {
 		t.Fatal(err)
 	}
+	a.syncIndexFromRow(ctx, oldJob.ID)
 	activePreview, err := a.manualOrganize(ctx, manualOrganizeRequest{Paths: []string{path}, TargetPath: target, Mode: "hardlink", MediaType: "movie", TMDBID: movie.ID, Scraping: &noScrape, Preview: true})
-	if err != nil || activePreview.Failed != 1 || len(activePreview.Items) != 1 || activePreview.Submitted != 0 {
-		t.Fatalf("active transfer conflict was skipped or preview submitted work: %+v %v", activePreview, err)
+	if err != nil || activePreview.Failed != 0 || len(activePreview.Items) != 1 || activePreview.Items[0].Status != "ready" || activePreview.Submitted != 0 {
+		t.Fatalf("active ownership preview was not ready: %+v %v", activePreview, err)
 	}
 	if _, err := a.executeImport(ctx, activePreview.Items[0].PlanID, nil); err == nil {
 		t.Fatal("actual submission took over an active download import")
@@ -341,6 +350,7 @@ func TestHistoryUpsertDownloadedSourceRetryKeepsIntent(t *testing.T) {
 	if _, err := a.Store.DB.Exec(`UPDATE jobs SET state='failed' WHERE id=?`, oldJob.ID); err != nil {
 		t.Fatal(err)
 	}
+	a.syncIndexFromRow(ctx, oldJob.ID)
 	// Preview binds neither the intent nor its reservation to the new plan.
 	preview, err := a.manualOrganize(ctx, manualOrganizeRequest{Paths: []string{path}, TargetPath: target, Mode: "hardlink", MediaType: "movie", TMDBID: movie.ID, Scraping: &noScrape, Preview: true})
 	if err != nil || preview.Failed != 0 {
@@ -361,6 +371,7 @@ func TestHistoryUpsertDownloadedSourceRetryKeepsIntent(t *testing.T) {
 	if _, err := a.Store.DB.Exec(`UPDATE jobs SET state='running',generation=generation+1 WHERE id=?`, oldJob.ID); err != nil {
 		t.Fatal(err)
 	}
+	a.syncIndexFromRow(ctx, oldJob.ID)
 	oldJob = reorgJob(t, a, "import", old.ID)
 	if err := a.safeRun(ctx, oldJob); err == nil || (fileCode(err) != "REVIEW_IMPORT_REPLACED" && fileCode(err) != "REVIEW_DIRECTORY_CHANGED") {
 		t.Fatalf("old job could publish after new submission: %v", err)

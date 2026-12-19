@@ -728,15 +728,17 @@ func (a *App) subscriptionCoverageLoadedAt(ctx context.Context, s Subscription, 
 			// in-flight acquisition. Counting it kept a subscribe at "目标已满足"
 			// forever: the episode was wanted, reserved by a dead download, and
 			// therefore never searched.
-			// MoviePilot decides a wanted episode from the library, never from an
-			// in-flight download: a finished-but-unorganized download (downloaded)
-			// still leaves the episode wanted. Only an actually moving transfer
-			// (planned/accepted/downloading) holds the slot.
+			// A finished-but-unorganized download still leaves the episode wanted,
+			// but it remains visible as pending import until the transfer commits an
+			// asset slot. Only an actually moving transfer holds the reserved slot.
+			if state == "downloaded" {
+				pendingImport[ep] = true
+				continue
+			}
 			if state != "planned" && state != "accepted" && state != "downloading" && state != "reconcile_pending" {
 				continue
 			}
 			reservedSet[ep] = true
-			pendingImport[ep] = state == "downloaded"
 		}
 		e = rows.Err()
 		rows.Close()
@@ -802,6 +804,9 @@ func (a *App) subscriptionCoverageLoadedAt(ctx context.Context, s Subscription, 
 				continue
 			}
 			out.Missing = append(out.Missing, ep)
+			if pendingImport[ep] {
+				out.PendingImport = append(out.PendingImport, ep)
+			}
 			// Missing retains its physical-absence meaning for callers. These
 			// subsets explain why an absent known episode is not yet available;
 			// AllowEarly affects acquisition permission, not its actual air date.

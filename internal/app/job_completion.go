@@ -6,9 +6,8 @@ import (
 	"fmt"
 )
 
-// jobCompletionFields is the structured form of jobCompletionLog. Keeping the
-// operation/outcome separate from the sentence lets the event and log writer
-// share the same wording and lets callers attach the job target.
+// jobCompletionFields keeps the operation/outcome separate from the sentence so
+// the event and log writer share the same wording and callers can attach the target.
 func jobCompletionFields(j Job, state, code, reason string) (level, event, result, detail string) {
 	level, event = "INFO", "completed"
 	result, detail = logResultSuccess, ""
@@ -33,26 +32,6 @@ func jobCompletionFields(j Job, state, code, reason string) (level, event, resul
 		result, detail = logResultFailed, reason
 	}
 	return
-}
-
-func jobCompletionLog(j Job, state, code, reason string) (level, event, message string) {
-	action := jobActionLabel(j.Kind)
-	switch state {
-	case "succeeded":
-		return "INFO", "completed", action + "：已完成"
-	case "cancelled":
-		return "INFO", code, action + "：已取消，" + reason
-	case "waiting_paused":
-		return "INFO", code, action + "：等待自动化恢复，" + reason
-	case "queued", "retry_wait":
-		level := "WARN"
-		if code == "PLUGIN_REFRESH_PENDING" {
-			level = "DEBUG"
-		}
-		return level, code, action + "：已重新排队，" + reason
-	default:
-		return "ERROR", code, action + "失败：" + reason
-	}
 }
 
 func (a *App) finishJob(ctx context.Context, j Job, state, code, message string, runAt int64) (bool, error) {

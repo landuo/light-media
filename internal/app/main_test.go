@@ -19,5 +19,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "skipping light-media/internal/app: set OWNED_*_BINARY fixture workers (see docs/history-mp-final-delivery-20261115.md)")
 		os.Exit(0)
 	}
+	// Tests mutate a.config directly. Disable the derived settings snapshot so
+	// they exercise the in-memory configuration they just set; a dedicated test
+	// below covers the production cache and its invalidation explicitly.
+	settingsCacheDisabledForTests.Store(true)
 	os.Exit(m.Run())
 }

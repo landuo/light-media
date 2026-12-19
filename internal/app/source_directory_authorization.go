@@ -19,6 +19,31 @@ type nativeDirectoryAuthorization struct {
 	Extensions               *nativeTransferExtensionObservation `json:"extensions,omitempty"`
 }
 
+// The sealed authority keeps sidecar choices, not the bulk recognition payload
+// that history archiving trims from import_meta after publication. Comparing
+// those transient fields made completed plans fail authorization on later
+// history deletion.
+func nativeDirectoryAuthoritySidecars(sidecars map[string][]importSidecar) map[string][]importSidecar {
+	if sidecars == nil {
+		return nil
+	}
+	out := make(map[string][]importSidecar, len(sidecars))
+	for parent, sides := range sidecars {
+		copied := make([]importSidecar, len(sides))
+		for i, side := range sides {
+			if side.Original != nil {
+				original := *side.Original
+				original.Media = nil
+				original.Episodes = nil
+				side.Original = &original
+			}
+			copied[i] = side
+		}
+		out[parent] = copied
+	}
+	return out
+}
+
 func nativeDirectoryAuthority(plan ImportPlan, meta importMetadata, selection *nativeDirectorySelection, extensions *nativeTransferExtensionObservation) (nativeDirectoryAuthorization, error) {
 	if (plan.DirectorySourceVersion != 1 && plan.DirectorySourceVersion != 2) || meta.Overwrite == nil {
 		return nativeDirectoryAuthorization{}, bad("REVIEW_DIRECTORY_SELECTION", "整理缺少实际目录选择来源")
@@ -38,7 +63,7 @@ func nativeDirectoryAuthority(plan ImportPlan, meta importMetadata, selection *n
 	} else if extensions != nil || meta.ExtensionInputSHA != "" {
 		return nativeDirectoryAuthorization{}, bad("REVIEW_TRANSFER_EXTENSIONS", "旧整理计划不能借用新扩展名来源")
 	}
-	return nativeDirectoryAuthorization{PreviewOnly: meta.OriginalPreview, Version: plan.DirectorySourceVersion, Plan: plan.ID, InputSHA: qualityImportSHA(plan), RootPath: meta.RootPath, Policy: *meta.Overwrite, Sidecars: meta.Sidecars, Selection: selection, Extensions: extensions}, nil
+	return nativeDirectoryAuthorization{PreviewOnly: meta.OriginalPreview, Version: plan.DirectorySourceVersion, Plan: plan.ID, InputSHA: qualityImportSHA(plan), RootPath: meta.RootPath, Policy: *meta.Overwrite, Sidecars: nativeDirectoryAuthoritySidecars(meta.Sidecars), Selection: selection, Extensions: extensions}, nil
 }
 func (a *App) saveNativeDirectoryAuthorizationTx(ctx context.Context, tx *sql.Tx, plan ImportPlan, meta importMetadata, selection *nativeDirectorySelection, supplied ...*nativeTransferExtensionObservation) error {
 	extensions := transferExtensionObservation(ctx)
@@ -67,6 +92,9 @@ func (a *App) requireNativeDirectoryAuthorizationTx(ctx context.Context, q quali
 	if we != nil {
 		return we
 	}
+	// Old sealed records still contain the full sidecar Media/Episodes payload.
+	// Normalize both sides so existing plans remain readable after the trim.
+	actual.Sidecars = nativeDirectoryAuthoritySidecars(actual.Sidecars)
 	if !reflect.DeepEqual(actual, want) {
 		return bad("REVIEW_DIRECTORY_SELECTION", "整理目录、文件、方式或旁车与原始封存选择不一致")
 	}

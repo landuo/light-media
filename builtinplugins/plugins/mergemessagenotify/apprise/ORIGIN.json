@@ -2,7 +2,7 @@
   "source_repository": "https://github.com/landuo/light-media",
   "source_revision": "30bf6ae87f431cdc83a34cfd75a62d1cc666897b",
   "source_directory": "internal/plugins/mergemessagenotify/apprise",
-  "relocation": "Tracked production files copied from the pinned host tree; HTTP uses the existing standalone Requests proxy implementation. No old test drivers or replay artifacts.",
+  "relocation": "Canonical shared Apprise implementation. It was moved from the pinned host tree and the host copy was removed, so the host native channel, subscription stats, system version and the built-in notification plugin all use this package. HTTP uses the existing standalone Requests proxy implementation. No old test drivers or replay artifacts.",
   "upstream_apprise": "1.9.9",
   "implemented_schemes": [
     "json",

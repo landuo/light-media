@@ -63,6 +63,14 @@ func (a *App) deleteTransferHistory(ctx context.Context, item transferHistoryIte
 			return nil, bad("TRANSFER_BUSY", "整理任务仍在进行，请完成或停止后再删除记录")
 		}
 	}
+	if in.DeleteSource {
+		// Reject a stale or unowned source before removing the target: the
+		// source check is the only remaining authorization gate, and a rejected
+		// request must not leave the target already gone.
+		if _, _, e := a.historySourceForRemoval(ctx, item); e != nil {
+			return nil, e
+		}
+	}
 	if in.DeleteTarget && item.Target != "" {
 		if e := a.removeHistoricalTarget(ctx, item); e != nil {
 			return nil, e

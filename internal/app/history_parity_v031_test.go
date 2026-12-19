@@ -267,7 +267,7 @@ func TestHistoryParityV031QueueRetainsTerminalFilesUntilRelatedGroupEnds(t *test
 			t.Fatalf("queue disguised job state or mixed jobs: %+v", group)
 		}
 		file := group.Files[0]
-		if file.JobID != job.ID || file.JobState != job.State || file.Size <= 0 || file.Source == "" || file.Target == "" || file.CanCancel != (job.State != "failed" && job.State != "succeeded") {
+		if file.JobID != job.ID || file.JobState != job.State || file.Size <= 0 || file.Source == "" || file.Target == "" || file.CanCancel != (job.State == "queued" || job.State == "running") {
 			t.Fatalf("per-file queue facts lost: %+v job=%+v", file, job)
 		}
 	}

@@ -905,6 +905,11 @@ func (a *App) runImportFileSelection(ctx context.Context, job Job, planID string
 				if receipt.Target != "" {
 					historyFile.Target = receipt.Target
 				}
+				// Directory plans keep the full tree size for deletion/ownership,
+				// while MoviePilot's history shows the immediate STREAM sum.
+				if historyFile.DirectoryDigest != "" && receipt.DirectoryStreamSize != nil {
+					historyFile.Size = *receipt.DirectoryStreamSize
+				}
 				if err = writeTransferHistoryMPTx(ctx, tx, transferHistoryMPInput{Plan: plan, File: historyFile, Job: job, Success: mainSucceeded, Message: message}); err != nil {
 					return err
 				}

@@ -176,6 +176,12 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("download receipt migration: %w", err))
 	}
+	if _, err = runMaintenanceOnce(context.Background(), db, "drop_decision_log_v1", func() error {
+		_, dropErr := db.Exec(`DROP TABLE IF EXISTS decision_log`)
+		return dropErr
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "{\"level\":\"WARN\",\"event\":\"decision_log_drop_failed\",\"reason\":%q}\n", err.Error())
+	}
 	if _, err = runMaintenanceOnce(context.Background(), db, "deleted_directory_sources_v1", func() error {
 		return migrateDeletedDirectorySources(context.Background(), db)
 	}); err != nil {

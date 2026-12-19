@@ -1,6 +1,7 @@
 package autobackup
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -197,5 +198,20 @@ func TestNativeWebDAVTLSUploadOriginalCallbackAndDigestFlag(t *testing.T) {
 	}
 	if canonical(methods) != canonical([]string{"PROPFIND", "HEAD", "PUT", "HEAD"}) || !strings.Contains(paths[3], "https%3A/") {
 		t.Fatal(methods, paths)
+	}
+}
+
+func TestWebDAVListResponseLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(207)
+		_, _ = w.Write(bytes.Repeat([]byte("x"), maxWebDAVListBytes+1))
+	}))
+	defer server.Close()
+	dav, e := NewHTTPDAV(Object{"webdav_hostname": server.URL, "webdav_login": "owned", "webdav_password": "synthetic"}, server.Client(), nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = dav.List(context.Background(), "/"); e == nil || !strings.Contains(e.Error(), "too large") {
+		t.Fatalf("oversized WebDAV listing was accepted: %v", e)
 	}
 }

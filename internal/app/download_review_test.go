@@ -84,9 +84,10 @@ func TestDownloadedReservationCanBeCorrectedWithoutRemovingTorrent(t *testing.T)
 	if err != nil || len(listed.Files) != 1 || listed.Files[0].ApplicationPath != path || listed.Files[0].Progress != 1 {
 		t.Fatalf("actual managed file list %+v %v", listed, err)
 	}
-	// Independent manual import is blocked by the original download ownership.
+	// A complete downloaded source is organizable; a manual preview adopts the
+	// existing ownership instead of making the user remove the torrent first.
 	plain, err := a.previewImport(ctx, ImportRequest{MediaType: "tv", TMDBID: 123, RootID: "root", Mode: "hardlink", Files: []ImportFileRequest{{Path: path, Season: 1, Episodes: []int{1}}}})
-	if err != nil || plain.Files[0].Status != "blocked" {
+	if err != nil || plain.Files[0].Status != "ready" || plain.IntentID != in.ID {
 		t.Fatalf("fixture lost original reservation: %+v %v", plain, err)
 	}
 	preview, err := a.previewDownloadReview(ctx, in.ID, DownloadReviewRequest{Files: []ImportFileRequest{{Path: path, Season: 1, Episodes: []int{1}}}})

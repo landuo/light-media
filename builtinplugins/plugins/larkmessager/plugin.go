@@ -248,7 +248,7 @@ func (p *Plugin) SyncAdmins(ctx context.Context, epoch uint64) (_error error) {
 		if current != epoch || c == nil {
 			return ErrDenied
 		}
-		ids, user = p.ResolveAdmins(ctx)
+		_, user = p.ResolveAdmins(ctx)
 	}
 	p.mu.Lock()
 	if p.epoch != epoch || p.client == nil {

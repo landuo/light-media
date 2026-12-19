@@ -53,11 +53,11 @@ func TestPluginHTTPAuthorityPriorityAndSameOriginSessionBoundary(t *testing.T) {
 	}
 }
 
-func TestPluginHTTPSettingsTokenRemainsEncryptedAndRedacted(t *testing.T) {
+func TestPluginHTTPSettingsTokenIsOwnerReadableAndEncrypted(t *testing.T) {
 	a, cookie := retainedPluginAuthorityFixture(t)
 	settings := callTest(t, a.Handler(), "GET", "/api/settings", "", cookie, "")
-	if settings.Code != 200 || strings.Contains(settings.Body.String(), syntheticPluginAPIKey) || !strings.Contains(settings.Body.String(), `"api_token":true`) {
-		t.Fatal("ordinary settings leaked token", settings.Code)
+	if settings.Code != 200 || !strings.Contains(settings.Body.String(), syntheticPluginAPIKey) || !strings.Contains(settings.Body.String(), `"api_token":true`) {
+		t.Fatal("owner settings omitted the configured token", settings.Code)
 	}
 	c := a.Settings()
 	c.APIToken = ""

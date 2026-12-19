@@ -30,6 +30,7 @@ import (
 // the SDK callback. Only executable plugins, repository and HTTP recipient are
 // owned fixtures. No UI echo, user queue, external channel or AI route is used.
 func TestPluginWebMessagesProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	serverBinary := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY")
 	if serverBinary == "" {
 		t.Skip("unverified: independent production server required")

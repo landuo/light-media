@@ -163,7 +163,9 @@ func TestPluginNoticeV2ActualQualityAcceptedPrepareHistoryDeleteNoticeColdAndGua
 				if fixture.Sends.Load() != 1 || fixture.Metadata.Load() != 1 || cold.pluginStore.noticeTemplateHelper().Cache.Get(rendered.SourceCache.Key) != nil {
 					t.Fatal("cold replay repeated fresh metadata/send or reset ephemeral cache")
 				}
-				if _, e = cold.Store.DB.Exec(`DELETE FROM downloadhistory WHERE 1=1`); e != nil {
+				// Accepted downloads are sealed quality records now, not
+				// legacy downloadhistory rows.
+				if _, e = cold.Store.DB.Exec(`DELETE FROM downloadhistory WHERE 1=1; DELETE FROM plugin_record WHERE kind='subscription_quality_accepted'`); e != nil {
 					t.Fatal(e)
 				}
 				if _, _, e = cold.pluginStore.readNoticeRoute(ctx, cold.Store.DB, r.ID); e == nil || errors.Is(e, sql.ErrNoRows) {

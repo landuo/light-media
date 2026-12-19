@@ -6,43 +6,87 @@ import (
 	"time"
 )
 
-// An idle queue must not poll. The wait is derived from the earliest due row and
-// bounded, so a far-future task does not spin and a clock change is still caught.
-func TestNextQueueDelayFollowsEarliestDueRow(t *testing.T) {
+// The queue watcher wakes lanes from the in-memory index. No worker pays for a
+// table scan while the queue is idle; the database sweep remains the fallback.
+func TestWakeDueIndexedJobs(t *testing.T) {
 	a := newTestApp(t)
-	ctx := context.Background()
+	at := time.Now()
 
-	if d := a.nextQueueDelay(ctx); d > 3*time.Second {
-		t.Fatalf("an empty queue must fall back to the short bound, got %v", d)
-	}
-
-	far := Job{ID: "job_far", WorkflowID: "wf_far", Kind: "scrape", State: "queued",
-		Payload: []byte(`{"id":"x"}`), RunAt: time.Now().Add(10 * time.Minute).Unix(),
-		CreatedAt: now(), UpdatedAt: now()}
-	if err := a.Store.Put(ctx, "job", far.ID, far); err != nil {
-		// Jobs live in their own table; insert directly when the store helper differs.
-		if _, err := a.Store.DB.ExecContext(ctx,
-			`INSERT INTO jobs(id,workflow_id,kind,state,payload,run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
-			far.ID, far.WorkflowID, far.Kind, far.State, far.Payload, far.RunAt, far.CreatedAt, far.UpdatedAt); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if d := a.nextQueueDelay(ctx); d > 31*time.Second {
-		t.Fatalf("a far-future task must clamp the wait, got %v", d)
+	a.indexEnqueue(Job{ID: "job_far", Kind: "scrape", State: "queued",
+		RunAt: at.Add(time.Hour).Unix(), CreatedAt: now(), UpdatedAt: now()})
+	a.wakeDueIndexedJobs(at)
+	select {
+	case <-a.jobWake:
+		t.Fatal("a far-future job woke the worker")
+	default:
 	}
 
-	near := Job{ID: "job_near", WorkflowID: "wf_near", Kind: "scrape", State: "queued",
-		Payload: []byte(`{"id":"y"}`), RunAt: time.Now().Add(200 * time.Millisecond).Unix(),
-		CreatedAt: now(), UpdatedAt: now()}
-	if _, err := a.Store.DB.ExecContext(ctx,
-		`INSERT INTO jobs(id,workflow_id,kind,state,payload,run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
-		near.ID, near.WorkflowID, near.Kind, near.State, near.Payload, near.RunAt, near.CreatedAt, near.UpdatedAt); err != nil {
-		t.Fatal(err)
+	a.indexEnqueue(Job{ID: "job_near", Kind: "scrape", State: "queued",
+		RunAt: at.Add(-time.Second).Unix(), CreatedAt: now(), UpdatedAt: now()})
+	a.wakeDueIndexedJobs(at)
+	select {
+	case <-a.jobWake:
+	case <-time.After(time.Second):
+		t.Fatal("a due job did not wake the local worker")
 	}
-	if d := a.nextQueueDelay(ctx); d > 2*time.Second {
-		t.Fatalf("a due-soon task must shorten the wait, got %v", d)
+}
+
+func TestWakeDueIndexedImport(t *testing.T) {
+	a := newTestApp(t)
+	at := time.Now()
+	a.indexEnqueue(Job{ID: "job_import", Kind: "import", State: "queued",
+		RunAt: at.Unix(), CreatedAt: now(), UpdatedAt: now()})
+	a.wakeDueIndexedJobs(at)
+	select {
+	case <-a.importWake:
+	case <-time.After(time.Second):
+		t.Fatal("a due import did not wake the import worker")
 	}
-	if d := a.nextQueueDelay(ctx); d < 50*time.Millisecond {
-		t.Fatalf("the wait must stay above the floor, got %v", d)
+	select {
+	case <-a.jobWake:
+		t.Fatal("an import woke the local worker")
+	default:
+	}
+}
+
+func TestWakeDueIndexedPaused(t *testing.T) {
+	a := newTestApp(t)
+	at := time.Now()
+	a.controlMu.Lock()
+	a.control = "paused"
+	a.controlMu.Unlock()
+
+	a.indexEnqueue(Job{ID: "job_paused_scrape", Kind: "scrape", State: "queued",
+		RunAt: at.Unix(), CreatedAt: now(), UpdatedAt: now()})
+	a.wakeDueIndexedJobs(at)
+	select {
+	case <-a.jobWake:
+		t.Fatal("paused automation woke a worker")
+	default:
+	}
+
+	a.indexEnqueue(Job{ID: "job_paused_asset", Kind: "asset_check", State: "queued",
+		RunAt: at.Unix(), CreatedAt: now(), UpdatedAt: now()})
+	a.wakeDueIndexedJobs(at)
+	select {
+	case <-a.jobWake:
+	case <-time.After(time.Second):
+		t.Fatal("an explicit asset check did not wake the local worker")
+	}
+}
+
+func TestQueuePollerWakesDueIndexedJob(t *testing.T) {
+	a := newTestApp(t)
+	a.indexEnqueue(Job{ID: "job_poll", Kind: "scrape", State: "queued",
+		RunAt: time.Now().Add(-time.Second).Unix(), CreatedAt: now(), UpdatedAt: now()})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); a.queuePoller(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	select {
+	case <-a.jobWake:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the queue poller did not wake a due job")
 	}
 }

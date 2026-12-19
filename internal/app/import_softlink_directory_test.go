@@ -10,6 +10,8 @@ import (
 )
 
 func TestImportSoftlinkDirectoryManualSDKAndColdMemberRecovery(t *testing.T) {
+	// The fixture is a literal external module and the test cold-reopens it.
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off")
 	for _, branch := range []string{"native", "cold-member"} {
 		t.Run(branch, func(t *testing.T) {
 			a, object, original, cfg := originalTransferModuleFixture(t, "softlink", "")

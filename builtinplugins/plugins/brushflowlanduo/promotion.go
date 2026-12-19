@@ -714,14 +714,10 @@ func (p *Core) pauseUnverified(ctx context.Context, t Task, rs *RecordSet, reaso
 	return hashes, nil
 }
 
-// promotionDeadlineDue reports an expiry that is already inside the safety
+// promotionDeadlineDueFrom reports an expiry that is already inside the safety
 // margin. The promotion clock must run immediately for it, even when the
 // ordinary 15 minute probe throttle would otherwise skip this minute.
-func (p *Core) promotionDeadlineDue(ctx context.Context, t Task) (bool, error) {
-	rs, e := p.records(ctx, t.ID(), "torrents")
-	if e != nil {
-		return false, e
-	}
+func (p *Core) promotionDeadlineDueFrom(t Task, rs *RecordSet) bool {
 	now := p.h.Now()
 	for _, k := range rs.Order {
 		r := rs.Values[k]
@@ -730,10 +726,10 @@ func (p *Core) promotionDeadlineDue(ctx context.Context, t Task) (bool, error) {
 		}
 		expiry, _ := p.resolveExpiry(t, r)
 		if expiry != nil && !now.Add(promotionStopMargin).Before(*expiry) {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 func promotionRetryDelay(failures int) float64 {
@@ -763,14 +759,7 @@ func (p *Core) clearPromotionFailure(id string) {
 	p.SetRuntime(id, Row{"promotion_failures": 0, "promotion_retry_at": nil})
 }
 
-func (p *Core) NextPromotion(ctx context.Context, t Task) (*time.Time, error) {
-	if !t.B("del_no_free") {
-		return nil, nil
-	}
-	rs, e := p.records(ctx, t.ID(), "torrents")
-	if e != nil {
-		return nil, e
-	}
+func (p *Core) nextPromotionFrom(ctx context.Context, t Task, rs *RecordSet) (*time.Time, error) {
 	now := p.h.Now()
 	var next *time.Time
 	add := func(t time.Time) {
@@ -838,17 +827,19 @@ func (p *Core) CheckPromotion(ctx context.Context, id string) error {
 	}
 	// An expiry inside the safety margin bypasses the ordinary probe throttle;
 	// otherwise a check delayed to the 15 minute cadence could overshoot the
-	// deadline and bill the download.
-	deadline, e := p.promotionDeadlineDue(ctx, t)
+	// deadline and bill the download. Both summaries deliberately share one
+	// snapshot; loading the records twice was the expensive part of this clock.
+	rs, e := p.records(ctx, t.ID(), "torrents")
 	if e != nil {
 		return e
 	}
+	deadline := p.promotionDeadlineDueFrom(t, rs)
 	if !deadline {
 		if last := number(p.Runtime(id)["last_check_at"]); last > 0 && now-last < promotionProbe {
 			return nil
 		}
 	}
-	next, e := p.NextPromotion(ctx, t)
+	next, e := p.nextPromotionFrom(ctx, t, rs)
 	if e != nil {
 		return e
 	}

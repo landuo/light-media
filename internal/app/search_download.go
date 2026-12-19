@@ -2023,37 +2023,42 @@ func (a *App) downloadAction(ctx context.Context, key, action string) error {
 	return moduleErr
 }
 func (a *App) pollDownloads(ctx context.Context) error {
-	// Only the completed-tag repair is bounded. Old pending downloads still
-	// need polling when recent history alone fills that window.
-	raw, e := a.Store.listRecordPayloads(ctx, `WITH recent_imported AS (
-		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
+	// Discover the polled downloaders with ids only; pollDownloaderInstance
+	// loads its own bounded intent set. Decoding the same payloads here and
+	// again per instance made every poll pay twice for the 500 recent rows.
+	rows, e := a.Store.DB.QueryContext(ctx, `WITH recent_imported AS (
+		SELECT downloader,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
 		AND state='imported'
 		ORDER BY updated_at DESC,uid LIMIT 500
 	)
-	SELECT payload FROM (
-		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
+	SELECT DISTINCT downloader FROM (
+		SELECT downloader,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
 		AND state IN ('accepted','downloading','downloaded','reconcile_pending')
-		UNION ALL SELECT payload,updated_at,uid FROM recent_imported
-	) ORDER BY updated_at DESC,uid`)
+		UNION ALL SELECT downloader,updated_at,uid FROM recent_imported
+	)`)
 	if e != nil {
 		return e
 	}
-	byInstance := map[string][]Intent{}
-	for _, b := range raw {
-		var in Intent
-		if json.Unmarshal(b, &in) != nil {
-			continue
+	instances := map[string]struct{}{}
+	for rows.Next() {
+		var instance string
+		if e = rows.Scan(&instance); e != nil {
+			rows.Close()
+			return e
 		}
-		byInstance[in.DownloaderID] = append(byInstance[in.DownloaderID], in)
+		instances[instance] = struct{}{}
 	}
+	if e = rows.Err(); e != nil {
+		rows.Close()
+		return e
+	}
+	rows.Close()
 	for _, rule := range a.Settings().Directories {
 		if rule.Enabled && rule.MonitorType == "downloader" && rule.DownloaderID != "" {
-			if _, ok := byInstance[rule.DownloaderID]; !ok {
-				byInstance[rule.DownloaderID] = nil
-			}
+			instances[rule.DownloaderID] = struct{}{}
 		}
 	}
-	for instance := range byInstance {
+	for instance := range instances {
 		if e := a.pollDownloaderInstance(ctx, instance); e != nil {
 			return e
 		}
@@ -2112,11 +2117,9 @@ func (a *App) pollDownloaderInstance(ctx context.Context, instance string) error
 		}
 		return nil
 	}
+	taskIndex := newDownloadTaskIndex(tasks)
 	for _, in := range intents {
-		for _, t := range tasks {
-			if !sameHash(t.Hash, in.Hash) {
-				continue
-			}
+		for _, t := range taskIndex.matches(in.Hash) {
 			if in.State == "imported" {
 				// Pinned TransferChain's all-history-hit fallback retries an
 				// untagged completed torrent without republishing its files.
@@ -2164,28 +2167,28 @@ func (a *App) pollDownloaderInstance(ctx context.Context, instance string) error
 					continue
 				}
 			}
-			stepCtx := ctx
-			if parent, err := scanJob(a.Store.DB.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE kind IN ('download','lark_download') AND json_extract(payload,'$.id')=? ORDER BY created_at DESC LIMIT 1`, in.ID)); err == nil {
-				stepCtx = a.traceContext(ctx, in.WorkflowID, parent.ID, parent.RequestID)
-			}
 			if in.State == "downloaded" {
+				stepCtx := ctx
+				if parent, err := scanJob(a.Store.DB.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE kind IN ('download','lark_download') AND json_extract(payload,'$.id')=? ORDER BY created_at DESC LIMIT 1`, in.ID)); err == nil {
+					stepCtx = a.traceContext(ctx, in.WorkflowID, parent.ID, parent.RequestID)
+				}
 				if err = a.bindCompletedDirectory(stepCtx, &in, t, d); err != nil {
 					a.recordDirectoryIntentError(ctx, in, err)
 					_ = a.saveIntentError(ctx, in.ID, a.clean(err.Error()))
 					continue
 				}
-			}
-			if in.State == "downloaded" && in.ImportPlanID != "" && !a.paused() {
-				if e = a.resumeCompletedPlan(stepCtx, &in); e != nil {
-					a.log("WARN", "imports", "plan_waiting", e.Error(), in.WorkflowID, "")
+				if in.ImportPlanID != "" && !a.paused() {
+					if e = a.resumeCompletedPlan(stepCtx, &in); e != nil {
+						a.log("WARN", "imports", "plan_waiting", e.Error(), in.WorkflowID, "")
+					}
 				}
-			}
-			if in.State == "downloaded" && in.ImportPlanID == "" && !a.paused() {
-				if e = a.planCompletedDownload(stepCtx, client, d, &in, t); e != nil {
-					in.Error = a.clean(e.Error())
-					_ = a.saveIntentError(ctx, in.ID, in.Error)
-					a.recordDirectoryIntentError(ctx, in, e)
-					a.log("WARN", "imports", "download_needs_review", in.Error, in.WorkflowID, "")
+				if in.ImportPlanID == "" && !a.paused() {
+					if e = a.planCompletedDownload(stepCtx, client, d, &in, t); e != nil {
+						in.Error = a.clean(e.Error())
+						_ = a.saveIntentError(ctx, in.ID, in.Error)
+						a.recordDirectoryIntentError(ctx, in, e)
+						a.log("WARN", "imports", "download_needs_review", in.Error, in.WorkflowID, "")
+					}
 				}
 			}
 			break
@@ -2498,12 +2501,16 @@ func (a *App) saveIntentProgress(ctx context.Context, key string, t download.Tas
 		return in, true, nil
 	}
 	previousState := in.State
+	nextState := "downloading"
+	if t.Progress >= 1 && t.TotalSize > 0 && t.Completed >= t.TotalSize {
+		nextState = "downloaded"
+	}
+	if in.Hash == t.Hash && in.Progress == t.Progress && in.State == nextState {
+		return in, false, nil
+	}
 	in.Hash = t.Hash
 	in.Progress = t.Progress
-	in.State = "downloading"
-	if t.Progress >= 1 && t.TotalSize > 0 && t.Completed >= t.TotalSize {
-		in.State = "downloaded"
-	}
+	in.State = nextState
 	in.UpdatedAt = now()
 	if e = txPut(ctx, tx, "intent", key, in); e != nil {
 		return in, false, e

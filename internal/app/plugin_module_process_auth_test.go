@@ -33,6 +33,7 @@ import (
 // This is an actual production CLI and independent concurrent Go SDK. Its HMAC
 // identity is synthetic and authenticates no real external account/service.
 func TestPluginAuthProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	serverBinary, workerBinary := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY"), os.Getenv("OWNED_AUTH_PROCESS_BINARY")
 	if serverBinary == "" {
 		t.Skip("unverified: actual production cmd/server required")

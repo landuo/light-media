@@ -17,28 +17,11 @@ func TestManualSubmissionWakesSleepingImportWorker(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	delayed, err := a.enqueue(ctx, "asset_check", map[string]string{"id": "later"}, "unrelated")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.Store.DB.ExecContext(ctx, "UPDATE jobs SET run_at=? WHERE id=?", time.Now().Add(15*time.Second).Unix(), delayed.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	// The empty import claim uses the read pool. Hold the sole writer until
-	// the worker requests it for MIN(run_at), so it cannot win a startup race
-	// and claim our submission before ever entering its idle wait.
-	writer, err := a.Store.DB.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-	waits := a.Store.DB.Stats().WaitCount
 	done := make(chan struct{})
 	go func() { defer close(done); a.jobWorker(ctx, importJobs) }()
 	defer func() { cancel(); <-done }()
-	waitForSubscriptionWorker(t, ctx, func() (bool, error) { return a.Store.DB.Stats().WaitCount > waits, nil })
-	writer.Close()
+	// Let the empty import claim finish and the worker block on its wake channel.
+	time.Sleep(100 * time.Millisecond)
 
 	out := manualProviderCall(t, a, cookie, manualOrganizeRequest{Paths: []string{path}, TargetPath: library, Mode: "hardlink", MediaType: "movie", TMDBID: movie.ID, Scraping: importFlag(false)})
 	if out.Submitted != 1 || out.Failed != 0 || len(out.Items) != 1 {

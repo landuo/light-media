@@ -31,6 +31,7 @@ import (
 // It is never presented as a cmd/server download. Completion itself, its veto,
 // plugin notification delivery and complete broadcast run in real cmd/server.
 func TestPluginSubscriptionCompletionProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	server := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY")
 	if server == "" {
 		t.Skip("unverified: actual cmd/server required")
@@ -102,13 +103,26 @@ func TestPluginSubscriptionCompletionProductionCLI(t *testing.T) {
 		defer readOnly.Close()
 		countRows := func(kind, id string) int {
 			t.Helper()
-			table := recordTableForTest(t, kind)
 			var count int
-			query := `SELECT count(*) FROM ` + table.name + ` WHERE record_kind=?`
-			args := []any{kind}
-			if id != "" {
-				query += ` AND ` + recordKeyColumn(table) + `=?`
-				args = append(args, id)
+			table := recordTableForKind(kind)
+			var query string
+			var args []any
+			if table.name == "" {
+				// Kinds without a feature table, such as subscription_history,
+				// stay in the compatibility plugin_record table.
+				query = `SELECT count(*) FROM plugin_record WHERE kind=?`
+				args = []any{kind}
+				if id != "" {
+					query += ` AND id=?`
+					args = append(args, id)
+				}
+			} else {
+				query = `SELECT count(*) FROM ` + table.name + ` WHERE record_kind=?`
+				args = []any{kind}
+				if id != "" {
+					query += ` AND ` + recordKeyColumn(table) + `=?`
+					args = append(args, id)
+				}
 			}
 			if err := readOnly.QueryRow(query, args...).Scan(&count); err != nil {
 				t.Error("actual completion readonly SQL", err)

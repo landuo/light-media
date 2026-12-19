@@ -26,6 +26,7 @@ import (
 
 // Actual main/HTTP/module/event/image chain, with owned plugin callbacks.
 func TestPluginCatalogOpaqueProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	server, worker := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY"), os.Getenv("OWNED_CATALOG_OPAQUE_PROCESS_BINARY")
 	if server == "" || worker == "" {
 		t.Skip("unverified: production main and actual snapshot-enabled catalog worker required")

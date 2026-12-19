@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"light-media/internal/plugins/mergemessagenotify/apprise"
+	"light-media/builtinplugins/plugins/mergemessagenotify/apprise"
 )
 
 // NativeApprise binds the source channel to its Go dependency. The operation

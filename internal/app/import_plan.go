@@ -301,8 +301,14 @@ func (a *App) adoptDownloadedIntent(ctx context.Context, owner string, plan *Imp
 		return false, nil
 	}
 	overlap := false
+	intentEpisodes := intent.Episodes
+	if plan.Media.MediaType == "movie" && len(intentEpisodes) == 0 {
+		// Movie downloads carry no episode list; the file's episode-zero
+		// inventory slot is still their completion.
+		intentEpisodes = []int{0}
+	}
 	for _, slot := range file.inventorySlots(plan.Media.MediaType) {
-		if intent.Season == slot.Season && slices.Contains(intent.Episodes, slot.Episode) {
+		if intent.Season == slot.Season && slices.Contains(intentEpisodes, slot.Episode) {
 			overlap = true
 			break
 		}
@@ -1019,6 +1025,19 @@ func (a *App) previewImport(ctx context.Context, request ImportRequest) (ImportP
 						adopted, adoptErr := a.adoptDownloadedIntent(ctx, owner, &plan, file)
 						if adoptErr != nil {
 							return plan, adoptErr
+						}
+						if request.Manual && len(request.Files) == 1 && meta.DownloadRetry == nil {
+							// A manual retry of a failed downloaded source needs a
+							// durable proof of the old failed plan. The directory
+							// policy may have changed since the download, so the
+							// proof lets the current manual selection proceed.
+							meta.DownloadRetry, adoptErr = findDownloadImportRetry(ctx, a.Store.reader(), owner, plan, file)
+							if adoptErr != nil {
+								return plan, adoptErr
+							}
+							if meta.DownloadRetry != nil {
+								adopted = true
+							}
 						}
 						if !adopted {
 							// Keep the reservation for the running acquisition but

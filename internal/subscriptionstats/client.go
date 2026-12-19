@@ -8,9 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"light-media/internal/networkproxy"
+	"light-media/builtinplugins/plugins/mergemessagenotify/apprise"
+	"light-media/builtinplugins/plugins/mpserverstatus/requestsproxy"
 	"light-media/internal/plugins/iyuuautoseed/compat/urlprep"
-	"light-media/internal/plugins/mergemessagenotify/apprise"
 )
 
 var ErrRedirect = errors.New("subscription_stats_unbound_redirect")
@@ -109,7 +109,7 @@ func (c Client) send(ctx context.Context, setting SettingsSnapshot, payload []by
 		guardErr = c.Guard(ctx, target)
 		return guardErr
 	}}
-	response, err := transport.Send(ctx, apprise.Request{Method: "POST", URL: prepared, Data: append([]byte(nil), payload...), HeaderOrder: headers, Verify: true, Timeout: [2]float64{5, 5}})
+	response, err := transport.Send(ctx, apprise.Request{Method: "POST", URL: prepared, Data: append([]byte(nil), payload...), HeaderOrder: headers, Verify: true, Timeout: [2]float64{5, 5}, MaxResponseBytes: 16 << 20})
 	if err != nil {
 		if guardErr != nil {
 			return Result{Outcome: "unconfirmed"}, guardErr
@@ -117,7 +117,7 @@ func (c Client) send(ctx context.Context, setting SettingsSnapshot, payload []by
 		if ctx.Err() != nil {
 			return Result{Outcome: "unconfirmed"}, ctx.Err()
 		}
-		if errors.Is(err, networkproxy.ErrRequestsProxyAuthEncoding) {
+		if errors.Is(err, requestsproxy.ErrRequestsProxyAuthEncoding) {
 			return Result{SourceError: "UnicodeEncodeError", Outcome: "not_requested"}, nil
 		}
 		return Result{SourceReturned: true, Outcome: "unconfirmed"}, nil

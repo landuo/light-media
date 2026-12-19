@@ -33,6 +33,7 @@ import (
 // source basis is log.py:494, system.py:360/398/953, PluginLogDialog.vue:38 and
 // LoggingView.vue:398/537; JSON storage/resume are existing host adaptations.
 func TestPluginLogsProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	serverBinary, workerBinary := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY"), os.Getenv("OWNED_INSTANCE_LOG_PROCESS_BINARY")
 	if serverBinary == "" {
 		t.Skip("unverified: actual production server required")

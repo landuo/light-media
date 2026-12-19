@@ -762,8 +762,10 @@ func TestCategoryEditorStandardActualOrganizePreviewConsumesPolicy(t *testing.T)
 	if err = f.app.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs`).Scan(&jobs); err != nil || jobs != 0 {
 		t.Fatal("preview launched an execution/download job", jobs, err)
 	}
-	if metadataCalls.Load() != 2 || f.app.catalog() != metadataClient {
+	// The second preview reuses the cached provider bytes and re-projects them
+	// under the newly saved policy; it must not fetch the provider again.
+	if metadataCalls.Load() != 1 || f.app.catalog() != metadataClient {
 		t.Fatal("preview did not retain the bounded in-memory metadata transport", metadataCalls.Load())
 	}
-	t.Log("actual HTTP organize preview + persisted SQLite plans consumed both worker-saved policies through real source-metadata projection; exactly two in-memory provider responses, no public network/execute/download, no published library file, source unchanged")
+	t.Log("actual HTTP organize preview + persisted SQLite plans consumed both worker-saved policies through real source-metadata projection; one in-memory provider response reused after policy change, no public network/execute/download, no published library file, source unchanged")
 }

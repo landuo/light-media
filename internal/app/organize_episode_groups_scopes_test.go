@@ -82,17 +82,18 @@ func TestOrganizeEpisodeGroupCrossSeasonFileInventoryAndHistory(t *testing.T) {
 	if before.Total != 1 || before.Items[0].Season != 1 || !slices.Equal(before.Items[0].Episodes, []int{1, 2}) {
 		t.Fatalf("display history: %+v", before)
 	}
-	// A competing reservation in only the secondary canonical season must be
-	// checked too. Existing files at other paths are governed by MP overwrite
-	// policy, not a blanket prohibition on multiple versions of an episode.
+	// Reservations protect acquisition, not organization of an existing file;
+	// even in the secondary canonical season they do not block the preview.
+	// Existing files are governed by MP overwrite policy, not a blanket
+	// prohibition on multiple versions of an episode.
 	if _, err = a.Store.DB.Exec(`INSERT INTO reservations VALUES(?,?,?,?)`, mediaKey(asset.Media), 0, 2, "competing-download"); err != nil {
 		t.Fatal(err)
 	}
 	other := filepath.Join(source, "Other.S01E01-E02.mkv")
 	importWrite(t, other, []byte("different file for the already covered special"))
 	conflict, e := a.previewImport(ctx, ImportRequest{MediaType: "tv", TMDBID: 123, EpisodeGroup: "merged", RootID: "root", Mode: "hardlink", Files: []ImportFileRequest{{Path: other, Season: 1, SeasonExplicit: true, Episodes: []int{1, 2}}}})
-	if e != nil || len(conflict.Files) != 1 || conflict.Files[0].Status != "blocked" {
-		t.Fatalf("secondary-season conflict accepted: %+v %v", conflict, e)
+	if e != nil || len(conflict.Files) != 1 || conflict.Files[0].Status != "ready" {
+		t.Fatalf("existing file was not previewed as ready: %+v %v", conflict, e)
 	}
 	if _, err = a.Store.DB.Exec(`DELETE FROM reservations WHERE intent_id=?`, "competing-download"); err != nil {
 		t.Fatal(err)

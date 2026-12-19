@@ -14,7 +14,10 @@ import (
 func TestMonitorOrganizesWithoutDownloadProvenance(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	source := filepath.Join(base, "download")
 	if err := os.MkdirAll(source, 0700); err != nil {
 		t.Fatal(err)
@@ -54,7 +57,10 @@ func TestMonitorOrganizesWithoutDownloadProvenance(t *testing.T) {
 func TestStartupReconcileStillHandlesLegacyTracking(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	source := filepath.Join(base, "download")
 	if err := os.MkdirAll(source, 0700); err != nil {
 		t.Fatal(err)

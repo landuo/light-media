@@ -13,7 +13,10 @@ import (
 func TestStartupReconcileReleasesStrandedObservations(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
-	source := t.TempDir()
+	source, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	rule := DirectoryRule{ID: "directory_probe", Enabled: true, MonitorType: "monitor", SourcePath: source}
 
 	makeFile := func(name string, age time.Duration) string {
@@ -86,7 +89,10 @@ func TestStartupReconcileReleasesStrandedObservations(t *testing.T) {
 func TestStartupReconcileRespectsLivePlanAndJob(t *testing.T) {
 	a := newTestApp(t)
 	ctx := context.Background()
-	source := t.TempDir()
+	source, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	rule := DirectoryRule{ID: "directory_probe2", Enabled: true, MonitorType: "monitor", SourcePath: source}
 	path := filepath.Join(source, "live.mkv")
 	if err := os.WriteFile(path, []byte("x"), 0600); err != nil {

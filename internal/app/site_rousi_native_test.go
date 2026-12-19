@@ -20,7 +20,7 @@ func TestLegacyRousiLoadsNativeWithoutRewritingConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.Store.DB.Exec(`INSERT INTO plugin_record VALUES('config','main',?,?)`, sealed, now()); err != nil {
+	if _, err = a.Store.DB.Exec(`INSERT INTO systemconfig(uid,key,payload,updated_at,record_kind) VALUES('main','main',?,?,'config')`, sealed, now()); err != nil {
 		t.Fatal(err)
 	}
 	dir := a.Dir

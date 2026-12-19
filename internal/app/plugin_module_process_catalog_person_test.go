@@ -26,6 +26,7 @@ import (
 // SDK process. Fixed TmdbChain.async_person_detail kwargs and MediaPerson DTO
 // are checked, including falsey rejection and persistent cloned configuration.
 func TestPluginCatalogPersonProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	server, worker := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY"), os.Getenv("OWNED_CATALOG_MODULE_PROCESS_BINARY")
 	if server == "" || worker == "" {
 		t.Skip("unverified: production main and actual snapshot-enabled catalog worker required")

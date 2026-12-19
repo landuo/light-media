@@ -559,16 +559,6 @@ func jobLogMetaFromContext(ctx context.Context) jobLogMeta {
 	return meta
 }
 
-func jobLogAction(module, event, fallback string) string {
-	if action := logEventActions[module+"/"+event]; action != "" {
-		return action
-	}
-	if fallback != "" {
-		return fallback
-	}
-	return jobActionLabel(module)
-}
-
 func logTargetName(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {

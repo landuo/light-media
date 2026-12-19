@@ -29,7 +29,7 @@ func TestUnsupportedSchemaDoesNotRecoverRunningJobs(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = store.DB.Exec(`INSERT INTO migrations VALUES(2,'future'); INSERT INTO jobs(id,workflow_id,kind,state,payload,generation,run_at,created_at,updated_at) VALUES('future-job','wf','import','running','{}',7,0,'now','now')`)
+	_, e = store.DB.Exec(`INSERT INTO migrations VALUES(4,'future'); INSERT INTO jobs(id,workflow_id,kind,state,payload,generation,run_at,created_at,updated_at) VALUES('future-job','wf','import','running','{}',7,0,'now','now')`)
 	if e != nil {
 		t.Fatal(e)
 	}

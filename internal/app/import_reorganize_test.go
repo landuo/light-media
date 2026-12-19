@@ -15,6 +15,7 @@ func reorgRunJob(t *testing.T, a *App, job Job) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.syncIndexFromRow(context.Background(), job.ID)
 	job, err = scanJob(a.Store.DB.QueryRow(`SELECT `+jobColumns+` FROM jobs WHERE id=?`, job.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -26,6 +27,7 @@ func reorgRunJob(t *testing.T, a *App, job Job) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.syncIndexFromRow(context.Background(), job.ID)
 }
 
 func reorgJob(t *testing.T, a *App, kind, key string) Job {
@@ -274,7 +276,26 @@ func TestReorganizeCleanupRetainsOldFilesWhenReplacementChangesAndRecoversReceip
 			if err = a.Store.Put(ctx, "reorganize_cleanup", cleanup.ID, cleanup); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = a.Store.DB.Exec(`DELETE FROM jobs WHERE kind='scrape' AND json_extract(payload,'$.id')=?`, cleanup.NewAssetID)
+			rows, err := a.Store.DB.Query(`SELECT id FROM jobs WHERE kind='scrape' AND json_extract(payload,'$.id')=?`, cleanup.NewAssetID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stale []string
+			for rows.Next() {
+				var id string
+				if err = rows.Scan(&id); err != nil {
+					rows.Close()
+					t.Fatal(err)
+				}
+				stale = append(stale, id)
+			}
+			rows.Close()
+			if _, err = a.Store.DB.Exec(`DELETE FROM jobs WHERE kind='scrape' AND json_extract(payload,'$.id')=?`, cleanup.NewAssetID); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range stale {
+				a.syncIndexFromRow(ctx, id)
+			}
 			reorgRunJob(t, a, cleanupJob)
 			reorgRunJob(t, a, cleanupJob) // A completed cleanup replay is also inert.
 			var count int

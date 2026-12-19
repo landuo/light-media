@@ -37,7 +37,7 @@ func formalAutoBackupManifest(t *testing.T) formalSourceManifest {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(b)
-	if hex.EncodeToString(sum[:]) != "8ec424684d8a8ab74d398628ff099941957d4ea28e287e48b4258daf68480f88" {
+	if hex.EncodeToString(sum[:]) != "7a43d2619c2a557742d6ee1e3a6340a2aa8bd3bdc7659f9c7e81b021ff943404" {
 		t.Fatal("formal promotion inventory changed without review")
 	}
 	var m formalSourceManifest

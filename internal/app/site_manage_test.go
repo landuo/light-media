@@ -230,6 +230,7 @@ func TestLegacyUnkeyedConnectionCacheIsUnverifiedUntilRefreshed(t *testing.T) {
 	ctx := context.Background()
 	d := DownloaderConfig{Config: download.Config{ID: "legacy", Kind: "qbittorrent", BaseURL: "http://127.0.0.1:8080", Username: "fixture", Password: "fixture-password"}, Name: "fixture", DownloadPath: "/downloads"}
 	a.config.Downloaders = []DownloaderConfig{d}
+	a.invalidateSettings()
 	legacyKey := tokenHash(d.Kind + "\x00" + d.BaseURL + "\x00" + d.Username + "\x00" + d.Password)
 	if err := a.Store.Put(ctx, "downloader_connection", d.ID, managedDownloaderConnection{managedConnection: managedConnection{Status: "ok"}, ConfigKey: legacyKey}); err != nil {
 		t.Fatal(err)

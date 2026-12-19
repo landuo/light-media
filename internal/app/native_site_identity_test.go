@@ -308,7 +308,7 @@ func TestNativeSiteIdentityExplicitOldSettingsBootstrapAndReadOnlyQueries(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.DB.Exec(`INSERT INTO plugin_record VALUES('config','main',?,?)`, sealed, now()); err != nil {
+	if _, err = store.DB.Exec(`INSERT INTO systemconfig(uid,key,payload,updated_at,record_kind) VALUES('main','main',?,?,'config')`, sealed, now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.nativeSiteByAppID(ctx, "legacy-a"); !errors.Is(err, sql.ErrNoRows) {

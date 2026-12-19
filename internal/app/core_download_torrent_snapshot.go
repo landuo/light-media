@@ -170,7 +170,6 @@ func (a *App) coreDeletedTorrentSnapshots(ctx context.Context, d DownloaderConfi
 			v["ratio_limit"] = row["ratio_limit"]
 			v["seeding_time_limit"] = row["seeding_time_limit"]
 			dl = coreNumber(row["dlspeed"])
-			up = coreNumber(row["upspeed"])
 			left = coreNumber(row["total_size"]) - coreNumber(row["completed"])
 			// None and zero differ in the original size formatter.
 			v["upspeed"] = cleaninvalidseed.FileSize(row["upspeed"])

@@ -120,7 +120,7 @@ func (a *App) originalMediaFilterResources(ctx context.Context, filter priorityF
 		}
 		bySite[string(key)] = append(bySite[string(key)], model)
 	}
-	result := input.input
+	var result *originalTitleFilterList
 	if len(siteOrder) <= 1 {
 		if err = a.runOriginalTorrentFilterState(ctx, filter, out, groups, input); err != nil {
 			return out, err

@@ -17,6 +17,8 @@ import (
 	"time"
 )
 
+const maxWebDAVListBytes = 16 << 20
+
 // HTTPDAV is the consumed webdavclient3 3.14.7 protocol surface. That exact
 // dependency ignores webdav_digest_auth, so this adapter preserves Basic auth.
 type HTTPDAV struct {
@@ -332,9 +334,12 @@ func (d *HTTPDAV) List(ctx context.Context, remote string) ([]string, error) {
 		return nil, e
 	}
 	defer r.Body.Close()
-	raw, e := io.ReadAll(r.Body)
+	raw, e := io.ReadAll(io.LimitReader(r.Body, maxWebDAVListBytes+1))
 	if e != nil {
 		return nil, e
+	}
+	if len(raw) > maxWebDAVListBytes {
+		return nil, errors.New("WebDAV listing too large")
 	}
 	root, e := parseXML(raw)
 	if e != nil || root == nil {

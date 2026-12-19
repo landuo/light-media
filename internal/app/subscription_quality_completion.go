@@ -53,13 +53,10 @@ func completionEvidenceError() error {
 }
 func (p *PluginStore) readSubscriptionCompletionSealed(ctx context.Context, q subscriptionCompletionReader, kind, id string) (json.RawMessage, error) {
 	var sealed []byte
-	var err error
-	if kind == "subscription_added" {
-		err = recordReadRow(ctx, q, kind, id).Scan(&sealed)
-	}
-	// Older installations also have signed Added events in the plugin namespace.
+	err := recordReadRow(ctx, q, kind, id).Scan(&sealed)
+	// Older installations also keep signed records in the plugin namespace.
 	// Only a missing row may fall back; an invalid current signature must fail.
-	if kind != "subscription_added" || errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		err = q.QueryRowContext(ctx, `SELECT payload FROM plugin_record WHERE kind=? AND id=?`, kind, id).Scan(&sealed)
 	}
 	if err != nil {

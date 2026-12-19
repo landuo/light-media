@@ -276,7 +276,7 @@ func (a *App) executeNewSubscriptionAdd(ctx context.Context, input subscriptionA
 	cause := a.runUISubscriptionAdd(ctx, job, identity.ID)
 	state, code := "succeeded", ""
 	if cause != nil {
-		state, code = "retry_wait", pluginErrorCodeInternal(cause)
+		state, code = "queued", pluginErrorCodeInternal(cause)
 		if code == "PLUGIN_ADAPTER_UNAVAILABLE" {
 			state = "failed"
 		}

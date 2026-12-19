@@ -166,6 +166,26 @@ func (a *App) wakeQueuedJob(kind string) {
 	}
 }
 
+// wakeAllQueues releases workers that may discover queued rows only through
+// the database fallback, such as paused rows re-queued on resume.
+func (a *App) wakeAllQueues() {
+	for _, target := range []struct {
+		wake  chan struct{}
+		count int
+	}{
+		{a.jobWake, generalWakeWorkers},
+		{a.importWake, importWorkerCount},
+		{a.subscriptionWake, subscriptionWorkerCount},
+	} {
+		for i := 0; i < target.count; i++ {
+			select {
+			case target.wake <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	j, e := scanJobRow(row)
 	if e == nil {
@@ -222,7 +242,13 @@ func (a *App) queryJobs(ctx context.Context, query string, args ...any) ([]Job, 
 	return out, rows.Err()
 }
 
-const importWorkerCount = 2
+const (
+	importWorkerCount       = 2
+	localWorkerCount        = 2
+	externalWorkerCount     = 1
+	subscriptionWorkerCount = 2
+	generalWakeWorkers      = localWorkerCount + externalWorkerCount
+)
 
 type jobLane uint8
 
@@ -370,10 +396,9 @@ func (a *App) worker(ctx context.Context) {
 	a.jobWorker(ctx, allJobs)
 }
 
-// jobWorker claims until the queue is empty, then sleeps for exactly as long as
-// the earliest queued row needs, or until something wakes it. There is no fixed
-// poll: an idle queue costs one indexed MIN(run_at) query per drained batch
-// instead of a query every tick.
+// jobWorker claims until the queue is empty, then waits for the queue watcher
+// or the slow database sweep. The index is authoritative for in-process
+// enqueues, so waking a worker never requires a table scan.
 func (a *App) jobWorker(ctx context.Context, lane jobLane) {
 	wake := (<-chan struct{})(a.jobWake)
 	if lane == importJobs {
@@ -393,8 +418,7 @@ func (a *App) jobWorker(ctx context.Context, lane jobLane) {
 		if ctx.Err() != nil {
 			return
 		}
-		delay := a.nextQueueDelayForLane(ctx, lane)
-		timer := time.NewTimer(delay)
+		timer := time.NewTimer(jobDatabaseSweepInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -406,56 +430,38 @@ func (a *App) jobWorker(ctx context.Context, lane jobLane) {
 	}
 }
 
-// nextQueueDelay reports how long until the earliest queued row is due, bounded
-// so a clock change or a row inserted by another path is still picked up.
-func (a *App) nextQueueDelay(ctx context.Context) time.Duration {
-	return a.nextQueueDelayForLane(ctx, allJobs)
+// queuePoller is the only idle poll. It examines the in-memory index every
+// second, so due work wakes a lane without seven workers querying SQLite. A
+// per-worker database sweep at jobDatabaseSweepInterval remains the fallback
+// for rows written outside enqueueTx.
+func (a *App) queuePoller(ctx context.Context) {
+	ticker := time.NewTicker(queuePollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.wakeDueIndexedJobs(time.Now())
+		}
+	}
 }
 
-// nextQueueDelayForLane bounds an idle worker's wait to work that its own lane
-// can claim. Paused automation only waits for explicit asset checks; resume
-// wakes every lane instead of waiting for a queue poll.
-func (a *App) nextQueueDelayForLane(ctx context.Context, lane jobLane) time.Duration {
-	paused := a.paused()
-	if paused && lane != generalJobs && lane != allJobs && lane != localJobs {
-		return 30 * time.Second
-	}
-	query := `SELECT MIN(run_at) FROM jobs` + queueLaneIndexHint(lane) + ` WHERE state='queued'`
-	switch lane {
-	case subscriptionJobs:
-		query += ` AND kind='subscription'`
-	case importJobs:
-		query += ` AND kind='import'`
-	case generalJobs:
-		query += ` AND kind NOT IN ('subscription','import','lark_download','subscription_download')`
-	case localJobs:
-		query += ` AND kind NOT IN ` + localQueueKindsSQL
-	case externalJobs:
-		query += ` AND kind IN ` + externalJobKindsSQL
-	default:
-		query += ` AND kind NOT IN ('lark_download','subscription_download')`
-	}
-	if paused {
-		query += ` AND kind='asset_check'`
-	}
-	query += ` AND (kind!='download' OR COALESCE(json_extract(payload,'$._ordinary_search_attempt'),'')='')`
-	var runAt sql.NullInt64
-	err := a.Store.DB.QueryRowContext(ctx, query).Scan(&runAt)
-	if err != nil || !runAt.Valid {
-		if paused {
-			return 30 * time.Second
+func (a *App) wakeDueIndexedJobs(at time.Time) {
+	for _, lane := range []jobLane{localJobs, externalJobs, subscriptionJobs} {
+		if jobs := a.indexDue(lane, at, 1); len(jobs) > 0 {
+			a.wakeQueuedJob(jobs[0].Kind)
 		}
-		return 2 * time.Second
 	}
-	wait := time.Until(time.Unix(runAt.Int64, 0))
-	if wait < 50*time.Millisecond {
-		return 50 * time.Millisecond
+	if a.indexDueKind("import", at) {
+		a.wakeQueuedJob("import")
 	}
-	if wait > 30*time.Second {
-		return 30 * time.Second
-	}
-	return wait
 }
+
+const (
+	jobDatabaseSweepInterval = 30 * time.Second
+	queuePollInterval        = time.Second
+)
 
 // jobExecutionTimeout bounds accidental hangs without putting a short limit on
 // legitimate large media operations. Cancellation from the API still cancels

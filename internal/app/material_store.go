@@ -172,6 +172,12 @@ func cleanupMaterialOrphansTx(ctx context.Context, tx *sql.Tx) error {
 			return e
 		}
 	}
+	// Earlier cleanups deleted the metadata but left the encrypted blob behind,
+	// permanently consuming the archive budget. Drop both new and historical
+	// blob orphans in the same transaction.
+	if _, e = tx.ExecContext(ctx, `DELETE FROM material_blob WHERE NOT EXISTS (SELECT 1 FROM material WHERE material.id=material_blob.id)`); e != nil {
+		return e
+	}
 	return nil
 }
 

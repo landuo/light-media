@@ -29,6 +29,7 @@ import (
 // server performs every registration/invocation. Only the SDK and its HTTP side
 // effect recipient are owned fixtures; no MoviePilot/user service is touched.
 func TestPluginServicesProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	serverBinary, workerBinary := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY"), os.Getenv("OWNED_INPUT_PROCESS_FIXTURE_BINARY")
 	if serverBinary == "" {
 		t.Skip("unverified: actual cmd/server required")

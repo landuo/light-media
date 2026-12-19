@@ -39,6 +39,7 @@ func TestSubscriptionCheckRunsWhileOrganizeWorkersAreBlocked(t *testing.T) {
 	}
 	a.config.AllowedRoots = append(a.config.AllowedRoots, source)
 	a.config.Roots = append(a.config.Roots, Root{ID: "isolation-root", Path: target, Kind: "mixed"})
+	a.invalidateSettings()
 	movie := importFixture(t, a, "movie")
 	targets := map[string]bool{}
 	for i := range 2 {

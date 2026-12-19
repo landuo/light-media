@@ -48,7 +48,7 @@ function logged(name,cmd,args,timeout=2400000) {
 const sourceFiles=()=>capture('git',['ls-files','--cached','--others','--exclude-standard','--','*.go']).trim().split('\n').filter(Boolean).sort();
 const sourceDigest=files=>sha(files.map(f=>f+'\0'+(fs.existsSync(f)?sha(fs.readFileSync(f)):'MISSING')).join('\n'));
 const files=sourceFiles();
-const testFiles=files.filter(f=>f.endsWith('_test.go') && !f.startsWith('testdata/') && !f.startsWith('work/'));
+const testFiles=files.filter(f=>f.endsWith('_test.go') && !f.startsWith('testdata/') && !f.startsWith('work/') && fs.existsSync(f));
 const dependencies={};
 for(const f of testFiles){const text=fs.readFileSync(f,'utf8');for(const m of text.matchAll(/"((?:OWNED_|CATEGORYEDITOR_|SOURCE_|PLUGIN_(?:PROCESS|HOST|SOURCE)_)[A-Z_0-9]+)"/g))if(m[1].includes('BINARY') || /^OWNED_(?:ORDER|RESET|COMMAND)_/.test(m[1]))(dependencies[m[1]]??=[]).push(f);}
 const mapped=new Set(manifest.fixtures.map(x=>x.env));

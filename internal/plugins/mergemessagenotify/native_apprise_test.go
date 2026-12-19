@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"light-media/internal/plugins/mergemessagenotify/apprise"
+	"light-media/builtinplugins/plugins/mergemessagenotify/apprise"
 )
 
 func TestActualNativeAppriseChannelHTTP(t *testing.T) {
@@ -67,7 +67,7 @@ func TestNativeAppriseDependencyAndNoImplicitNetwork(t *testing.T) {
 			t.Fatal(value, e)
 		}
 	}
-	for _, r := range []AppriseRequest{{URLs: []string{"json://owned.invalid"}, Title: "title", Body: "body"}, {URLs: []string{"tgram://synthetic"}, Title: "title", Body: "body"}, {URLs: []string{"json://owned.invalid"}, Title: "title", Body: "body", Attach: "https://owned.invalid/image.png"}} {
+	for _, r := range []AppriseRequest{{URLs: []string{"json://owned.invalid"}, Title: "title", Body: "body"}, {URLs: []string{"gotify://owned.invalid/token"}, Title: "title", Body: "body"}, {URLs: []string{"json://owned.invalid"}, Title: "title", Body: "body", Attach: "https://owned.invalid/image.png"}} {
 		_, e := send(context.Background(), r)
 		if !errors.Is(e, ErrDependency) {
 			t.Fatal(e)

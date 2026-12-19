@@ -102,7 +102,7 @@ func TestDownloadAddedOutboxFailureRollsBackAcceptedRowAndFrozenSnapshot(t *test
 				t.Fatal("accepted state escaped rollback", err)
 			}
 			var snapshots int
-			if err = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM downloadhistory WHERE 1=1`).Scan(&snapshots); err != nil || snapshots != 0 {
+			if err = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM download_accepted WHERE 1=1`).Scan(&snapshots); err != nil || snapshots != 0 {
 				t.Fatal("private snapshot escaped failed outbox transaction", err)
 			}
 			if page, err := a.domainEvents(ctx, 0, 10); err != nil || len(page.Events) != 0 {

@@ -387,8 +387,11 @@ func TestLoggingHistoricalCleanupPreservesPendingAndRecovery(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	_, e := a.Store.DB.ExecContext(ctx, `INSERT INTO plugin_record VALUES('audit','old',?,?)`, []byte(`{"time":"old"}`), old)
-	if e != nil {
+	var e error
+	if e = a.Store.Put(ctx, "audit", "old", map[string]string{"time": "old"}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = a.Store.DB.ExecContext(ctx, `UPDATE audit_log SET updated_at=? WHERE id=?`, old, "old"); e != nil {
 		t.Fatal(e)
 	}
 	if e = a.Store.Put(ctx, "import_receipt", "recovery", map[string]string{"state": "published"}); e != nil {

@@ -228,18 +228,19 @@ func TestPluginNoticeV2CoreExactSourceInputAndSealedCompletionGuard(t *testing.T
 			}
 			r := noticeV2OnlyRoute(t, a)
 			job, source := uiSourceOnlyAdd(t, a)
-			if job.State != "retry_wait" {
+			if job.State != "queued" {
 				t.Fatal("UI source did not release its actual job while awaiting statistics", job.State)
 			}
 			// Advance only this real retry's due time. The production claim owns
 			// the running state, attempt, generation and lease transitions.
-			ready, e := a.Store.DB.ExecContext(ctx, `UPDATE jobs SET run_at=0 WHERE id=? AND generation=? AND state='retry_wait'`, job.ID, job.Generation)
+			ready, e := a.Store.DB.ExecContext(ctx, `UPDATE jobs SET run_at=0 WHERE id=? AND generation=? AND state='queued'`, job.ID, job.Generation)
 			if e != nil {
 				t.Fatal(e)
 			}
 			if count, e := ready.RowsAffected(); e != nil || count != 1 {
 				t.Fatal("actual UI retry due time was not advanced", count, e)
 			}
+			a.syncIndexFromRow(ctx, job.ID)
 			claimed, e := a.claim(ctx)
 			if e != nil || claimed.ID != job.ID || claimed.Kind != "subscription_add" || claimed.State != "running" || claimed.Generation != job.Generation+1 || claimed.Attempt != job.Attempt+1 {
 				t.Fatal("production claim did not reacquire the same actual UI source job", claimed, e)

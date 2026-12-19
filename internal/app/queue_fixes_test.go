@@ -41,11 +41,27 @@ func TestPausedQueueStopsClaimsAndBlocksUntilResume(t *testing.T) {
 	if job, err := a.claimJob(ctx, generalJobs); err != nil || job.ID != asset.ID {
 		t.Fatalf("paused asset check claim = %q, %v", job.ID, err)
 	}
-	if delay := a.nextQueueDelayForLane(ctx, subscriptionJobs); delay < time.Second {
-		t.Fatalf("paused subscription lane short-polled: %v", delay)
+	for len(a.jobWake) > 0 {
+		<-a.jobWake
+	}
+	for len(a.subscriptionWake) > 0 {
+		<-a.subscriptionWake
+	}
+	a.wakeDueIndexedJobs(time.Now())
+	select {
+	case <-a.subscriptionWake:
+		t.Fatal("a paused subscription lane was woken")
+	default:
 	}
 	if err := a.setControl(ctx, false); err != nil {
 		t.Fatal(err)
+	}
+	for _, wake := range []chan struct{}{a.importWake, a.subscriptionWake} {
+		select {
+		case <-wake:
+		default:
+			t.Fatal("resume did not wake every queue lane")
+		}
 	}
 	for lane, want := range map[jobLane]string{generalJobs: general.ID, subscriptionJobs: subscription.ID, importJobs: importJob.ID} {
 		job, err := a.claimJob(ctx, lane)

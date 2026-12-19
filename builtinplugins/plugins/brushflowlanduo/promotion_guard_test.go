@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,6 +17,7 @@ type promotionHost struct {
 	torrents        []DownloadState
 	torrentsErr     error
 	torrentReads    int
+	recordReads     int
 	goneAfterDelete bool
 	deleteUncertain bool
 	messageErr      error
@@ -29,6 +31,9 @@ type promotionHost struct {
 func (h *promotionHost) Now() time.Time { return h.now }
 func (h *promotionHost) NewID() string  { return "run" }
 func (h *promotionHost) Get(_ context.Context, key string) (any, error) {
+	if strings.HasSuffix(key, ".torrents") {
+		h.recordReads++
+	}
 	if value, ok := h.data[key]; ok {
 		return value, nil
 	}
@@ -388,5 +393,21 @@ func TestCheckPersistsProgressBeforeLaterFailure(t *testing.T) {
 	ts, e := core.records(context.Background(), task.ID(), "torrents")
 	if e != nil || number(ts.Values[hash]["progress"]) != .75 {
 		t.Fatalf("progress was lost when the later delete failed: %v %v", ts.Values[hash], e)
+	}
+}
+
+func TestPromotionClockReadsRecordsOnce(t *testing.T) {
+	now := promotionNow()
+	task := promotionTask()
+	hash := "9999999999999999999999999999999999999999"
+	record := promotionRecord(task, hash, now, .5)
+	record["promotion_paused_at"] = float64(now.Unix())
+	core, host, _ := newPromotionCore(t, Rows{hash: record}, nil)
+
+	if err := core.CheckPromotion(context.Background(), task.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if host.recordReads != 1 {
+		t.Fatalf("CheckPromotion loaded records %d times; want 1", host.recordReads)
 	}
 }

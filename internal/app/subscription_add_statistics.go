@@ -125,7 +125,7 @@ func (a *App) awaitUISubscriptionAddStatistics(ctx context.Context, j Job, r sub
 			cause := a.safeRun(ctx, job)
 			state, code := "succeeded", ""
 			if cause != nil {
-				state, code = "retry_wait", pluginErrorCodeInternal(cause)
+				state, code = "queued", pluginErrorCodeInternal(cause)
 			}
 			_, e = a.finishJob(context.WithoutCancel(ctx), job, state, code, "网页新增原异步统计请求", time.Now().Add(time.Minute).Unix())
 			if e != nil {

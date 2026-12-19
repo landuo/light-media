@@ -17,6 +17,7 @@ func libraryReviewScan(t *testing.T, a *App) {
 		t.Fatal(err)
 	}
 	_, _ = a.Store.DB.Exec(`UPDATE jobs SET state='succeeded' WHERE id=?`, job.ID)
+	a.syncIndexFromRow(context.Background(), job.ID)
 }
 func libraryOnlyCandidate(t *testing.T, a *App) LibraryCandidate {
 	t.Helper()

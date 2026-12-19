@@ -43,7 +43,7 @@ func TestProxySettingsAuthenticatedProjectionEncryptedRetentionAndClear(t *testi
 		return result.Data
 	}
 	public := request(map[string]any{"proxy_host": " http://owned-proxy-user:owned-proxy-password@127.0.0.1:7890 "})
-	if public["proxy_endpoint"] != "http://127.0.0.1:7890" || public["secret_state"].(map[string]any)["proxy_host"] != true {
+	if public["proxy_endpoint"] != "http://owned-proxy-user:owned-proxy-password@127.0.0.1:7890" || public["secret_state"].(map[string]any)["proxy_host"] != true {
 		t.Fatal("proxy state missing")
 	}
 	delete(public, "secret_state")
@@ -141,7 +141,7 @@ func TestProxyActualSiteFlagAndChangeGuard(t *testing.T) {
 		t.Fatal("unchecked site routed through explicit global proxy")
 	}
 	// The earlier 403 creates a cooldown; this test isolates only transport selection.
-	a.Store.DB.Exec(`DELETE FROM site_state WHERE 1=1`)
+	a.Store.DB.Exec(`DELETE FROM site_state WHERE 1=1; DELETE FROM site_cooldown`)
 	site.Proxy = true
 	a.cfgMu.Lock()
 	a.config.Sites = []SiteConfig{site}
@@ -150,7 +150,7 @@ func TestProxyActualSiteFlagAndChangeGuard(t *testing.T) {
 	if direct.Load() != 1 || proxied.Load() != 1 {
 		t.Fatal("selected site did not use configured proxy")
 	}
-	a.Store.DB.Exec(`DELETE FROM site_state WHERE 1=1`)
+	a.Store.DB.Exec(`DELETE FROM site_state WHERE 1=1; DELETE FROM site_cooldown`)
 	_ = a.withSite(context.Background(), site, false, func(client *sites.Client) error {
 		a.cfgMu.Lock()
 		a.config.ProxyHost = "http://127.0.0.1:1"

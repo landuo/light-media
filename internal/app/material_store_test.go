@@ -353,4 +353,15 @@ func TestMaterialScheduledCleanupDeletesOnlyExpiredUnpinned(t *testing.T) {
 			t.Fatalf("hourly collection damaged %s: %v", kind, err)
 		}
 	}
+	// A metadata row lost by an older cleanup must not pin its encrypted blob
+	// against the archive budget forever.
+	if _, err := a.Store.DB.ExecContext(ctx, `DELETE FROM material WHERE ref=?`, refs["fresh-orphan"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.cleanupMaterialOrphans(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if count := countRecordKey(t, a.Store.DB, "material_blob", refs["fresh-orphan"]); count != 0 {
+		t.Fatalf("material blob survived without metadata: %d", count)
+	}
 }

@@ -65,6 +65,9 @@ func assertOrderTrace(t *testing.T, path string, want []string) {
 }
 func installOrderWorker(t *testing.T, a *App, cookie *http.Cookie, binary string) plugins.Manifest {
 	t.Helper()
+	// These tests install literal external SDK workers from disk; the built-in
+	// default intentionally ignores such packages after a cold restart.
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off")
 	if binary == "" {
 		t.Fatal("OWNED_ORDER_ALPHA/BETA/DEFAULT must name built actual SDK workers")
 	}

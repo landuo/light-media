@@ -70,8 +70,8 @@ func (s prioritySorter) sort(a *App, candidates []Candidate, policy Policy) {
 		sortSearchCandidates(candidates, policy)
 		return
 	}
-	// With no rule group every release scores 0 on "torrent", so the site order
-	// is promoted ahead of it. Once rules exist, the configured order wins again.
+	// With no configured rule order, promote site order ahead of the all-zero
+	// torrent priority; an explicit order such as ["upload"] must be honored.
 	priorities := s.priorities
 	anyPriority := false
 	for _, candidate := range candidates {
@@ -80,7 +80,7 @@ func (s prioritySorter) sort(a *App, candidates []Candidate, policy Policy) {
 			break
 		}
 	}
-	if !anyPriority && len(s.orders) > 0 {
+	if !anyPriority && len(s.priorities) == 0 && len(s.orders) > 0 {
 		priorities = []string{"site", "torrent", "upload", "seeder"}
 	}
 	type keyed struct {

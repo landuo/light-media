@@ -17,7 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"light-media/internal/plugins/mergemessagenotify/apprise"
+	"light-media/builtinplugins/plugins/mergemessagenotify/apprise"
 )
 
 const BackendURL = "https://api.github.com/repos/landuo/MoviePilot/releases"
@@ -263,7 +263,7 @@ func Fetch(ctx context.Context, base *http.Transport, environment []string, head
 		}
 		return nil
 	}}
-	response, e := wire.Send(ctx, apprise.Request{Method: "GET", URL: target, HeaderOrder: pairs, RemoveHeaders: remove, Timeout: [2]float64{20, 20}, Verify: false})
+	response, e := wire.Send(ctx, apprise.Request{Method: "GET", URL: target, HeaderOrder: pairs, RemoveHeaders: remove, Timeout: [2]float64{20, 20}, Verify: false, MaxResponseBytes: 16 << 20})
 	if e != nil {
 		if ctx.Err() != nil {
 			return Release{}, ctx.Err()

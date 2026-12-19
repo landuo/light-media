@@ -60,6 +60,17 @@ func storagePublicationColdReopen(t *testing.T, a *App, observer string, job Job
 	if err = reopened.initializeOriginalPlugins(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	{
+		ids, idErr := reopened.originalInstalledPluginIDs(t.Context())
+		reopened.pluginOriginalRunningMu.Lock()
+		order := append([]string(nil), reopened.pluginOriginalRunningOrder...)
+		reopened.pluginOriginalRunningMu.Unlock()
+		var failure string
+		if v := reopened.pluginLoadFailure.Load(); v != nil {
+			failure = *v
+		}
+		t.Logf("cold reopen debug ids=%v err=%v order=%v failure=%q observer=%s", ids, idErr, order, failure, observer)
+	}
 	if storagePublicationSDKPID(t, reopened, observer) == pid {
 		t.Fatal("SDK process survived cold reopen")
 	}

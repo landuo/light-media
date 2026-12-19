@@ -121,7 +121,10 @@ func TestManualMultiSeasonHTTPWithoutMediaIdentityThenActualDirectoryOrganize(t 
 	}
 	directoryPoll(t, a, rule)
 	for _, f := range material.Files {
-		if observed := directoryObservation(t, a, rule, filepath.Join(source, f.Path)); observed.State != "downloading" || observed.PlanID != "" {
+		// An unfinished torrent must stay parked without a plan. Depending on
+		// whether download ownership is already visible, it is either marked as
+		// an active download or left waiting for downloader confirmation.
+		if observed := directoryObservation(t, a, rule, filepath.Join(source, f.Path)); observed.PlanID != "" || observed.State != "downloading" && observed.State != "observing" {
 			t.Fatal("manual monitor organized unfinished torrent", observed)
 		}
 	}

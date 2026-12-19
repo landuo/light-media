@@ -380,6 +380,7 @@ func qualityActualMovieWorkflow(t *testing.T, boundary string, completion ...fun
 		}
 		defer a.Close()
 		a.config = config
+		a.invalidateSettings()
 		// Retrying the real confirmation must accept only the persisted exchange
 		// orientation, even when the prior worker never committed its asset.
 		tx, e := a.Store.DB.BeginTx(ctx, nil)

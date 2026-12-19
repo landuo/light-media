@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -153,6 +154,9 @@ func TestSubscriptionCoverageSubtractsLibraryReservationsAndExclusions(t *testin
 	if e != nil {
 		t.Fatal(e)
 	}
+	if e = a.Store.Put(ctx, "intent", "intent-test", Intent{ID: "intent-test", State: "downloading", Media: s.Media, Season: 4, Episodes: []int{2}}); e != nil {
+		t.Fatal(e)
+	}
 	if e = a.Store.Put(ctx, "exclusion", fmt.Sprintf("%s:4:4", mediaKey(s.Media)), map[string]bool{"blocked": true}); e != nil {
 		t.Fatal(e)
 	}
@@ -167,8 +171,8 @@ func TestSubscriptionCoverageSubtractsLibraryReservationsAndExclusions(t *testin
 	if e != nil {
 		t.Fatal(e)
 	}
-	items := result.(map[string]any)["items"].([]map[string]any)
-	if len(items) != 1 || items[0]["revision"] != float64(1) {
+	items := result.(map[string]any)["items"].([]subscriptionListEntry)
+	if len(items) != 1 || items[0].Revision != 1 {
 		t.Fatalf("list %+v", result)
 	}
 }
@@ -384,11 +388,11 @@ func TestSubscriptionCoverageExplainsUnreleasedUnknownAndPendingImport(t *testin
 			t.Fatalf("%s = %v, want %v; coverage %+v", name, got, want, coverage)
 		}
 	}
-	assert("missing physical", coverage.Missing, []int{1, 2, 3, 6})
+	assert("missing physical", coverage.Missing, []int{1, 2, 3, 4, 6})
 	assert("unreleased even AllowEarly", coverage.Unreleased, []int{2, 6})
 	assert("unknown date", coverage.UnknownDate, []int{3})
 	assert("pending import", coverage.PendingImport, []int{4})
-	assert("all reserved", coverage.Reserved, []int{4, 5})
+	assert("all reserved", coverage.Reserved, []int{5})
 	assert("library overrides date", coverage.Library, []int{8})
 	// This read-only view remains useful after credentials/provider caches have
 	// expired: it uses cached dates and persistent intent ownership only.
@@ -396,9 +400,17 @@ func TestSubscriptionCoverageExplainsUnreleasedUnknownAndPendingImport(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := result.(map[string]any)["items"].([]map[string]any)[0]
+	entry := result.(map[string]any)["items"].([]subscriptionListEntry)[0]
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
 	for _, key := range []string{"unreleased_episodes", "unknown_airdate_episodes", "pending_import_episodes"} {
-		if _, ok := entry[key]; !ok {
+		if _, ok := fields[key]; !ok {
 			t.Fatalf("missing UI contract field %s", key)
 		}
 	}

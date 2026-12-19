@@ -35,6 +35,7 @@ import (
 // module invocation, real site HTTP fallback and cold recovery. The repository,
 // external executable and NexusPHP HTML server are explicitly owned fixtures.
 func TestPluginSiteResourceModulesProductionCLI(t *testing.T) {
+	t.Setenv("LIGHT_MEDIA_PLUGIN_BUILTIN", "off") // external SDK fixture workers
 	mainBinary := os.Getenv("PLUGIN_PROCESS_SERVER_BINARY")
 	if mainBinary == "" {
 		t.Skip("unverified: independent production main required")

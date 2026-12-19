@@ -415,7 +415,7 @@ func (a *App) subscriptionFailureActive(ctx context.Context, fingerprint string,
 	return failure.RetryAt > now, nil
 }
 
-func (a *App) runSubscriptionAcquisition(ctx context.Context, j Job, s Subscription, request SearchRequest, candidates []Candidate, state subscriptionquality.State, available []int) (int, error) {
+func (a *App) runSubscriptionAcquisition(ctx context.Context, j Job, s Subscription, request SearchRequest, candidates []Candidate) (int, error) {
 	r, e := a.beginSubscriptionAcquisition(ctx, j, s, request, candidates)
 	if e != nil {
 		return 0, e
@@ -425,8 +425,8 @@ func (a *App) runSubscriptionAcquisition(ctx context.Context, j Job, s Subscript
 		return 0, acquisitionEvidence()
 	}
 	rss := latest != nil && latest.Mode == "rss"
-	state = subscriptionQualityState(r.Subscription)
-	available = qualityCopyNote(r.Request.Episodes)
+	state := subscriptionQualityState(r.Subscription)
+	available := qualityCopyNote(r.Request.Episodes)
 	ctx, e = withResourceRecognition(ctx, r.Options)
 	if e != nil {
 		return 0, e
