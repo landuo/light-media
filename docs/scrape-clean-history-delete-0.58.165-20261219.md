@@ -137,3 +137,33 @@
 - 回滚：恢复 `compose.yaml` 备份并执行 `docker compose up -d`；如仅需回滚
   插件配置，用备份的旧密封值更新 `plugin_values` 对应行后重启。数据库全量
   回滚会丢失 13:49Z 之后的用户数据，只在明确需要时使用。
+
+## 后续确认：整理历史删除原文件时会移除下载器任务
+
+2026-12-19T06:00Z（本地 14:00）用户重试后，这批删除全部成功。`history_hidden`
+显示本次共删除 9 条：`1663/1476/1277/1278/1279/648`，以及新整理行
+`2859`（S04E19）、`2863`（S04E20）、`2862`（S04E18）；后三条的
+`delete_source` 和 `delete_target` 都为 true（前端对应「删除媒体库文件、
+整理记录和原文件」按钮）。
+
+核心 `download_file_deleted` 任务结果：
+
+- `1663`（E16，hash `f7395832…`）：`file_deleted_no_match`
+- `648`（E15，hash `52a58e6c…`）：`file_deleted_no_match`
+- `2859`（E19，hash `c73c034c…`）：`file_deleted_no_match`
+- `2863`（E20，hash `2abeaee9…`，`job_-PT0Bfvfc5SbBRhTqr6FBoWr`）：
+  `file_deleted_removing`，从默认下载器 qbittorrent-0 请求保留数据删种
+- `2862`（E18，hash `3c017599…`，`job_PQz0_qlEXm1qwjpfdomC2hT7`）：
+  `file_deleted_removing`
+
+`1476/1277/1278/1279` 没有下载绑定，不会产生删种任务。ScrapeFileClean 的
+`delete_torrents` 仍为 false，本次删种不是插件触发，也不是 0.58.165 新增的
+行为：MoviePilot 原版 `TransferHistory` 删除接口在 `deletesrc=true` 时总会
+发布 `DownloadFileDeleted`，核心 `DownloadChain.download_file_deleted` 对匹配
+任务执行 `remove_torrents(delete_file=False)`。`联动删除种子` 仅控制
+ScrapeFileClean 自己删源文件时是否发出该事件，不影响手动整理历史删除。
+2026-12-19T06:00Z 的两次删种任务对应的是用户重新下载并整理后的 E18/E20；
+旧迁移行的任务均未匹配到下载器任务。
+
+若要保留做种任务，历史删除时应使用不含「原文件」的按钮（仅删除整理记录 /
+删除媒体库文件和整理记录）；此限制是原版语义，若需改变应由用户明确选择。
