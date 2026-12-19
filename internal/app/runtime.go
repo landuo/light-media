@@ -378,6 +378,14 @@ func (a *App) Start(parent context.Context) {
 	// is one busy core with no error, so it must not stay silent.
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.runGCPressureMonitor(ctx) }()
+	// A failed download job from an older host may have left its intent planned
+	// with a reservation. Settle that no-effect state before subscriptions and
+	// workers can treat the slot as in-flight.
+	if settled, settleErr := a.settleStaleDownloadIntents(ctx); settleErr != nil {
+		a.log("ERROR", "downloads", "stale_download_settle_failed", "清理未提交下载任务的季集占用失败："+a.clean(settleErr.Error()), "", "")
+	} else if settled > 0 {
+		a.log("INFO", "downloads", "stale_download_settled", fmt.Sprintf("已释放 %d 个未提交下载任务的季集占用", settled), "", "")
+	}
 	// Load pending work into the dispatch index before any worker starts, so
 	// rows written by a previous run are claimable and the queue never needs a
 	// table scan to find them.

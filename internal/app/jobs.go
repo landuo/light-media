@@ -541,6 +541,13 @@ func (a *App) runClaimedJob(ctx context.Context, j Job) {
 		return
 	}
 	if changed && state == "failed" {
+		if j.Kind == "download" {
+			if settled, settleErr := a.settleFailedDownloadIntent(ctx, j, message); settleErr != nil {
+				a.log("ERROR", "downloads", "stale_download_settle_failed", "释放未提交下载任务的季集占用失败："+a.clean(settleErr.Error()), j.WorkflowID, j.ID)
+			} else if settled {
+				a.log("INFO", "downloads", "stale_download_settled", "下载任务未提交下载器，已释放季集占用", j.WorkflowID, j.ID)
+			}
+		}
 		a.notifyFailed(ctx, j, message)
 	}
 	if changed {

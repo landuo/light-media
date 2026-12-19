@@ -173,6 +173,8 @@ var logEventActions = map[string]string{
 	"downloads/acceptance_reconcile_failed":    "核对下载完成状态",
 	"downloads/material_cleanup_failed":        "清理下载种子材料",
 	"downloads/poll_failed":                    "轮询下载任务",
+	"downloads/stale_download_settled":         "释放未提交下载占用",
+	"downloads/stale_download_settle_failed":   "释放未提交下载占用",
 }
 
 // A few wire codes previously reached the log as the whole message. Keep the
