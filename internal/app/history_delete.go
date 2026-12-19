@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"light-media/internal/plugins"
 )
 
 type historyDeleteRequest struct {
@@ -125,6 +127,13 @@ func (a *App) historySourceForRemoval(ctx context.Context, item transferHistoryI
 			}
 		}
 	}
+	// Legacy/migrated rows may already have lost their source to downloader
+	// cleanup. Recording that absence never deletes a file, so it must not be
+	// rejected merely because today's allowed-root configuration no longer
+	// covers the historic download directory.
+	if _, statErr := os.Lstat(item.Source); errors.Is(statErr, os.ErrNotExist) {
+		return a.historyAbsentSourceForRemoval(ctx, item, expected)
+	}
 	if !a.sourceAllowed(item.Source) && !a.historyReorganizedMoveSourceAllowed(ctx, plan, file) {
 		return importSnapshot{}, false, bad("INVALID_SOURCE", "源文件不在当前资源目录中")
 	}
@@ -142,37 +151,73 @@ func (a *App) historySourceForRemoval(ctx context.Context, item transferHistoryI
 	}
 	actual, e := snapshotTransferPath(item.Source)
 	if errors.Is(e, os.ErrNotExist) {
-		var receipt historySourceRemoval
-		if a.Store.Get(ctx, "history_source_removal", item.executionFileID(), &receipt) == nil {
-			if receipt.HistoryID != item.executionFileID() || receipt.File.Path != item.Source || receipt.File.Snapshot != expected {
-				return importSnapshot{}, false, bad("HISTORY_SOURCE_RECEIPT", "源文件删除收据不一致")
-			}
-			if receipt.State == "absent" {
-				return expected, false, nil
-			}
-			location, checkErr := removalLocation(receipt.File)
-			if checkErr != nil {
-				return importSnapshot{}, false, checkErr
-			}
-			if location != "gone" {
-				return expected, true, nil
-			}
-			if receipt.State != "completed" {
-				return expected, true, nil
-			}
-		}
-		return expected, false, nil
+		return a.historyAbsentSourceForRemoval(ctx, item, expected)
 	}
 	if e != nil {
 		return importSnapshot{}, false, e
 	}
 	if expected != actual {
-		return importSnapshot{}, false, bad("FILE_SNAPSHOT_CHANGED", "源文件在整理后发生变化，不能按旧历史删除")
+		// Device-only drift is accepted only for the history source path, and
+		// only when the current inode, size and mtime still match and the file
+		// sits on the current device of its containing directory.
+		device, deviceErr := historyDirectoryDevice(filepath.Dir(item.Source))
+		if deviceErr != nil || !historySnapshotsAgree(expected, actual, device) {
+			return importSnapshot{}, false, bad("FILE_SNAPSHOT_CHANGED", "源文件在整理后发生变化，不能按旧历史删除")
+		}
+		expected = actual
 	}
 	if e = a.guardHistorySourceInUse(ctx, item); e != nil {
 		return importSnapshot{}, false, e
 	}
 	return actual, true, nil
+}
+
+// historyAbsentSourceForRemoval reconciles a source path that no longer exists.
+// An existing removal receipt may still be resumed from quarantine; otherwise
+// the caller records a non-destructive "absent" observation.
+func (a *App) historyAbsentSourceForRemoval(ctx context.Context, item transferHistoryItem, expected importSnapshot) (importSnapshot, bool, error) {
+	var receipt historySourceRemoval
+	err := a.Store.Get(ctx, "history_source_removal", item.executionFileID(), &receipt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return expected, false, nil
+	}
+	if err != nil {
+		return importSnapshot{}, false, err
+	}
+	if receipt.HistoryID != item.executionFileID() || receipt.File.Path != item.Source || !a.historySourceSnapshotMatches(item.Source, receipt.File.Snapshot, expected) {
+		return importSnapshot{}, false, bad("HISTORY_SOURCE_RECEIPT", "源文件删除收据不一致")
+	}
+	if receipt.State == "absent" {
+		return expected, false, nil
+	}
+	location, checkErr := removalLocation(receipt.File)
+	if checkErr != nil {
+		return importSnapshot{}, false, checkErr
+	}
+	if location != "gone" {
+		return expected, true, nil
+	}
+	if receipt.State != "completed" {
+		return expected, true, nil
+	}
+	return expected, false, nil
+}
+
+// historySourceSnapshotMatches compares a recorded source identity with the
+// current source/plan identity. Only a device change is tolerated, and only
+// with the current containing-directory device as evidence.
+func (a *App) historySourceSnapshotMatches(path string, recorded, expected importSnapshot) bool {
+	if recorded == expected {
+		return true
+	}
+	if recorded.Directory != "" || expected.Directory != "" {
+		return false
+	}
+	device, err := historyDirectoryDevice(filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	return historySnapshotsAgree(recorded, expected, device)
 }
 
 // An already moved historical source may be an old managed library path rather
@@ -231,7 +276,7 @@ func (a *App) removeHistorySource(ctx context.Context, item transferHistoryItem)
 	if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
 		return readErr
 	}
-	if readErr == nil && (receipt.HistoryID != key || receipt.File.Path != item.Source || receipt.File.Snapshot != expected) {
+	if readErr == nil && (receipt.HistoryID != key || receipt.File.Path != item.Source || !a.historySourceSnapshotMatches(item.Source, receipt.File.Snapshot, expected)) {
 		return bad("HISTORY_SOURCE_RECEIPT", "源文件删除收据不一致")
 	}
 	if !exists {
@@ -245,6 +290,15 @@ func (a *App) removeHistorySource(ctx context.Context, item transferHistoryItem)
 	}
 	if receipt.State == "absent" {
 		return bad("FILE_SNAPSHOT_CHANGED", "原先缺失的源文件已重新出现，请重新核对")
+	}
+	if readErr == nil && receipt.File.Snapshot != expected {
+		// A receipt written under the old host device still names the same
+		// inode; upgrade it to the current source identity before the exact
+		// quarantine and rename checks run.
+		receipt.File.Snapshot = expected
+		if e := a.Store.Put(ctx, "history_source_removal", key, receipt); e != nil {
+			return e
+		}
 	}
 	release, e := a.beginWrite()
 	if e != nil {
@@ -269,7 +323,7 @@ func (a *App) removeHistorySource(ctx context.Context, item transferHistoryItem)
 		return e
 	}
 	if location == "source" {
-		frozen, err := a.originalHistoryFrozenItem(ctx, item, true)
+		frozen, err := a.historyRemovalFrozenItem(ctx, item, true)
 		if err != nil {
 			return err
 		}
@@ -320,4 +374,22 @@ func (a *App) removeHistorySource(ctx context.Context, item transferHistoryItem)
 	receipt.State = "completed"
 	receipt.File.Deleted = true
 	return a.Store.Put(ctx, "history_source_removal", item.executionFileID(), receipt)
+}
+
+// Legacy/migrated history rows can lack both the archived import_meta and a
+// published receipt. Their physical deletion is already authorized by the plan
+// and the current file identity, so a missing original module FileItem must not
+// turn a source removal into a 404 after the "deleting" receipt was written.
+func (a *App) historyRemovalFrozenItem(ctx context.Context, item transferHistoryItem, source bool) (*plugins.ModuleFileItem, error) {
+	frozen, err := a.originalHistoryFrozenItem(ctx, item, source)
+	if err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return frozen, err
+	}
+	var meta importMetadata
+	if metaErr := a.Store.Get(ctx, "import_meta", item.PlanID, &meta); errors.Is(metaErr, sql.ErrNoRows) {
+		return nil, nil
+	} else if metaErr != nil {
+		return nil, metaErr
+	}
+	return frozen, err
 }

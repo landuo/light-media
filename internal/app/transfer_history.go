@@ -217,7 +217,15 @@ func (a *App) transferHistoryDeleteSelection(ctx context.Context, id string) (tr
 		return transferHistoryItem{}, err
 	}
 	item := row.item()
-	item.deleteFiles = &historyStoredFileSelection{source: historyHasFileItem(srcItem), target: historyHasFileItem(dest)}
+	targetPresent := historyHasFileItem(dest)
+	// MoviePilot migration kept the physical destination in dest but lost its
+	// dest_fileitem JSON. Do not silently drop the user's delete-target choice
+	// for those rows: the removal path verifies the frozen plan snapshot
+	// against the current target before touching anything.
+	if !targetPresent && item.JobID == "migrated" && item.Target != "" {
+		targetPresent = true
+	}
+	item.deleteFiles = &historyStoredFileSelection{source: historyHasFileItem(srcItem), target: targetPresent}
 	return item, nil
 }
 
