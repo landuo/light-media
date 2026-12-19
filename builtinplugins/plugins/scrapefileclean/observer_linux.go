@@ -121,10 +121,23 @@ func (w *nativeWatcher) send(e Event) {
 	}
 
 }
+
+// ignoreVanishedChild treats a child directory that disappeared during a tree
+// walk as transient: downloaders create, rename and remove temporary
+// directories while they are being scanned. Only the authorized root may stop
+// the observer, so an ENOENT anywhere else is ignored and every other error is
+// returned unchanged.
+func (w *nativeWatcher) ignoreVanishedChild(p string, err error) error {
+	if p != w.root && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (w *nativeWatcher) addTree(p string, emit bool) error {
 	f, e := w.open(p)
 	if e != nil {
-		return e
+		return w.ignoreVanishedChild(p, e)
 	}
 	defer f.Close()
 	// The watched directory is the already-authorized O_NOFOLLOW descriptor,
@@ -132,7 +145,7 @@ func (w *nativeWatcher) addTree(p string, emit bool) error {
 	mask := uint32(syscall.IN_CREATE | syscall.IN_DELETE | syscall.IN_MOVED_FROM | syscall.IN_MOVED_TO | syscall.IN_DELETE_SELF | syscall.IN_MOVE_SELF | syscall.IN_ONLYDIR)
 	wd, e := syscall.InotifyAddWatch(w.fd, fmt.Sprintf("/proc/self/fd/%d", f.Fd()), mask)
 	if e != nil {
-		return e
+		return w.ignoreVanishedChild(p, e)
 	}
 	if old, ok := w.dirs[wd]; ok && old != p {
 		return errors.New("physical watch alias is ambiguous")
@@ -140,7 +153,7 @@ func (w *nativeWatcher) addTree(p string, emit bool) error {
 	w.dirs[wd] = p
 	rows, e := f.Readdir(-1)
 	if e != nil {
-		return e
+		return w.ignoreVanishedChild(p, e)
 	}
 	// Watch ignored subtrees too: their rename cookies are required to let the
 	// original handler distinguish moving into/out of trickplay from deletion.
@@ -199,12 +212,12 @@ func (w *nativeWatcher) directoryMove(src, dst string) {
 	walk = func(path string) error {
 		f, e := w.open(path)
 		if e != nil {
-			return e
+			return w.ignoreVanishedChild(path, e)
 		}
 		rows, e := f.Readdir(-1)
 		f.Close()
 		if e != nil {
-			return e
+			return w.ignoreVanishedChild(path, e)
 		}
 		for _, r := range rows {
 			if r.Mode().IsRegular() {
@@ -269,6 +282,11 @@ func (w *nativeWatcher) event(wd int, mask, cookie uint32, name string) {
 	}
 	if mask&syscall.IN_IGNORED != 0 {
 		delete(w.dirs, wd)
+		// The kernel removes the watch on deletion or unmount; unmount need
+		// not deliver IN_DELETE_SELF first. Either way, losing the root stops us.
+		if p == w.root {
+			w.fail(errors.New("authorized watch root moved or disappeared"))
+		}
 		return
 	}
 	if name == "" {
