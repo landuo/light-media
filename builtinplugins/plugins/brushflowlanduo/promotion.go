@@ -20,6 +20,10 @@ const (
 	promotionMaxRetry     = 900
 	promotionPauseVerify  = "verify"
 	promotionPauseNotFree = "notfree"
+	// A task with no incomplete record to watch still re-reads its records
+	// conservatively every probe interval. Task edits, clears and brush runs
+	// invalidate that idle cache as well.
+	promotionIdleInterval = 15 * time.Minute
 )
 
 func (p *Core) invalidateLegacyPromotionClocks(ctx context.Context, tasks []Task) error {
@@ -715,13 +719,19 @@ func (p *Core) pauseUnverified(ctx context.Context, t Task, rs *RecordSet, reaso
 }
 
 // promotionDeadlineDueFrom reports an expiry that is already inside the safety
-// margin. The promotion clock must run immediately for it, even when the
-// ordinary 15 minute probe throttle would otherwise skip this minute.
+// margin. nextPromotionFrom folds the same expiry - margin into the cached
+// clock; CheckPromotion keeps this explicit check after loading records as a
+// safety net for records written under older clock versions.
 func (p *Core) promotionDeadlineDueFrom(t Task, rs *RecordSet) bool {
 	now := p.h.Now()
 	for _, k := range rs.Order {
 		r := rs.Values[k]
 		if truth(r["deleted"]) || complete(r) {
+			continue
+		}
+		// A confirmed undated free record is kept downloading regardless of any
+		// legacy freedate still stored on it (promotionExpired returns early).
+		if p.promotionConfirmedFree(r) {
 			continue
 		}
 		expiry, _ := p.resolveExpiry(t, r)
@@ -748,8 +758,11 @@ func promotionRetryDelay(failures int) float64 {
 
 func (p *Core) markPromotionFailure(id string) {
 	failures := int(number(p.Runtime(id)["promotion_failures"])) + 1
+	// A failed check invalidates the cached next-check time. The retry gate
+	// below owns the next attempt, and a successful retry recomputes the cache.
 	p.SetRuntime(id, Row{"promotion_failures": failures,
-		"promotion_retry_at": float64(p.h.Now().Unix()) + promotionRetryDelay(failures)})
+		"promotion_retry_at": float64(p.h.Now().Unix()) + promotionRetryDelay(failures),
+		"promotion_next_at":  nil})
 }
 
 func (p *Core) clearPromotionFailure(id string) {
@@ -757,6 +770,37 @@ func (p *Core) clearPromotionFailure(id string) {
 		return
 	}
 	p.SetRuntime(id, Row{"promotion_failures": 0, "promotion_retry_at": nil})
+}
+
+// setPromotionNext stores the promotion clock as Unix seconds without dropping
+// the fractional part, so a deadline-margin boundary is not rounded early.
+func (p *Core) setPromotionNext(id string, next time.Time) {
+	p.SetRuntime(id, Row{"promotion_next_at": float64(next.UnixNano()) / 1e9})
+}
+
+// invalidatePromotionNext drops only the cached next-check time. Failure
+// backoff, run state and all other runtime fields are preserved.
+func (p *Core) invalidatePromotionNext(id string) {
+	p.SetRuntime(id, Row{"promotion_next_at": nil})
+}
+
+// invalidateAllPromotionNext drops cached clocks for every configured task.
+// Used when plugin enablement or a global deletion can change what the clocks
+// would have computed.
+func (p *Core) invalidateAllPromotionNext() {
+	for _, t := range p.Config().Tasks {
+		p.invalidatePromotionNext(t.ID())
+	}
+}
+
+func promotionProbeAt(r Row) float64 {
+	last := number(parseNumber(r["promotion_probe_at"]))
+	// Scoped Nexus detail probes record both timestamps; either one may be the
+	// newest evidence after a legacy data migration.
+	if nexus := number(parseNumber(r["promotion_nexus_probe_at"])); nexus > last {
+		last = nexus
+	}
+	return last
 }
 
 func (p *Core) nextPromotionFrom(ctx context.Context, t Task, rs *RecordSet) (*time.Time, error) {
@@ -774,13 +818,25 @@ func (p *Core) nextPromotionFrom(ctx context.Context, t Task, rs *RecordSet) (*t
 			continue
 		}
 		// A paused record is re-verified on the normal probe cadence. Without
-		// this entry a failed verification would stay paused forever.
+		// this entry a failed verification would stay paused forever. A newer
+		// probe restarts that cadence, so a re-verified record is not rechecked
+		// against its original pause time on every tick.
 		if truth(r["promotion_paused_at"]) {
-			pausedAt := number(parseNumber(fallback(r["promotion_paused_at"], 0)))
-			if pausedAt > 0 {
-				add(time.Unix(0, int64((pausedAt+promotionProbe)*1e9)).In(now.Location()))
+			base := number(parseNumber(fallback(r["promotion_paused_at"], 0)))
+			if probe := promotionProbeAt(r); probe > base {
+				base = probe
+			}
+			if base > 0 {
+				add(time.Unix(0, int64((base+promotionProbe)*1e9)).In(now.Location()))
 			} else {
 				add(now)
+			}
+			// A paused record still expires: the check phase deletes an incomplete
+			// torrent inside the safety margin even while paused. "Never free"
+			// pauses are intentionally never re-probed or resumed, but a stray
+			// deadline still keeps the margin entry so the cache invariant holds.
+			if expiry, _ := p.resolveExpiry(t, r); expiry != nil {
+				add(expiry.Add(-promotionStopMargin))
 			}
 			continue
 		}
@@ -796,21 +852,95 @@ func (p *Core) nextPromotionFrom(ctx context.Context, t Task, rs *RecordSet) (*t
 			add(now)
 			continue
 		}
+		// A freshly confirmed undated free record is safe (promotionExpired
+		// keeps it downloading), so it is only revisited on its probe cadence.
+		// Any other verified record without a resolvable deadline is unsafe and
+		// must be checked immediately so the check phase can pause it.
+		confirmedFree := p.promotionConfirmedFree(r)
 		if expiry != nil {
-			add(expiry.Add(-promotionStopMargin))
-		} else {
-			// A verified free record without a resolvable deadline is not safe
-			// to keep downloading; let the next check pause it.
+			if !confirmedFree {
+				add(expiry.Add(-promotionStopMargin))
+			}
+		} else if !confirmedFree {
 			add(now)
 		}
-		last := number(parseNumber(r["promotion_probe_at"]))
+		last := promotionProbeAt(r)
 		if last > 0 {
 			add(time.Unix(0, int64((last+promotionProbe)*1e9)).In(now.Location()))
 		} else {
 			add(now)
 		}
 	}
+	if next == nil {
+		// Nothing incomplete to watch: conservatively wait one probe interval
+		// before reading records again. Record mutations outside this clock
+		// invalidate the cache explicitly.
+		p.setPromotionNext(t.ID(), now.Add(promotionIdleInterval))
+		return nil, nil
+	}
+	p.setPromotionNext(t.ID(), *next)
 	return next, nil
+}
+
+// promotionNextMargin reports the earliest future expiry minus the safety
+// margin among records that the promotion check could still delete. It lets
+// refreshPromotionNext keep a future stop-margin entry when the raw minimum is
+// already in the past because of a stale re-verification time.
+func (p *Core) promotionNextMargin(t Task, rs *RecordSet) *time.Time {
+	now := p.h.Now()
+	var next *time.Time
+	for _, k := range rs.Order {
+		r := rs.Values[k]
+		if truth(r["deleted"]) || complete(r) || p.promotionConfirmedFree(r) {
+			continue
+		}
+		expiry, _ := p.resolveExpiry(t, r)
+		if expiry == nil {
+			continue
+		}
+		at := expiry.Add(-promotionStopMargin)
+		if at.After(now) && (next == nil || at.Before(*next)) {
+			v := at
+			next = &v
+		}
+	}
+	return next
+}
+
+// refreshPromotionNext recomputes the clock from the records a successful
+// runCheck just persisted. A recomputed instant that is already due means the
+// check has just handled every due record (for example an intentionally paused
+// "never free" torrent that is not resumed automatically); wait one probe
+// interval instead of re-running a full check on every one-minute tick, unless
+// a future stop-margin entry is sooner than that.
+func (p *Core) refreshPromotionNext(ctx context.Context, t Task, rs *RecordSet) {
+	if !t.B("del_no_free") {
+		return
+	}
+	next, e := p.nextPromotionFrom(ctx, t, rs)
+	if e != nil {
+		p.h.Log(ctx, "warning", "计算下次促销检查时间失败："+e.Error())
+		p.invalidatePromotionNext(t.ID())
+		return
+	}
+	if next == nil {
+		return
+	}
+	now := p.h.Now()
+	if next.After(now) {
+		return
+	}
+	// Keep a genuine stop-margin entry due so the next tick checks it again
+	// (the check phase may intentionally leave a record paused). Other past
+	// entries are leftovers the check has just handled.
+	if p.promotionDeadlineDueFrom(t, rs) {
+		return
+	}
+	wait := now.Add(promotionIdleInterval)
+	if margin := p.promotionNextMargin(t, rs); margin != nil && margin.Before(wait) {
+		wait = *margin
+	}
+	p.setPromotionNext(t.ID(), wait)
 }
 
 func (p *Core) CheckPromotion(ctx context.Context, id string) error {
@@ -818,33 +948,50 @@ func (p *Core) CheckPromotion(ctx context.Context, id string) error {
 	if !ok || !p.Enabled() || !t.B("enabled") || !t.B("del_no_free") {
 		return nil
 	}
-	now := float64(p.h.Now().Unix())
+	rt := p.Runtime(id)
+	now := p.h.Now()
+	nowAt := float64(now.UnixNano()) / 1e9
 	// Failed checks back off so a broken daemon or site cannot turn the
 	// one-minute promotion clock into a request storm. The first failure has
 	// already paused every unfinished managed torrent.
-	if retry := number(p.Runtime(id)["promotion_retry_at"]); retry > now {
+	retryAt := number(rt["promotion_retry_at"])
+	if retryAt > nowAt {
 		return nil
 	}
-	// An expiry inside the safety margin bypasses the ordinary probe throttle;
-	// otherwise a check delayed to the 15 minute cadence could overshoot the
-	// deadline and bill the download. Both summaries deliberately share one
-	// snapshot; loading the records twice was the expensive part of this clock.
+	if retryAt > 0 {
+		// A previous failure is due for retry. Run the check even though the
+		// records may look calm now; a successful run recomputes the clock and
+		// a failed run schedules the next exponential backoff retry.
+		return p.Check(ctx, id, false)
+	}
+	// The cached clock is the minimum of every incomplete record's expiry
+	// inside the stop margin, its next probe, and any paused re-verification
+	// time. While now is before it, no record can be inside promotionStopMargin,
+	// so skip the host read entirely.
+	if cached, ok := rt["promotion_next_at"]; ok && cached != nil {
+		if nextAt := number(cached); nextAt > 0 && nowAt < nextAt {
+			return nil
+		}
+	}
 	rs, e := p.records(ctx, t.ID(), "torrents")
 	if e != nil {
 		return e
 	}
+	// Keep the explicit margin check as a safety net for records produced by
+	// older data: nextPromotionFrom folds expiry-margin in, but a stop-margin
+	// expiry must never wait for the ordinary probe cadence.
 	deadline := p.promotionDeadlineDueFrom(t, rs)
-	if !deadline {
-		if last := number(p.Runtime(id)["last_check_at"]); last > 0 && now-last < promotionProbe {
-			return nil
-		}
-	}
 	next, e := p.nextPromotionFrom(ctx, t, rs)
 	if e != nil {
 		return e
 	}
-	if next != nil && !next.After(p.h.Now()) {
-		return p.Check(ctx, id, false)
+	// nextPromotionFrom already stored the raw next-check time (or the idle
+	// interval when nothing incomplete is left to watch).
+	if next == nil {
+		return nil
 	}
-	return nil
+	if !deadline && next.After(p.h.Now()) {
+		return nil
+	}
+	return p.Check(ctx, id, false)
 }

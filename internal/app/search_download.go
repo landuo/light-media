@@ -2022,20 +2022,24 @@ func (a *App) downloadAction(ctx context.Context, key, action string) error {
 	a.log("INFO", "downloads", action, "管理员操作下载任务", in.WorkflowID, "")
 	return moduleErr
 }
+
+// pollActiveIntentStates mirrors the intent states that are still in flight and
+// must always be loaded by the download poll.
+const pollActiveIntentStates = "'accepted','downloading','downloaded','reconcile_pending'"
+
 func (a *App) pollDownloads(ctx context.Context) error {
 	// Discover the polled downloaders with ids only; pollDownloaderInstance
-	// loads its own bounded intent set. Decoding the same payloads here and
-	// again per instance made every poll pay twice for the 500 recent rows.
-	rows, e := a.Store.DB.QueryContext(ctx, `WITH recent_imported AS (
-		SELECT downloader,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
-		AND state='imported'
-		ORDER BY updated_at DESC,uid LIMIT 500
-	)
-	SELECT DISTINCT downloader FROM (
-		SELECT downloader,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
-		AND state IN ('accepted','downloading','downloaded','reconcile_pending')
-		UNION ALL SELECT downloader,updated_at,uid FROM recent_imported
-	)`)
+	// loads its own intent set. Candidates come from intents alone: any
+	// downloader with an in-flight or imported intent. Imported history is not
+	// bounded to recent rows because TransferChain's all-history-hit fallback
+	// must still find an old intent after newer imports pushed it out of any
+	// LIMIT window. Directory rules are deliberately not a source here:
+	// pollDirectoryFilesFor lists every referenced downloader itself and
+	// records directory status, so a rule without any intent no longer pays for
+	// a second, empty List RPC.
+	rows, e := a.Store.DB.QueryContext(ctx, `SELECT DISTINCT downloader FROM downloadhistory
+		WHERE record_kind='intent' AND downloader IS NOT NULL
+		AND (state IN (`+pollActiveIntentStates+`) OR state='imported')`)
 	if e != nil {
 		return e
 	}
@@ -2053,11 +2057,6 @@ func (a *App) pollDownloads(ctx context.Context) error {
 		return e
 	}
 	rows.Close()
-	for _, rule := range a.Settings().Directories {
-		if rule.Enabled && rule.MonitorType == "downloader" && rule.DownloaderID != "" {
-			instances[rule.DownloaderID] = struct{}{}
-		}
-	}
 	for instance := range instances {
 		if e := a.pollDownloaderInstance(ctx, instance); e != nil {
 			return e
@@ -2066,19 +2065,25 @@ func (a *App) pollDownloads(ctx context.Context) error {
 	return nil
 }
 
-func (a *App) pollDownloaderIntents(ctx context.Context, instance string) ([]Intent, error) {
-	raw, e := a.Store.listRecordPayloads(ctx, `WITH recent_imported AS (
-		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
-		AND state='imported'
-		AND downloader=?
-		ORDER BY updated_at DESC,uid LIMIT 500
-	)
-	SELECT payload FROM (
-		SELECT payload,updated_at,uid FROM downloadhistory WHERE record_kind='intent'
-		AND state IN ('accepted','downloading','downloaded','reconcile_pending')
-		AND downloader=?
-		UNION ALL SELECT payload,updated_at,uid FROM recent_imported
-	) ORDER BY updated_at DESC,uid`, instance, instance)
+// pollDownloaderIntents loads the intents that still apply to one downloader:
+// every in-flight intent plus imported intents that can still need the 已整理
+// tag for a task currently listed by the downloader. The imported lookup is
+// not bounded to recent history: an old intent must still be found after newer
+// imports pushed it out of any LIMIT window (TransferChain's all-history-hit
+// fallback). SQL narrows candidates by downloader/state and the 40/64 hash
+// prefix rule; the downloadTaskIndex check below stays the authoritative
+// matcher. pendingTag carries only untagged, complete tasks, so imported
+// intents for already-tagged torrents are never decoded.
+func (a *App) pollDownloaderIntents(ctx context.Context, instance string, tasks downloadTaskIndex, pendingTag []download.Task) ([]Intent, error) {
+	query := `SELECT payload FROM downloadhistory WHERE record_kind='intent' AND downloader=?
+		AND (state IN (` + pollActiveIntentStates + `)`
+	args := []any{instance}
+	if predicate, candidates := downloadTaskImportedFilter(pendingTag); predicate != "" {
+		query += ` OR (state='imported' AND ` + predicate + `)`
+		args = append(args, candidates...)
+	}
+	query += `) ORDER BY updated_at DESC,uid`
+	raw, e := a.Store.listRecordPayloads(ctx, query, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -2088,19 +2093,89 @@ func (a *App) pollDownloaderIntents(ctx context.Context, instance string) ([]Int
 		if json.Unmarshal(b, &in) != nil {
 			continue
 		}
+		// The SQL predicate only selects hash candidates; confirm with the same
+		// 40/64 prefix rule the poll has always used before acting on a row.
+		if in.State == "imported" && len(tasks.matches(in.Hash)) == 0 {
+			continue
+		}
 		out = append(out, in)
 	}
 	return out, nil
+}
+
+// downloadTaskTagged reports whether the task already carries the 已整理 tag
+// that marks its files as organized.
+func downloadTaskTagged(task download.Task) bool {
+	for _, tag := range task.Tags {
+		if strings.TrimSpace(tag) == "已整理" {
+			return true
+		}
+	}
+	return false
+}
+
+// downloadTaskImportedFilter builds the SQL candidate predicate for imported
+// intents whose hash can match one of tasks under sameHash's 40/64 prefix rule.
+// It is a superset: callers confirm each candidate with
+// downloadTaskIndex.matches. Exact keys cover full hashes and the 40-character
+// intent hashes that prefix a 64-character task hash; the prefix predicate
+// covers 64-character intent hashes that prefix a 40-character task hash.
+func downloadTaskImportedFilter(tasks []download.Task) (string, []any) {
+	if len(tasks) == 0 {
+		return "", nil
+	}
+	exact := map[string]struct{}{}
+	prefixed := map[string]struct{}{}
+	for _, task := range tasks {
+		hash := strings.ToLower(task.Hash)
+		switch len(hash) {
+		case 0:
+			continue
+		case 64:
+			exact[hash] = struct{}{}
+			exact[hash[:40]] = struct{}{}
+		case 40:
+			exact[hash] = struct{}{}
+			prefixed[hash] = struct{}{}
+		default:
+			exact[hash] = struct{}{}
+		}
+	}
+	if len(exact) == 0 && len(prefixed) == 0 {
+		return "", nil
+	}
+	// Pass each set through json_each instead of one placeholder per hash: a
+	// downloader with thousands of untagged seeds would otherwise exceed
+	// SQLite's variable limit and fail the whole poll.
+	parts := []string{}
+	args := []any{}
+	if len(exact) > 0 {
+		keys := make([]string, 0, len(exact))
+		for key := range exact {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		raw, _ := json.Marshal(keys)
+		parts = append(parts, "lower(download_hash) IN (SELECT value FROM json_each(?))")
+		args = append(args, string(raw))
+	}
+	if len(prefixed) > 0 {
+		keys := make([]string, 0, len(prefixed))
+		for key := range prefixed {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		raw, _ := json.Marshal(keys)
+		parts = append(parts, "(length(download_hash)=64 AND substr(lower(download_hash),1,40) IN (SELECT value FROM json_each(?)))")
+		args = append(args, string(raw))
+	}
+	return strings.Join(parts, " OR "), args
 }
 
 func (a *App) pollDownloaderInstance(ctx context.Context, instance string) error {
 	unlock := a.lockDownloader(instance)
 	defer unlock()
 
-	intents, e := a.pollDownloaderIntents(ctx, instance)
-	if e != nil {
-		return e
-	}
 	d, e := a.downloader(instance)
 	if e != nil {
 		return nil
@@ -2112,22 +2187,41 @@ func (a *App) pollDownloaderInstance(ctx context.Context, instance string) error
 	tasks, e := client.List(ctx)
 	a.recordDirectoryDownloaderStatus(ctx, instance, e)
 	if e != nil {
-		for _, in := range intents {
+		// Imported intents are terminal history; a failed List must not write
+		// poll errors into them. The failure path loads in-flight intents only,
+		// so they keep the old saveIntentError behavior.
+		active, listErr := a.pollDownloaderIntents(ctx, instance, downloadTaskIndex{}, nil)
+		if listErr != nil {
+			return listErr
+		}
+		for _, in := range active {
 			_ = a.saveIntentError(ctx, in.ID, a.clean(e.Error()))
 		}
 		return nil
 	}
 	taskIndex := newDownloadTaskIndex(tasks)
+	// Imported intents can only change anything while a matching task is still
+	// untagged and complete; already-tagged seeds must not be decoded each poll.
+	// A nil pendingTag keeps the steady state (all seeds tagged) allocation-free.
+	var pendingTag []download.Task
+	for _, task := range tasks {
+		if task.Progress >= 1 && !downloadTaskTagged(task) {
+			pendingTag = append(pendingTag, task)
+		}
+	}
+	intents, e := a.pollDownloaderIntents(ctx, instance, taskIndex, pendingTag)
+	if e != nil {
+		return e
+	}
+	if len(intents) == 0 {
+		return nil
+	}
 	for _, in := range intents {
 		for _, t := range taskIndex.matches(in.Hash) {
 			if in.State == "imported" {
 				// Pinned TransferChain's all-history-hit fallback retries an
 				// untagged completed torrent without republishing its files.
-				marked := false
-				for _, tag := range t.Tags {
-					marked = marked || strings.TrimSpace(tag) == "已整理"
-				}
-				if !marked && t.Progress >= 1 && !a.paused() {
+				if !downloadTaskTagged(t) && t.Progress >= 1 && !a.paused() {
 					if err := a.markOriginalTorrentCompleted(ctx, in); err != nil {
 						a.log("WARN", "imports", "torrent_completion_check_failed", a.clean(err.Error()), in.WorkflowID, "")
 					}

@@ -356,6 +356,7 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 		if e = p.put(ctx, t.ID(), "torrents", ts); e != nil {
 			return e
 		}
+		p.invalidatePromotionNext(t.ID())
 		_, e = p.recalculate(ctx, t.ID())
 		return e
 	}
@@ -391,6 +392,9 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 	if e = p.put(ctx, t.ID(), "torrents", ts); e != nil {
 		return e
 	}
+	// Record additions, progress updates and resumed promotions all change the
+	// promotion clock; the next tick recomputes it from the persisted records.
+	p.invalidatePromotionNext(t.ID())
 	_, e = p.recalculate(ctx, t.ID())
 	return e
 }
@@ -537,6 +541,7 @@ func (p *Core) startProtectedDownload(ctx context.Context, task Task, records *R
 	if err := p.put(ctx, task.ID(), "torrents", records); err != nil {
 		return err
 	}
+	p.invalidatePromotionNext(task.ID())
 	expiry, _ := p.resolveExpiry(task, record)
 	now := p.h.Now()
 	stamp := float64(now.UnixNano()) / 1e9
@@ -554,6 +559,7 @@ func (p *Core) startProtectedDownload(ctx context.Context, task Task, records *R
 	if err := p.put(ctx, task.ID(), "torrents", records); err != nil {
 		return err
 	}
+	p.invalidatePromotionNext(task.ID())
 	p.h.Log(ctx, "warning", fmt.Sprintf("刷流任务 [%s] 新种子保持暂停，需重新核实促销后恢复：%s", task.Name(), text(record["title"])))
 	return nil
 }

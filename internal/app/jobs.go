@@ -167,8 +167,21 @@ func (a *App) wakeQueuedJob(kind string) {
 }
 
 // wakeAllQueues releases workers that may discover queued rows only through
-// the database fallback, such as paused rows re-queued on resume.
+// the database, such as paused rows re-queued on resume. It also asks the next
+// authoritative claim to re-read queued/running rows: the caller may have
+// moved rows into queued through Store.DB (legacy resume) without touching the
+// index, and data_version cannot see this process's own commits.
 func (a *App) wakeAllQueues() {
+	// Atomic, not ix.mu: setControl calls this while holding controlMu, and
+	// indexDue locks ix.mu before asking paused() (controlMu). A mutex here
+	// would invert that order and deadlock resume against a claim.
+	a.index().reconcile.Store(true)
+	a.wakeAllLaneChannels()
+}
+
+// wakeAllLaneChannels releases every sleeping worker without scheduling an
+// index reconciliation. Callers use it after they refreshed the index already.
+func (a *App) wakeAllLaneChannels() {
 	for _, target := range []struct {
 		wake  chan struct{}
 		count int
@@ -278,9 +291,48 @@ func (a *App) claim(ctx context.Context) (Job, error) {
 	return a.claimJob(ctx, allJobs)
 }
 
+// claimImportJobFromIndex keeps the import lane on the same trust rules as
+// the other lanes. Import admission still runs in SQL because only it knows
+// the path/slot conflicts and the created_at order, but the table is queried
+// only when the trusted index already holds a due import. With no due import
+// in a trusted, unchanged index the lane is idle without a table scan.
+func (a *App) claimImportJobFromIndex(ctx context.Context) (Job, error) {
+	if a.paused() {
+		return Job{}, sql.ErrNoRows
+	}
+	if a.jobIndexTrusted() {
+		if jobs := a.indexDue(importJobs, time.Now(), 1); len(jobs) > 0 {
+			return a.claimImportJobTracked(ctx)
+		}
+	}
+	if !a.jobIndexAuthoritative(ctx) {
+		// The index was never loaded or could not be verified: keep the old
+		// unconditional SQL admission rather than idling on a stale index.
+		return a.claimImportJobTracked(ctx)
+	}
+	// Verification may have admitted rows written by another connection. Check
+	// the heap again before declaring the lane idle.
+	if jobs := a.indexDue(importJobs, time.Now(), 1); len(jobs) > 0 {
+		return a.claimImportJobTracked(ctx)
+	}
+	return Job{}, sql.ErrNoRows
+}
+
+// claimImportJobTracked runs SQL import admission and mirrors the claimed row
+// into the index. claimImportJob itself only updates the table, so without
+// this the import heap would keep treating the now-running job as queued and
+// wake the lane every second for the whole import.
+func (a *App) claimImportJobTracked(ctx context.Context) (Job, error) {
+	job, err := a.claimImportJob(ctx)
+	if err == nil {
+		a.indexRefresh(job)
+	}
+	return job, err
+}
+
 func (a *App) claimJob(ctx context.Context, lane jobLane) (Job, error) {
 	if lane == importJobs {
-		return a.claimImportJob(ctx)
+		return a.claimImportJobFromIndex(ctx)
 	}
 	// Dispatch reads the in-memory index; the row is only confirmed, never
 	// searched. That removes the per-tick claim query entirely.
@@ -289,10 +341,27 @@ func (a *App) claimJob(ctx context.Context, lane jobLane) (Job, error) {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return Job{}, err
 	}
-	// Fallback: the index could be empty because loading failed or because a
-	// row was written by another path. One table lookup re-admits whatever it
-	// finds, so a damaged index degrades to the old behaviour instead of a
-	// queue that silently stops moving.
+	// The index may be missing rows written by another connection. The
+	// data_version probe is the only table access on this idle path, and it
+	// refreshes the index additively when it has changed.
+	if a.jobIndexAuthoritative(ctx) {
+		// A refresh may just have admitted rows; make one more in-memory
+		// attempt before declaring the lane empty. No claim query follows: a
+		// trusted, verified index is authoritative, so an empty index means
+		// the table has no runnable row for this lane either.
+		if j, err := a.claimFromIndex(ctx, lane); err == nil {
+			return j, nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return Job{}, err
+		}
+		return Job{}, sql.ErrNoRows
+	}
+	// Fallback: the index was never loaded or the probe failed, so it could be
+	// empty because loading failed or because a row was written by another
+	// path. One table lookup re-admits whatever it finds, so a damaged index
+	// degrades to the old behaviour instead of a queue that silently stops
+	// moving. In-process writes that bypass enqueueTx are the one case the
+	// trusted path cannot see; they must go through enqueue/indexEnqueue.
 	j, err := a.claimJobByQuery(ctx, lane)
 	if err == nil {
 		a.indexRefresh(j)
@@ -327,7 +396,7 @@ func queueClaimIndexHint(lane jobLane) string {
 
 func (a *App) claimJobByQuery(ctx context.Context, lane jobLane) (Job, error) {
 	if lane == importJobs {
-		return a.claimImportJob(ctx)
+		return a.claimImportJobTracked(ctx)
 	}
 	tx, e := a.Store.DB.BeginTx(ctx, nil)
 	if e != nil {
@@ -418,7 +487,14 @@ func (a *App) jobWorker(ctx context.Context, lane jobLane) {
 		if ctx.Err() != nil {
 			return
 		}
-		timer := time.NewTimer(jobDatabaseSweepInterval)
+		wait := jobDatabaseSweepInterval
+		if a.jobIndexTrusted() {
+			// A trusted index only misses foreign writes, and queuePoller
+			// probes those every jobIndexVerifyInterval and wakes every lane.
+			// This per-worker sweep is just a last-resort safety net.
+			wait = jobIndexTrustedSweepInterval
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -432,10 +508,19 @@ func (a *App) jobWorker(ctx context.Context, lane jobLane) {
 
 // queuePoller is the only idle poll. It examines the in-memory index every
 // second, so due work wakes a lane without seven workers querying SQLite. A
-// per-worker database sweep at jobDatabaseSweepInterval remains the fallback
-// for rows written outside enqueueTx.
+// per-worker database sweep remains the fallback for rows written outside
+// enqueueTx when the index is not trusted.
+//
+// The data_version probe runs on its own ticker in its own goroutine because
+// it shares the single writer connection with every job: a long write
+// transaction must never delay the per-second in-memory wake scan.
 func (a *App) queuePoller(ctx context.Context) {
-	ticker := time.NewTicker(queuePollInterval)
+	a.queuePollerWith(ctx, queuePollInterval, jobIndexVerifyInterval)
+}
+
+func (a *App) queuePollerWith(ctx context.Context, pollEvery, verifyEvery time.Duration) {
+	go a.jobIndexTrustPoller(ctx, verifyEvery)
+	ticker := time.NewTicker(pollEvery)
 	defer ticker.Stop()
 	for {
 		select {
@@ -447,20 +532,52 @@ func (a *App) queuePoller(ctx context.Context) {
 	}
 }
 
+// jobIndexTrustPoller is the single process-wide data_version probe. Each
+// probe is bounded by jobIndexProbeTimeout so a writer transaction holding
+// Store.DB only delays this goroutine; the wake scan keeps running and claims
+// fall back to SQL while the index cannot be verified.
+func (a *App) jobIndexTrustPoller(ctx context.Context, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			probeCtx, cancel := context.WithTimeout(ctx, jobIndexProbeTimeout)
+			a.verifyJobIndex(probeCtx)
+			cancel()
+		}
+	}
+}
+
 func (a *App) wakeDueIndexedJobs(at time.Time) {
-	for _, lane := range []jobLane{localJobs, externalJobs, subscriptionJobs} {
+	// Every lane reads its own ready heap, so the import due check is a heap
+	// top probe rather than a scan of all indexed entries.
+	for _, lane := range []jobLane{localJobs, externalJobs, subscriptionJobs, importJobs} {
 		if jobs := a.indexDue(lane, at, 1); len(jobs) > 0 {
 			a.wakeQueuedJob(jobs[0].Kind)
 		}
 	}
-	if a.indexDueKind("import", at) {
-		a.wakeQueuedJob("import")
-	}
 }
 
 const (
+	// Workers keep the short sweep when the index is not trusted: only the
+	// table fallback can find missing rows then.
 	jobDatabaseSweepInterval = 30 * time.Second
-	queuePollInterval        = time.Second
+	// A trusted index is refreshed by queuePoller's probe, so the per-worker
+	// sweep is only a last-resort safety net.
+	jobIndexTrustedSweepInterval = 5 * time.Minute
+	queuePollInterval            = time.Second
+	// jobIndexVerifyInterval bounds how long a commit from another connection
+	// can stay invisible to idle workers.
+	jobIndexVerifyInterval = 30 * time.Second
+	// jobIndexProbeTimeout bounds one data_version probe on the single writer
+	// connection; a timeout leaves trust unchanged and claims fall back to SQL.
+	jobIndexProbeTimeout = 2 * time.Second
+	// next_check is minute-level; a 30-second tick still catches every due
+	// subscription within one interval and halves the subscribe read/parse.
+	subscriptionSchedulerInterval = 30 * time.Second
 )
 
 // jobExecutionTimeout bounds accidental hangs without putting a short limit on
@@ -506,7 +623,15 @@ func (a *App) runClaimedJob(ctx context.Context, j Job) {
 	}
 	var currentState string
 	var currentGeneration int
-	if err := a.Store.DB.QueryRowContext(ctx, `SELECT state,generation FROM jobs WHERE id=?`, j.ID).Scan(&currentState, &currentGeneration); err != nil || currentState != "running" || currentGeneration != j.Generation {
+	stateErr := a.Store.DB.QueryRowContext(ctx, `SELECT state,generation FROM jobs WHERE id=?`, j.ID).Scan(&currentState, &currentGeneration)
+	if stateErr != nil || currentState != "running" || currentGeneration != j.Generation {
+		// The row moved while this execution ran: cancelled, retried, promoted
+		// to another kind (organize_file -> queued import), or claimed by
+		// another process. finishJob is skipped in that case, so reconcile the
+		// index here; otherwise a promotion would never reach the ready heap.
+		if stateErr == nil || errors.Is(stateErr, sql.ErrNoRows) {
+			a.syncIndexAfterRowMoved(ctx, j.ID)
+		}
 		return
 	}
 	state, code, message := "succeeded", "", ""
@@ -832,7 +957,7 @@ func (a *App) scheduler(ctx context.Context) {
 }
 
 func (a *App) subscriptionScheduler(ctx context.Context) {
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(subscriptionSchedulerInterval)
 	defer ticker.Stop()
 	for {
 		select {

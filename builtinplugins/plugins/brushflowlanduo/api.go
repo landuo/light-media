@@ -20,6 +20,7 @@ func (p *Core) UpdateSettings(ctx context.Context, raw Row) (Response, error) {
 	}
 	p.mu.Lock()
 	was := p.cfg.GlobalDynamic()
+	wasEnabled := p.cfg.Enabled()
 	p.cfg.Settings = r
 	if was && !p.cfg.GlobalDynamic() {
 		for _, t := range p.cfg.Tasks {
@@ -29,6 +30,11 @@ func (p *Core) UpdateSettings(ctx context.Context, raw Row) (Response, error) {
 		}
 	}
 	p.mu.Unlock()
+	if wasEnabled != truth(r["enabled"]) {
+		// Disabling stops the promotion ticks; drop their clocks so re-enabling
+		// starts from current records instead of a stale cached deadline.
+		p.invalidateAllPromotionNext()
+	}
 	if e = p.saveConfig(ctx); e != nil {
 		return Response{}, e
 	}
@@ -93,6 +99,9 @@ func (p *Core) UpdateTask(ctx context.Context, id string, raw Row) (Response, er
 		}
 	}
 	p.mu.Unlock()
+	// Task fields (timezone, promotion flags, downloader, templates) change the
+	// clock inputs, so the cached next-check time is no longer valid.
+	p.invalidatePromotionNext(id)
 	if e = p.saveConfig(ctx); e != nil {
 		return Response{}, e
 	}
@@ -158,6 +167,9 @@ func (p *Core) StateTask(ctx context.Context, id string, enabled bool) (Response
 	if !found {
 		return Response{Message: "刷流任务不存在"}, nil
 	}
+	// Toggling a task starts or stops its promotion clock; never carry the old
+	// clock across the gap.
+	p.invalidatePromotionNext(id)
 	if e := p.saveConfig(ctx); e != nil {
 		return Response{}, e
 	}
@@ -175,6 +187,9 @@ func (p *Core) ClearTask(ctx context.Context, id string) (Response, error) {
 		return Response{Message: "任务正在执行，请稍后再清除"}, nil
 	}
 	defer unlock()
+	// Clearing removes the records the cached clock was computed from. Drop it
+	// even if a later data write fails part-way.
+	p.invalidatePromotionNext(id)
 	for _, n := range DataNames {
 		var v any = Row{}
 		if n == "runs" {

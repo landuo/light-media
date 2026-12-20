@@ -931,7 +931,7 @@ func (a *App) recordSubscriptionCheckLack(ctx context.Context, s Subscription, r
 }
 
 // A failed check must not leave next_check due: the scheduler polls every
-// 15 seconds and a provider outage would enqueue the same check forever while
+// 30 seconds and a provider outage would enqueue the same check forever while
 // also filling notifications. Keep the specific failure record when one was
 // already written; otherwise move only the scheduling fields forward.
 func (a *App) rescheduleFailedSubscriptionCheck(ctx context.Context, s Subscription) {

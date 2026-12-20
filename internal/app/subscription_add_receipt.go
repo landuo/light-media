@@ -142,7 +142,14 @@ func (a *App) admitUISubscriptionAdd(ctx context.Context, input subscriptionAddI
 		return identity, job, e
 	}
 	job.State, job.Generation = "running", 1
-	return identity, job, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return identity, job, e
+	}
+	// The inline handler owns the row now. Keep the dispatch index on running so
+	// a poller tick cannot hand the same queued entry to a worker before the
+	// acknowledged save publishes the queued continuation.
+	a.indexRefresh(job)
+	return identity, job, nil
 }
 func (a *App) runUISubscriptionAdd(ctx context.Context, j Job, key string) error {
 	if e := a.jobCancelled(ctx, j); e != nil {
@@ -261,10 +268,11 @@ func (a *App) submitWebSubscription(ctx context.Context, in SubscriptionRequest,
 		return Subscription{}, err
 	}
 	// The queue row is already durable even if the client has disconnected.
-	select {
-	case a.jobWake <- struct{}{}:
-	default:
-	}
+	// Saving moves the inline handler's running row back to queued through SQL,
+	// so the dispatch index may hold the old entry or none at all. Reconcile
+	// from the table before waking the lane; a plain wake could find no indexed
+	// candidate and trust the stale index.
+	a.wakeAllQueues()
 	return saved, nil
 }
 

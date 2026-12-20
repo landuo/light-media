@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,9 +18,12 @@ import (
 // the durable record used for restart recovery and audit; it is never the thing that decides
 // what runs next.
 //
-// Two invariants keep the index honest:
+// Three invariants keep the index honest:
 //   - loading happens before any worker starts, so a row inserted by an older
 //     build is claimable;
+//   - the index is trusted only after that load succeeds, and a trusted index
+//     is probed against SQLite data_version on the single writer connection
+//     so rows committed by another connection are refreshed additively;
 //   - a claim is confirmed with a conditional update, so a row that was
 //     cancelled, retried or removed elsewhere is dropped instead of run twice.
 type jobIndex struct {
@@ -27,6 +31,22 @@ type jobIndex struct {
 	entries  map[string]Job
 	subjects map[string]int
 	ready    map[jobLane]*jobReadyHeap
+	// trusted is set only by a successful load and cleared when a load fails.
+	// While false, claim paths keep the SQL fallback: the index may be
+	// missing rows. Probe or refresh errors never clear it; a transient error
+	// makes that one claim unverifiable, and the next probe retries.
+	trusted bool
+	// dataVersion is PRAGMA data_version observed on Store.DB, the single
+	// writer connection, right before the load or refresh whose rows are in
+	// the index. It stays comparable only on that same physical connection.
+	dataVersion int64
+	// reconcile asks the next authoritative claim to re-read queued/running
+	// rows once. wakeAllQueues sets it because a caller may have moved rows
+	// into queued through Store.DB without an index update (the resume path
+	// releases rows parked by older builds), which data_version cannot see.
+	// It is atomic because wakeAllQueues runs under controlMu: taking ix.mu
+	// there would invert indexDue's ix.mu -> controlMu (paused) order.
+	reconcile atomic.Bool
 }
 
 func (a *App) index() *jobIndex {
@@ -53,9 +73,6 @@ func (h *jobReadyHeap) Pop() any {
 }
 
 func (ix *jobIndex) readyHeapLocked(lane jobLane) *jobReadyHeap {
-	if lane == importJobs {
-		lane = allJobs
-	}
 	if ix.ready == nil {
 		ix.ready = map[jobLane]*jobReadyHeap{}
 	}
@@ -77,6 +94,9 @@ func (ix *jobIndex) pushQueuedLocked(j Job) {
 	case "subscription":
 		lanes = append(lanes, subscriptionJobs)
 	case "import":
+		// Import admission has its own due heap: its idle check is a heap top
+		// lookup, never a scan of every queued import.
+		lanes = append(lanes, importJobs)
 	default:
 		lanes = append(lanes, generalJobs)
 		if externalJobKind(j.Kind) {
@@ -267,23 +287,6 @@ func (h *jobCandidateMaxHeap) Pop() any {
 	return item
 }
 
-// indexDueKind reports a due queued job of one kind. The import claim has its
-// own admission and ordering rules, so it cannot use a lane heap.
-func (a *App) indexDueKind(kind string, at time.Time) bool {
-	ix := a.index()
-	ix.mu.Lock()
-	defer ix.mu.Unlock()
-	if a.paused() {
-		return false
-	}
-	for _, j := range ix.entries {
-		if j.State == "queued" && j.Kind == kind && j.RunAt <= at.Unix() {
-			return true
-		}
-	}
-	return false
-}
-
 func (a *App) indexDue(lane jobLane, at time.Time, limit int) []Job {
 	if limit <= 0 {
 		return nil
@@ -367,9 +370,78 @@ func jobTerminal(state string) bool {
 	return false
 }
 
+// jobIndexDataVersion reads SQLite's data_version on Store.DB's single writer
+// connection. It changes only when a different connection commits, so it is a
+// cheap detector for rows written outside enqueueTx (an older build, a
+// migration, another process). This process's own Store.DB writes and the
+// read-only pool's reads do not change it. Values are comparable only while
+// they come from the same physical connection: Store.DB is capped at one
+// connection and sets no lifetime, so load, refresh and probe normally share
+// it. A driver-side reconnect would reset the counter; that can at worst turn
+// a probe into a redundant refresh.
+func (a *App) jobIndexDataVersion(ctx context.Context) (int64, error) {
+	var version int64
+	if err := a.Store.DB.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&version); err != nil {
+		return 0, err
+	}
+	return version, nil
+}
+
+// markJobIndexUntrusted keeps dispatch on the SQL fallback after a failed load.
+func (a *App) markJobIndexUntrusted() {
+	ix := a.index()
+	ix.mu.Lock()
+	ix.trusted, ix.dataVersion = false, 0
+	ix.mu.Unlock()
+}
+
+func (a *App) jobIndexTrusted() bool {
+	ix := a.index()
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return ix.trusted
+}
+
 // loadJobIndex populates the index from rows left by a previous run. Rows a
 // crash left running are requeued first so they become claimable again.
+// Trust is granted only when both the data_version sample and every row read
+// succeed; a partial or failed load stays on the table fallback.
 func (a *App) loadJobIndex(ctx context.Context) error {
+	// Startup only: OpenStore has already requeued rows a crash left running,
+	// and any running row seen here is treated as a leftover from before this
+	// process. Runtime reloads use reloadJobIndex so a live running row is not
+	// turned back into queued work.
+	return a.loadJobIndexWith(ctx, true)
+}
+
+// reloadJobIndex is verifyJobIndex's recovery path for an untrusted index.
+// Workers may be live at this point, so running rows stay running.
+func (a *App) reloadJobIndex(ctx context.Context) error {
+	return a.loadJobIndexWith(ctx, false)
+}
+
+func (a *App) loadJobIndexWith(ctx context.Context, requeueRunning bool) error {
+	// Sample data_version before reading rows. A commit that lands between the
+	// sample and the read leaves a newer version for the next probe to notice;
+	// sampling afterwards could absorb that commit into the baseline and lose
+	// the row.
+	version, err := a.jobIndexDataVersion(ctx)
+	if err != nil {
+		a.markJobIndexUntrusted()
+		return err
+	}
+	if err := a.loadJobIndexRows(ctx, requeueRunning); err != nil {
+		a.markJobIndexUntrusted()
+		return err
+	}
+	ix := a.index()
+	ix.mu.Lock()
+	ix.trusted, ix.dataVersion = true, version
+	ix.mu.Unlock()
+	return nil
+}
+
+func (a *App) loadJobIndexRows(ctx context.Context, requeueRunning bool) error {
 	rows, err := a.Store.DB.QueryContext(ctx,
 		`SELECT `+jobColumns+` FROM jobs WHERE state IN ('queued','running') ORDER BY run_at,created_at`)
 	if err != nil {
@@ -382,7 +454,7 @@ func (a *App) loadJobIndex(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if j.State == "running" {
+		if requeueRunning && j.State == "running" {
 			j.State = "queued"
 		}
 		a.indexEnqueue(j)
@@ -395,6 +467,118 @@ func (a *App) loadJobIndex(ctx context.Context) error {
 		a.log("INFO", "jobs", "index_loaded", "已把待执行任务装入内存调度索引", "", "")
 	}
 	return nil
+}
+
+// refreshJobIndexRows admits rows committed by another connection. It is
+// deliberately additive: an entry may be an in-process enqueue whose
+// transaction has not committed yet, so a refresh racing with enqueueTx must
+// never remove an entry the table cannot see. Rows that moved on are dropped
+// by the claim's conditional update when they are next considered.
+func (a *App) refreshJobIndexRows(ctx context.Context) error {
+	rows, err := a.Store.DB.QueryContext(ctx,
+		`SELECT `+jobColumns+` FROM jobs WHERE state IN ('queued','running') ORDER BY run_at,created_at`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return err
+		}
+		// A running row is not queued and is not pushed to a ready heap; it
+		// still updates the copy used for duplicate and subject checks.
+		a.indexRefresh(j)
+	}
+	return rows.Err()
+}
+
+// jobIndexAuthoritative reports whether the in-memory index may be taken as
+// the complete set of claimable rows for this claim. A trusted index whose
+// data_version is unchanged and that has no pending reconciliation proves no
+// other connection has committed since it was loaded or refreshed. A mismatch
+// triggers one additive refresh, after which every lane is woken to look for
+// the newly visible rows.
+//
+// Probe or refresh failures do not change trust. They only make this claim
+// unverifiable, so the caller uses the table fallback and the next probe
+// retries. This keeps a writer transaction that holds Store.DB from making
+// the index permanently suspicious.
+func (a *App) jobIndexAuthoritative(ctx context.Context) bool {
+	ix := a.index()
+	ix.mu.Lock()
+	trusted, version := ix.trusted, ix.dataVersion
+	ix.mu.Unlock()
+	if !trusted {
+		return false
+	}
+	// Consume a pending reconciliation before sampling. Any row change whose
+	// wake set the flag committed before it, so the refresh below sees it; a
+	// wake arriving after this swap sets it again for the next claim.
+	reconcile := ix.reconcile.Swap(false)
+	current, err := a.jobIndexDataVersion(ctx)
+	if err == nil && (current != version || reconcile) {
+		err = a.refreshJobIndexRows(ctx)
+	}
+	if err != nil {
+		if reconcile {
+			ix.reconcile.Store(true) // let another claim retry the refresh
+		}
+		return false
+	}
+	if current == version && !reconcile {
+		return true
+	}
+	ix.mu.Lock()
+	ix.trusted, ix.dataVersion = true, current
+	ix.mu.Unlock()
+	// The refreshed rows are in memory now; wake all lanes instead of waiting
+	// for each lane's own sweep.
+	a.wakeAllLaneChannels()
+	return true
+}
+
+// syncIndexAfterRowMoved reconciles the index when an execution finds that its
+// row moved on while it ran. The important case is organize_file promotion:
+// the runner turns its own running organize_file row into a queued import
+// (same id, newer generation) and sends one import wake while the index still
+// holds the old running organize_file entry. Without this, the trusted import
+// lane would see no due import and skip the SQL admission that used to find
+// the promoted row. A read failure makes the index untrusted so the poller's
+// reload and the SQL fallback take over instead of guessing.
+func (a *App) syncIndexAfterRowMoved(ctx context.Context, id string) {
+	job, err := scanJob(a.Store.reader().QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		a.indexRemove(id)
+		return
+	}
+	if err != nil {
+		a.markJobIndexUntrusted()
+		a.wakeAllQueues()
+		return
+	}
+	a.indexRefresh(job)
+	if job.State == "queued" {
+		// The row may now belong to a different lane than the job this worker
+		// ran; wake the lane for its new kind directly.
+		a.wakeQueuedJob(job.Kind)
+	}
+}
+
+// verifyJobIndex is the poller's periodic maintenance. A trusted index is
+// probed for foreign commits; an untrusted one is reloaded, so a transient
+// startup load failure recovers without a restart. Trust is only ever granted
+// by a successful load; a failed probe leaves it as it was.
+func (a *App) verifyJobIndex(ctx context.Context) {
+	if a.jobIndexTrusted() {
+		a.jobIndexAuthoritative(ctx)
+		return
+	}
+	if err := a.reloadJobIndex(ctx); err == nil {
+		// The reload just read every queued/running row, so no reconciliation
+		// pass is needed; only release the sleeping lanes.
+		a.wakeAllLaneChannels()
+	}
 }
 
 // subjectBusy replaces the per-enqueue table lookup that refused a second task

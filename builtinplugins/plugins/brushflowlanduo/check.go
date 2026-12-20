@@ -54,7 +54,9 @@ func (p *Core) Check(ctx context.Context, id string, wait bool) error {
 		p.clearPromotionFailure(id)
 	}
 	lock.Unlock()
+	globalRan := false
 	if p.Config().GlobalDynamic() && err == nil && !boundary(err) {
+		globalRan = true
 		n, e := p.GlobalDelete(ctx)
 		if e == nil || n > 0 {
 			r["global_deleted_count"] = n
@@ -69,6 +71,11 @@ func (p *Core) Check(ctx context.Context, id string, wait bool) error {
 				err = e
 			}
 		}
+	}
+	if globalRan {
+		// Global dynamic deletion may update progress or mark records deleted
+		// in any task, so the per-task promotion clocks are stale now.
+		p.invalidateAllPromotionNext()
 	}
 	r["finished_at"] = p.h.Now().Format(time.RFC3339)
 	saveErr := p.appendRun(ctx, id, r)
@@ -222,8 +229,11 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 		}
 		r["result"] = "no_managed_torrents"
 		r["active_count"] = 0
-		_, e = p.recalculate(ctx, t.ID())
-		return e
+		if _, e = p.recalculate(ctx, t.ID()); e != nil {
+			return e
+		}
+		p.refreshPromotionNext(ctx, t, ts)
+		return nil
 	}
 	byHash := map[string]DownloadState{}
 	for _, d := range torrents {
@@ -369,6 +379,7 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 	r["deleted_count"] = n
 	r["paused_count"] = len(promotionPause)
 	r["active_count"] = active
+	p.refreshPromotionNext(ctx, t, ts)
 	return nil
 }
 func (p *Core) protectPromotion(ctx context.Context, t Task, torrents []DownloadState, ts *RecordSet) ([]string, []string, error) {

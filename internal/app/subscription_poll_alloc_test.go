@@ -68,7 +68,7 @@ func TestSubscriptionPollWindowBeforeAdmission(t *testing.T) {
 	}
 }
 
-// Every subscription is active but not due: a normal 15-second poll must do
+// Every subscription is active but not due: a normal 30-second poll must do
 // the read/check work without creating a job or contacting a provider.
 func BenchmarkSubscriptionIdlePoll(b *testing.B) {
 	store, err := OpenStore(b.TempDir())
