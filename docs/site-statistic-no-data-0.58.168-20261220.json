@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-20",
+  "feature": "修复站点数据统计无数据：恢复原版日增量口径，并修复站点刷新与 CookieCloud 时钟互相覆盖",
+  "authorization": "用户 2026-12-20 报告“站点数据统计 没有数据”。",
+  "source_commit": "9caa5bc40dbbbc19727d7e5b121965a25074870f",
+  "test_commit": "0930033e07cb0ef216687a4d0eceff0e69c9f987",
+  "source_branch": "feat/chat-20261220-2125",
+  "previous_deployed": {
+    "version": "0.58.167",
+    "build": "nas-manual-977d3dfd"
+  },
+  "previous_main": "bb44020d0691bb434a24f344b96956c38a527b79",
+  "root_cause": {
+    "widget": "SiteStatistic 1.9.7 原版 __get_data 最多回溯 7 天，__get_total_elements 直接使用选中的前一份数据计算今日增量，并始终输出两个 VApexChart 节点（无数据时由 ApexCharts 显示“暂无数据”）。builtinplugins/plugins/sitestatistic 移植时新增“必须相邻日历日”的检查，并用自创 VAlert“没有相邻两天的有效数据，无法计算… 的日增量”替代两张图表；生产 2026-12-19 无快照，12-20 的日增量因此被隐藏。",
+    "scheduler": "scheduler_state 只有 id 主键，而 site_refresh_clock 与 cookiecloud_clock 都写入 id=main。CookieCloud 同步启用后每 5 分钟调度都会覆盖站点刷新时钟，scheduleSiteDataRefresh 每次读到不匹配的 hours 而重新设置 next，永远不到期。定时站点刷新在 2026-12-13 后停止，生产站点统计自 12-14 起没有 6 小时间隔的快照，12-19 无记录。",
+    "evidence": "只读核对生产 SQLite：jobs 中 kind=site_refresh 最近一次 created_at=2026-12-13T12:35:17Z；scheduler_state 仅有 id=main、record_kind=cookiecloud_clock；site_statistic_event 中 2026-12-20 有 16 条、2026-12-18 有 15 条、2026-12-19 为 0 条；部署前 /api/plugins/SiteStatistic/dashboard 与页面返回“没有相邻两天的有效数据，无法计算 2026-12-20 的日增量”，无图表。"
+  },
+  "changes": {
+    "builtinplugins/plugins/sitestatistic/views.go": "删除自创的相邻日检查和 VAlert 分支；今日增量使用选择阶段回溯得到的前一份数据，始终输出上传、下载两个图表节点与 noData 空态，与源 1.9.7 一致。",
+    "internal/app/scheduler_clock.go": "新增按 kind 独立 id 的调度时钟读写；仅当遗留 id=main 行的 record_kind 与请求 kind 一致时才作为回退读取，写入新行后删除该 kind 的遗留行。",
+    "internal/app/site_statistics.go,cookiecloud_sync.go": "站点刷新与 CookieCloud 分别读写 site_refresh_clock、cookiecloud_clock 行，不再共用 main。",
+    "tests": "更新 SiteStatistic 增量测试（间隔回溯、相邻日、无前值空图表）；oracle 改为对页面与 today/all 仪表板的完整节点（含 VApexChart/VAlert）与源快照比对；新增两种时钟共存与两类遗留 main 行的迁移回归。"
+  },
+  "verification": {
+    "tests": "go test ./builtinplugins/plugins/sitestatistic/ -count=1；go test ./internal/plugins/statistic/... ./builtinplugins/plugins/sitestatistic/...；go test ./internal/app -run 'TestSiteRefreshAndCookieCloudClocksDoNotOverwriteEachOther|TestSchedulerClocksMigrateLegacyMainRowByOwner|TestSchedulerClocksMigrateLegacySiteRefreshRow|TestSiteDataRefreshClockCoalescesAndDisables|TestScheduleCookieCloudSyncCreatesOneJobPerInterval' -count=1 均通过。",
+    "build": "go build ./... 与 go vet ./internal/app ./builtinplugins/plugins/sitestatistic/... 通过；Linux arm64 交叉构建 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.168 -X light-media/internal/app.buildID=nas-manual-9caa5bc4\" ./cmd/server。",
+    "independent_review": "独立审查复核源 1.9.7 语义与时钟迁移路径；用未剔除图表的 30 个 oracle 用例 × {today, all} 共 60 次比对全部一致，定向测试通过。审查提出的 oracle 剔除图表导致比对失效及遗留站点时钟缺测，已由 test_commit 补强。",
+    "browser": "生产仪表板“站点数据统计”显示两张图表：上传增量（2026-12-20）共 437.2 GB、下载增量（2026-12-20）共 11.9 GB，原提示消失；/api/plugins/SiteStatistic/dashboard 与 /page 均返回 2 个 VApexChart、无“没有相邻两天/无法计算”。截图见 docs/validation/site-statistic-0.58.168-dashboard.png。",
+    "scheduler_state_after_deploy": "id=site_refresh_clock/record_kind=site_refresh_clock next=2026-12-21T03:45:47.063962965+08:00；遗留 id=main/record_kind=cookiecloud_clock next=2026-12-21T21:42:07.822519733+08:00。两者独立保存。",
+    "pending": "下一次定时站点刷新为 2026-12-21 03:45（Asia/Shanghai），本次未等待其执行；2026-12-19 的空缺按原版口径不补写，12-20 增量以 12-18 为基准。遗留 CookieCloud main 行将在其下一次到期时迁移到 cookiecloud_clock。"
+  },
+  "deployed": {
+    "version": "0.58.168",
+    "build": "nas-manual-9caa5bc4",
+    "image": "light-media-nas:0.58.120",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.168",
+    "binary_sha256": "eb642ae049cb51e3433ad21c3352d99bb8a819400bff730ae202bd70fb78bf46",
+    "binary_size": 78512290,
+    "compose": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_before_sha256": "415f3300c6daa7b38c8a55c219d8ac508a6e9f0f3a4fc57166f21ef1188f14ff",
+    "compose_after_sha256": "96be002aed8c50e4c89286e298256bb99c0dad17af119e192dcf9011bb66bb26",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-site-stat-0.58.168",
+    "compose_change": "仅将 /usr/local/bin/light-media 的 bind source 由 light-media-server-0.58.167 改为 light-media-server-0.58.168；无 schema 或数据迁移。",
+    "previous_container_id": "68c25a044fe7cca591b4b65c8f35b00487f732a2ae4e4d8508130c83e688ee83",
+    "container_id": "137c51705a1171aac0822a0b875f57b8e67733688fc19803d49a69e080abb36e",
+    "container_started_at": "2026-12-20T13:44:59.029657293Z",
+    "health": "status=ok，version=0.58.168，build=nas-manual-9caa5bc4，automation=running，plugins_loaded=19，plugins_enabled=15。"
+  },
+  "rollback": "恢复 /vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-site-stat-0.58.168 为 compose.yaml（bind 指回 light-media-server-0.58.167），在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧二进制保留，无数据库变更。",
+  "cleanup": "本地发布二进制在验证并记录哈希后删除；截图保存于 docs/validation/site-statistic-0.58.168-dashboard.png。"
+}
