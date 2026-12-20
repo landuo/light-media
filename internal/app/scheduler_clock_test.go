@@ -146,3 +146,55 @@ func TestSchedulerClocksMigrateLegacyMainRowByOwner(t *testing.T) {
 		t.Fatalf("CookieCloud clock after migration = %s", raw)
 	}
 }
+
+func TestSchedulerClocksMigrateLegacySiteRefreshRow(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	if err := a.setControl(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	saveCookieCloudSettings(t, a, nil)
+	six := 6
+	c := a.Settings()
+	c.SiteDataRefreshHours = &six
+	if err := a.saveSettings(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+	// Pre-fix state where the shared "main" row belongs to site refresh and
+	// its six-hour interval is already overdue.
+	payload, err := json.Marshal(map[string]any{"hours": 6, "next": at.Add(-2 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.DB.Exec(`INSERT INTO scheduler_state(id,payload,updated_at,record_kind) VALUES('main',?,?,?)`, payload, now(), "site_refresh_clock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.scheduleSiteDataRefresh(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	if n := schedulerClockJobCount(t, a, "site_refresh"); n != 1 {
+		t.Fatalf("overdue legacy site refresh was not collected: %d", n)
+	}
+	if err := a.scheduleCookieCloudSync(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	if n := schedulerClockJobCount(t, a, "site_cookiecloud_sync"); n != 0 {
+		t.Fatalf("CookieCloud collected before its interval: %d", n)
+	}
+	kinds := schedulerClockKinds(t, a)
+	if kinds["site_refresh_clock"] != "site_refresh_clock" || kinds["cookiecloud_clock"] != "cookiecloud_clock" || kinds["main"] != "" {
+		t.Fatalf("legacy site clock migration left scheduler rows = %#v", kinds)
+	}
+	var raw []byte
+	if err := a.Store.DB.QueryRow(`SELECT payload FROM scheduler_state WHERE id='site_refresh_clock'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var clock struct{ Next time.Time }
+	if err := json.Unmarshal(raw, &clock); err != nil {
+		t.Fatal(err)
+	}
+	if !clock.Next.Equal(at.Add(4 * time.Hour)) {
+		t.Fatalf("site refresh clock after migration = %s", raw)
+	}
+}
