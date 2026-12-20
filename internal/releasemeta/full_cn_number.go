@@ -5,9 +5,7 @@ package releasemeta
 import (
 	"light-media/internal/releasemeta/legacyanime"
 	"math/big"
-	"regexp"
 	"strconv"
-	"strings"
 )
 
 func fullLegacyChineseNumber(value string) (*big.Int, bool) {
@@ -32,13 +30,13 @@ func fullLegacyChineseNumber(value string) (*big.Int, bool) {
 		}
 		return n, true
 	}
-	value = strings.NewReplacer("零十", "零一十", "零百", "零一百").Replace(value)
-	value = regexp.MustCompile(`[0-9]+`).ReplaceAllStringFunc(value, func(v string) string { v, _ = legacyArabicChinese(v); return v })
+	value = legacyZeroHundredReplacer.Replace(value)
+	value = legacyDigitsPattern.ReplaceAllStringFunc(value, func(v string) string { v, _ = legacyArabicChinese(v); return v })
 	value = legacyAnimeReplace(`(万)零(?=[零〇一壹幺二贰两三叁四肆五伍六陆七柒八捌九玖][千仟])`, value, `${1}`, false)
 	value = legacyAnimeReplace(`([万亿])([零〇一壹幺二贰两三叁四肆五伍六陆七柒八捌九玖][十拾百佰])`, value, `${1}零${2}`, false)
 	value = legacyAnimeReplace(`([千仟])([零〇一壹幺二贰两三叁四肆五伍六陆七柒八捌九玖]?[十拾])`, value, `${1}零${2}`, false)
 	value = legacyAnimeReplace(`([百佰])([十拾])`, value, `${1}一${2}`, false)
-	value = strings.NewReplacer("零十", "零一十", "零拾", "零一拾").Replace(value)
+	value = legacyZeroUnitReplacer.Replace(value)
 	nums := map[rune]int64{'零': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
 	units := map[rune]int64{'十': 10, '百': 100, '千': 1000, '万': 10000, '亿': 100000000}
 	if legacyCNAll.FindString(value) == value {

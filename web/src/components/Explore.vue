@@ -87,7 +87,7 @@ const feeds = reactive({
 const activated = ref(true),
   mounted = ref(false),
   headerReady = ref(false),
-  scrollY = ref(0);
+  showScrollTop = ref(false);
 const visible = computed(() => props.active && activated.value);
 const display = useDisplay();
 const selectedTab = ref(false),
@@ -204,7 +204,12 @@ async function saveOrder() {
   }
 }
 function onScroll() {
-  scrollY.value = window.scrollY;
+  if (!visible.value) return;
+  lastScroll = window.scrollY;
+  // The button only depends on crossing 200px. Updating a boolean instead of
+  // storing every offset keeps scrolling from re-rendering the loaded cards.
+  const next = lastScroll > 200;
+  if (showScrollTop.value !== next) showScrollTop.value = next;
 }
 function scrollToTop() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -231,7 +236,6 @@ onActivated(() => {
   if (wasDeactivated) void nextTick(() => window.scrollTo({ top: lastScroll, behavior: 'auto' }));
 });
 onDeactivated(() => {
-  lastScroll = scrollY.value;
   wasDeactivated = true;
   activated.value = false;
 });
@@ -385,7 +389,7 @@ onUnmounted(() => {
     </VDialog>
     <Teleport to="body">
       <button
-        v-if="visible && scrollY > 200 && display.smAndUp.value"
+        v-if="visible && showScrollTop && display.smAndUp.value"
         class="explore-scroll-top"
         aria-label="返回顶部"
         @click="scrollToTop"

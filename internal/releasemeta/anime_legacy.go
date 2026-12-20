@@ -22,7 +22,22 @@ var legacyAnimeDecimalClass = legacyanime.DecimalClass()
 
 const legacyAnimeWhitespaceClass = `[\x{9}-\x{d}\x{1c}-\x{20}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]`
 
+// Chinese-number and bracket rewriting runs for every parsed field; build the
+// immutable replacers once.
+var (
+	legacyDigitsPattern       = regexp.MustCompile(`[0-9]+`)
+	legacyBracketReplacer     = strings.NewReplacer("【", "[", "】", "]")
+	legacyZeroHundredReplacer = strings.NewReplacer("零十", "零一十", "零百", "零一百")
+	legacyZeroUnitReplacer    = strings.NewReplacer("零十", "零一十", "零拾", "零一拾")
+	legacyZeroTrimReplacer    = strings.NewReplacer("零零", "零", "零万", "万", "零亿", "亿", "亿万", "亿")
+)
+
+// Legacy mode rewrites the same pinned source patterns on every token, and each
+// rewrite copies the full Unicode decimal class; reuse the prepared cache.
 func legacyAnimePattern(pattern string) string {
+	return preparedSourcePattern(pattern, "legacy_anime", false)
+}
+func legacyAnimeExpand(pattern string) string {
 	var out strings.Builder
 	class := false
 	for i := 0; i < len(pattern); i++ {
@@ -70,7 +85,7 @@ func prepareLegacyAnimeTitle(title string) string {
 	if title == "" {
 		return title
 	}
-	title = legacyanime.Strip(strings.NewReplacer("【", "[", "】", "]").Replace(title))
+	title = legacyanime.Strip(legacyBracketReplacer.Replace(title))
 	if m := legacyAnimeFirstMatch(`新番|月?番|[日美国][漫剧]`, title, false); m != nil {
 		if m.RuneIndex+m.RuneLength < utf8.RuneCountInString(title)-1 {
 			title = legacyAnimeReplace(`.*番.|.*[日美国][漫剧].`, title, "", false)
@@ -402,7 +417,7 @@ func legacyAnimeChineseKeyword(value string) (string, error) {
 	return legacyAnimeReplace(`\s+`, value, " ", false), nil
 }
 func legacyValidateChineseNumber(value string) error {
-	value = strings.NewReplacer("零十", "零一十", "零百", "零一百").Replace(value)
+	value = legacyZeroHundredReplacer.Replace(value)
 	// Source smart mode first accepts an Arabic number and optional unit.
 	if m := legacyAnimeFirstMatch(`^([0-9]+)([十百千万亿]?)$`, value, false); m != nil {
 		if m.GroupByNumber(2).String() == "" {
@@ -413,7 +428,7 @@ func legacyValidateChineseNumber(value string) error {
 		return nil
 	}
 	var convertErr error
-	value = regexp.MustCompile(`[0-9]+`).ReplaceAllStringFunc(value, func(v string) string {
+	value = legacyDigitsPattern.ReplaceAllStringFunc(value, func(v string) string {
 		result, e := legacyArabicChinese(v)
 		if e != nil {
 			convertErr = e
@@ -428,7 +443,7 @@ func legacyValidateChineseNumber(value string) error {
 	value = legacyAnimeReplace(`([万亿])([零〇一壹幺二贰两三叁四肆五伍六陆七柒八捌九玖][十拾百佰])`, value, `${1}零${2}`, false)
 	value = legacyAnimeReplace(`([千仟])([零〇一壹幺二贰两三叁四肆五伍六陆七柒八捌九玖]?[十拾])`, value, `${1}零${2}`, false)
 	value = legacyAnimeReplace(`([百佰])([十拾])`, value, `${1}一${2}`, false)
-	value = strings.NewReplacer("零十", "零一十", "零拾", "零一拾").Replace(value)
+	value = legacyZeroUnitReplacer.Replace(value)
 	if value != "" && (legacyCNNormal.FindString(value) == value || legacyCNAll.FindString(value) == value) {
 		return nil
 	}
@@ -480,7 +495,7 @@ func legacyArabicChinese(value string) (string, error) {
 			}
 		}
 	}
-	out = strings.NewReplacer("零零", "零", "零万", "万", "零亿", "亿", "亿万", "亿").Replace(out)
+	out = legacyZeroTrimReplacer.Replace(out)
 	out = strings.Trim(out, "零")
 	out = legacyAnimeReplace(`([万亿])零([一二三四五六七八九壹贰叁肆伍陆柒捌玖][千仟])`, out, `${1}${2}`, false)
 	if strings.HasPrefix(out, "一十") {
@@ -534,13 +549,13 @@ func legacyChineseNumber(value string) (int, bool) {
 		}
 		return int(n.Int64()), true
 	}
-	value = strings.NewReplacer("零十", "零一十", "零百", "零一百").Replace(value)
-	value = regexp.MustCompile(`[0-9]+`).ReplaceAllStringFunc(value, func(v string) string { v, _ = legacyArabicChinese(v); return v })
+	value = legacyZeroHundredReplacer.Replace(value)
+	value = legacyDigitsPattern.ReplaceAllStringFunc(value, func(v string) string { v, _ = legacyArabicChinese(v); return v })
 	value = legacyAnimeReplace(`(万)零(?=[零〇一壹幺二贰两三叁四肆五伍六陆七柒八捌九玖][千仟])`, value, `${1}`, false)
 	value = legacyAnimeReplace(`([万亿])([零〇一壹幺二贰两三叁四肆五伍六陆七柒八捌九玖][十拾百佰])`, value, `${1}零${2}`, false)
 	value = legacyAnimeReplace(`([千仟])([零〇一壹幺二贰两三叁四肆五伍六陆七柒八捌九玖]?[十拾])`, value, `${1}零${2}`, false)
 	value = legacyAnimeReplace(`([百佰])([十拾])`, value, `${1}一${2}`, false)
-	value = strings.NewReplacer("零十", "零一十", "零拾", "零一拾").Replace(value)
+	value = legacyZeroUnitReplacer.Replace(value)
 	nums := map[rune]int64{'零': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
 	units := map[rune]int64{'十': 10, '百': 100, '千': 1000, '万': 10000, '亿': 100000000}
 	if legacyCNAll.FindString(value) == value {

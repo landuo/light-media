@@ -44,7 +44,7 @@ const loading = ref(false),
 const activated = ref(true),
   mounted = ref(false),
   headerReady = ref(false),
-  scrollY = ref(0);
+  showScrollTop = ref(false);
 const visible = computed(() => props.active && activated.value);
 const shown = computed(() =>
   sources.value.filter((source) =>
@@ -120,7 +120,12 @@ async function save() {
   if (saved) settingsDialog.value = false;
 }
 function onScroll() {
-  if (visible.value) scrollY.value = window.scrollY;
+  if (!visible.value) return;
+  lastScroll = window.scrollY;
+  // The button only depends on crossing 200px. Updating a boolean instead of
+  // storing every offset keeps scrolling from re-rendering the loaded shelves.
+  const next = lastScroll > 200;
+  if (showScrollTop.value !== next) showScrollTop.value = next;
 }
 function scrollToTop() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -147,7 +152,6 @@ onActivated(() => {
   if (wasDeactivated) void nextTick(() => window.scrollTo({ top: lastScroll, behavior: 'auto' }));
 });
 onDeactivated(() => {
-  lastScroll = scrollY.value;
   wasDeactivated = true;
   activated.value = false;
 });
@@ -265,7 +269,7 @@ onUnmounted(() => {
     <Teleport to="body">
       <div v-if="visible && loaded" class="recommend-fab-stack">
         <button
-          v-if="scrollY > 200 && display.smAndUp.value"
+          v-if="showScrollTop && display.smAndUp.value"
           class="recommend-scroll-top"
           aria-label="返回顶部"
           @click="scrollToTop"

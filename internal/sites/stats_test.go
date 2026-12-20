@@ -163,6 +163,23 @@ func TestUserStatsNexusCSRFEndpointAndIconTraffic(t *testing.T) {
 	}
 }
 
+// One parse matches one site stats page; UserStats parses index.php and
+// userdetails.php and may fetch the seeding page for the same site.
+func BenchmarkParseUserHTML(b *testing.B) {
+	doc, err := html.Parse(strings.NewReader(`<a href="logout.php">退出</a><a href="userdetails.php?id=17">本人</a><div>上传量：1.50 TB 下载量：0 B 分享率：1.5 做种中：200 下载中：3 总做种体积：12.5 GiB</div><div>做种中：200 下载中：3</div><a href="mybonus.php">魔力值 12,345.50</a>`))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		s := UserStats{Sources: map[string]string{}}
+		parseUserHTML(&s, doc, "index.php")
+		if s.Uploaded == nil || s.Downloaded == nil || s.Seeding == nil || s.Bonus == nil {
+			b.Fatal("missing stats", s)
+		}
+	}
+}
+
 func TestStatsHHanNativePanelAndNexusCoins(t *testing.T) {
 	doc, _ := html.Parse(strings.NewReader(`<div id="user-info-panel"><div></div><div><div></div><div><div></div><div></div><div></div><div>1.5 TiB</div><div>256 GiB</div></div></div></div><span class="ucoin-symbol ucoin-gold">1</span><span class="ucoin-symbol ucoin-silver">2</span><span class="ucoin-symbol ucoin-copper">0</span>`))
 	s := UserStats{Sources: map[string]string{}}

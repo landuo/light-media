@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 type pendingMove struct {
@@ -23,6 +25,8 @@ type pendingMove struct {
 }
 type inotifyObserver struct {
 	fd         int
+	wakeR      int
+	wakeW      int
 	root       string
 	dirs       map[int]string
 	pending    map[uint32]pendingMove
@@ -35,7 +39,23 @@ type inotifyObserver struct {
 var errObserverEnded = errors.New("source observer ended")
 
 func (w *inotifyObserver) Events() <-chan fileEvent { return w.events }
-func (w *inotifyObserver) Close()                   { w.once.Do(func() { close(w.stop) }); <-w.done }
+
+// Close wakes the blocked poll instead of waiting for a periodic tick.
+func (w *inotifyObserver) Close() {
+	w.once.Do(func() {
+		close(w.stop)
+		if w.wakeW >= 0 {
+			var one [1]byte
+			for {
+				_, e := syscall.Write(w.wakeW, one[:])
+				if !errors.Is(e, syscall.EINTR) {
+					break
+				}
+			}
+		}
+	})
+	<-w.done
+}
 func sourceObserver(spec Watch) (observer, error) {
 	return sourceObserverWithInit(spec, syscall.InotifyInit1)
 }
@@ -47,11 +67,19 @@ func sourceObserverWithInit(spec Watch, init func(int) (int, error)) (observer, 
 	if e != nil {
 		return nil, sourceInotifyError(e)
 	}
-	w := &inotifyObserver{fd: fd, root: spec.Path, dirs: map[int]string{}, pending: map[uint32]pendingMove{}, events: make(chan fileEvent, 128), stop: make(chan struct{}), done: make(chan struct{})}
+	w := &inotifyObserver{fd: fd, wakeR: -1, wakeW: -1, root: spec.Path, dirs: map[int]string{}, pending: map[uint32]pendingMove{}, events: make(chan fileEvent, 128), stop: make(chan struct{}), done: make(chan struct{})}
 	if e = w.addTree(spec.Path, false); e != nil {
 		syscall.Close(fd)
 		return nil, e
 	}
+	// A nonblocking self-pipe carries stop wakeups while the inotify descriptor
+	// is polled; idle observers no longer wake on a timer.
+	var pipe [2]int
+	if e = unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK); e != nil {
+		syscall.Close(fd)
+		return nil, e
+	}
+	w.wakeR, w.wakeW = pipe[0], pipe[1]
 	go w.run()
 	return w, nil
 }
@@ -202,54 +230,79 @@ func (w *inotifyObserver) event(wd int, mask, cookie uint32, name string) error 
 	}
 	return nil
 }
+
+// expireTimeout bounds the poll wait by the oldest stale move cookie. A zero
+// timeout lets the next loop call expire; -1 blocks until a file or stop event.
+func (w *inotifyObserver) expireTimeout() int {
+	oldest := time.Duration(-1)
+	now := time.Now()
+	for _, pending := range w.pending {
+		remaining := pending.at.Add(500 * time.Millisecond).Sub(now)
+		if remaining < 0 {
+			remaining = 0
+		}
+		if oldest < 0 || remaining < oldest {
+			oldest = remaining
+		}
+	}
+	if oldest < 0 {
+		return -1
+	}
+	return int((oldest + time.Millisecond - 1) / time.Millisecond)
+}
+
 func (w *inotifyObserver) run() {
 	defer close(w.done)
 	defer close(w.events)
 	defer syscall.Close(w.fd)
+	defer syscall.Close(w.wakeR)
+	defer syscall.Close(w.wakeW)
 	buf := make([]byte, 64<<10)
-	timer := time.NewTicker(20 * time.Millisecond)
-	defer timer.Stop()
+	fds := []unix.PollFd{{Fd: int32(w.fd), Events: unix.POLLIN}, {Fd: int32(w.wakeR), Events: unix.POLLIN}}
 	for {
-		select {
-		case <-w.stop:
-			return
-		case <-timer.C:
+		n, e := unix.Poll(fds, w.expireTimeout())
+		if errors.Is(e, syscall.EINTR) {
+			continue
 		}
-		for {
-			select {
-			case <-w.stop:
-				return
-			default:
-			}
-			n, e := syscall.Read(w.fd, buf)
-			if errors.Is(e, syscall.EAGAIN) || errors.Is(e, syscall.EINTR) {
-				break
-			}
-			if e != nil {
-				w.send(fileEvent{Err: e})
-				return
-			}
-			if n == 0 {
-				break
-			}
-			for at := 0; at+16 <= n; {
-				wd := int(int32(binary.NativeEndian.Uint32(buf[at:])))
-				mask := binary.NativeEndian.Uint32(buf[at+4:])
-				cookie := binary.NativeEndian.Uint32(buf[at+8:])
-				length := int(binary.NativeEndian.Uint32(buf[at+12:]))
-				end := at + 16 + length
-				if end > n {
-					w.send(fileEvent{Err: errors.New("invalid inotify event")})
+		if e != nil {
+			w.send(fileEvent{Err: e})
+			return
+		}
+		if fds[1].Revents != 0 {
+			return
+		}
+		if n > 0 && fds[0].Revents != 0 {
+			for {
+				read, e := syscall.Read(w.fd, buf)
+				if errors.Is(e, syscall.EAGAIN) || errors.Is(e, syscall.EINTR) {
+					break
+				}
+				if e != nil {
+					w.send(fileEvent{Err: e})
 					return
 				}
-				name := strings.TrimRight(string(buf[at+16:end]), "\x00")
-				if e := w.event(wd, mask, cookie, name); e != nil {
-					if !errors.Is(e, errObserverEnded) {
-						w.send(fileEvent{Err: e})
+				if read == 0 {
+					break
+				}
+				for at := 0; at+16 <= read; {
+					wd := int(int32(binary.NativeEndian.Uint32(buf[at:])))
+					mask := binary.NativeEndian.Uint32(buf[at+4:])
+					cookie := binary.NativeEndian.Uint32(buf[at+8:])
+					length := int(binary.NativeEndian.Uint32(buf[at+12:]))
+					end := at + 16 + length
+					if end > read {
+						w.send(fileEvent{Err: errors.New("invalid inotify event")})
+						return
 					}
-					return
+					name := strings.TrimRight(string(buf[at+16:end]), "\x00")
+					if e := w.event(wd, mask, cookie, name); e != nil {
+						if !errors.Is(e, errObserverEnded) {
+							w.send(fileEvent{Err: e})
+						}
+						return
+					}
+					at = end
 				}
-				at = end
 			}
 		}
 		w.expire()

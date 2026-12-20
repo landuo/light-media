@@ -53,7 +53,7 @@ func prepareAnimeTitle(title string, legacy bool) string {
 	if legacy {
 		return prepareLegacyAnimeTitle(title)
 	}
-	title = strings.TrimSpace(strings.NewReplacer("【", "[", "】", "]").Replace(title))
+	title = strings.TrimSpace(legacyBracketReplacer.Replace(title))
 	if match := animeMark.FindStringIndex(title); match != nil {
 		if match[1] < len(title)-1 {
 			title = animePrefix.ReplaceAllString(title, "")

@@ -157,10 +157,20 @@ function clearTimer(id: string) {
   clearTimeout(timers.get(id));
   timers.delete(id);
 }
+// A hidden browser tab is not consuming the page; the scheduled widget reads
+// resume with an immediate refresh as soon as the user returns. Component
+// tests run without a DOM document and treat the page as visible.
+function pageHidden() {
+  return typeof document !== 'undefined' && document.hidden;
+}
 function schedule(item: DashboardItem) {
   const id = dashboardID(item);
   clearTimer(id);
-  const delay = dashboardRefresh(item, !!layout.value.enabled?.[id], active && requesting.value);
+  const delay = dashboardRefresh(
+    item,
+    !!layout.value.enabled?.[id],
+    active && requesting.value && !pageHidden(),
+  );
   if (delay !== undefined)
     timers.set(
       id,
@@ -169,7 +179,14 @@ function schedule(item: DashboardItem) {
 }
 async function loadItem(meta: DashboardMeta) {
   const id = dashboardID(meta);
-  if (!active || !requesting.value || !layout.value.enabled?.[id] || inflight.has(id)) return;
+  if (
+    !active ||
+    !requesting.value ||
+    pageHidden() ||
+    !layout.value.enabled?.[id] ||
+    inflight.has(id)
+  )
+    return;
   inflight.add(id);
   clearTimer(id);
   try {
@@ -407,7 +424,18 @@ async function switchProfile() {
   }
   for (const item of items.value) schedule(item);
 }
+function visibilityChanged() {
+  if (!active) return;
+  if (pageHidden()) {
+    for (const id of timers.keys()) clearTimer(id);
+    return;
+  }
+  for (const meta of metadata.value)
+    if (layout.value.enabled?.[dashboardID(meta)]) void loadItem(meta);
+}
 onMounted(async () => {
+  if (typeof document !== 'undefined')
+    document.addEventListener('visibilitychange', visibilityChanged);
   resizeObserver = new ResizeObserver(resizedContent);
   grid = GridStack.init(
     {
@@ -475,6 +503,8 @@ watch(() => visible.value.map((x) => dashboardID(x) + JSON.stringify(x.cols)).jo
 onUnmounted(() => {
   active = false;
   switching++;
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', visibilityChanged);
   window.removeEventListener('resize', switchProfile);
   for (const id of timers.keys()) clearTimer(id);
   resizeObserver?.disconnect();

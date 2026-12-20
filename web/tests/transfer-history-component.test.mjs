@@ -61,7 +61,8 @@ function mount(t) {
   const requests = [],
     toasts = [],
     timers = new Map(),
-    listeners = new Set();
+    listeners = new Set(),
+    handlers = new Map();
   let mounted,
     unmounted,
     nextTimer = 2;
@@ -70,11 +71,15 @@ function mount(t) {
   const scope = vue.effectScope();
   const module = { exports: {} };
   const events = {
+    hidden: false,
     addEventListener(name, handler) {
       listeners.add(handler);
+      if (!handlers.has(name)) handlers.set(name, new Set());
+      handlers.get(name).add(handler);
     },
     removeEventListener(name, handler) {
       listeners.delete(handler);
+      handlers.get(name)?.delete(handler);
     },
   };
   const window = {
@@ -204,6 +209,10 @@ function mount(t) {
       entry[1].fn();
     },
     tick: () => timers.get(1)?.fn(),
+    document: events,
+    fire(name) {
+      for (const handler of [...(handlers.get(name) || [])]) handler();
+    },
   };
 }
 
@@ -866,4 +875,23 @@ test('queue empty, preparation-only and failed read states use real card/list co
   await settle();
   assert.match(text(h.control('VCardText')), /没有正在整理的任务/);
   assert.equal(h.control('VProgressLinear'), undefined);
+});
+
+test('history polling stays idle while the tab is hidden and catches up when visible', async (t) => {
+  const h = mount(t);
+  await initial(h);
+  h.app.queueOpen.value = true;
+  h.document.hidden = true;
+  h.tick();
+  assert.equal(h.requests.length, 1, 'a hidden tab does not read the open queue');
+  h.document.hidden = false;
+  h.fire('visibilitychange');
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].path, '/history/transfers/queue');
+  h.requests[1].resolve(queue('pending'));
+  await settle();
+  h.tick();
+  assert.equal(h.requests.length, 3, 'the normal three-second tick continues once visible');
+  h.requests[2].resolve(queue('pending'));
+  await settle();
 });

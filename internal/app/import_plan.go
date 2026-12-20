@@ -236,7 +236,10 @@ func (a *App) scanImportFilesUntil(ctx context.Context, directory string, recurs
 						}
 					}
 				} else if matched, _ := classifier.Media(transferextensions.PathFile(name)); matched {
-					file, err := a.scanImportVideo(name, unchanged)
+					// The walk already holds this entry's exact parent open.
+					// Snapshotting through it avoids re-walking every path
+					// component from / for each file.
+					file, err := a.scanImportVideoAt(opened, name, unchanged)
 					if err != nil {
 						if inspectFailed == nil {
 							return err
@@ -269,17 +272,40 @@ func (a *App) scanImportVideo(path string, unchanged func(string, importSnapshot
 	if err != nil {
 		return importScanFile{}, err
 	}
+	return a.scanImportVideoStamp(path, stamp, unchanged), nil
+}
+
+// scanImportVideoAt reads the entry through the parent directory handle the
+// walker already opened with O_NOFOLLOW. This keeps the same containment check
+// without re-opening every ancestor for each file.
+func (a *App) scanImportVideoAt(parent *os.File, path string, unchanged func(string, importSnapshot) bool) (importScanFile, error) {
+	if !importPath(path) {
+		return importScanFile{}, bad("INVALID_PATH", "文件路径无效")
+	}
+	opened, info, err := importRegularAt(parent, filepath.Base(path))
+	if err != nil {
+		return importScanFile{}, err
+	}
+	opened.Close()
+	stamp, err := snapshot(info)
+	if err != nil {
+		return importScanFile{}, err
+	}
+	return a.scanImportVideoStamp(path, stamp, unchanged), nil
+}
+
+func (a *App) scanImportVideoStamp(path string, stamp importSnapshot, unchanged func(string, importSnapshot) bool) importScanFile {
 	file := importScanFile{Path: path, Size: stamp.Size, Snapshot: &stamp}
 	if unchanged != nil && unchanged(path, stamp) {
 		file.Unchanged = true
-		return file, nil
+		return file
 	}
 	file.Parsed = a.parseMediaName(filepath.Base(path))
 	file.InferredMedia, file.Numbering, file.IdentityReason = a.importNFOEvidence(path)
 	if file.InferredMedia != nil {
 		file.IdentitySource = "nfo"
 	}
-	return file, nil
+	return file
 }
 
 // adoptDownloadedIntent lets a manual organize take over reservations left by

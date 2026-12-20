@@ -517,14 +517,24 @@ function escape(event: KeyboardEvent) {
   openMenu.value = '';
   // Vuetify owns modal Escape/focus handling; persistent deletion stays open.
 }
+function pollTick() {
+  // Background tabs keep no live view: skip every read and catch up as soon
+  // as the tab is visible again. Queue/preparation polling already keeps
+  // whichever happened first, so a resume is the same tick.
+  if (stopped || document.hidden) return;
+  void pollPreparations();
+  if (queueOpen.value) void loadQueue();
+  if (refreshAfterPreparation || items.value.some((item) => item.status === 'pending'))
+    void load(true);
+}
+function resumeVisiblePolling() {
+  if (document.hidden) return;
+  pollTick();
+}
 onMounted(() => {
   void load();
-  pollTimer = window.setInterval(() => {
-    void pollPreparations();
-    if (queueOpen.value) void loadQueue();
-    if (refreshAfterPreparation || items.value.some((item) => item.status === 'pending'))
-      void load(true);
-  }, 3000);
+  pollTimer = window.setInterval(pollTick, 3000);
+  document.addEventListener('visibilitychange', resumeVisiblePolling);
   window.addEventListener('hashchange', restoreURL);
   document.addEventListener('click', dismissMenu);
   document.addEventListener('keydown', escape);
@@ -538,6 +548,7 @@ onUnmounted(() => {
   queueGeneration++;
   clearSearchTimer();
   window.removeEventListener('hashchange', restoreURL);
+  document.removeEventListener('visibilitychange', resumeVisiblePolling);
   document.removeEventListener('click', dismissMenu);
   document.removeEventListener('keydown', escape);
 });

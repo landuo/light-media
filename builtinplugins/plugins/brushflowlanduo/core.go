@@ -457,19 +457,26 @@ func (p *Core) service(ctx context.Context, t Task) (*Downloader, error) {
 	return d, nil
 }
 func (p *Core) validateReference(ctx context.Context, t Task, notify bool) (bool, error) {
+	ok, _, e := p.loadReference(ctx, t, notify)
+	return ok, e
+}
+
+// loadReference also returns the site list so one task check or brush round
+// can resolve per-torrent site identity without repeating the host projection.
+func (p *Core) loadReference(ctx context.Context, t Task, notify bool) (bool, []Site, error) {
 	ss, e := p.h.Sites(ctx)
 	if e != nil {
-		return false, e
+		return false, nil, e
 	}
 	ds, e := p.h.Downloaders(ctx)
 	if e != nil {
-		return false, e
+		return false, nil, e
 	}
 	ok := validReference(t, ss, ds)
 	if !ok && notify {
 		p.systemError(ctx, fmt.Sprintf("刷流任务 [%s] 引用的站点或下载器不存在", t.Name()))
 	}
-	return ok, nil
+	return ok, ss, nil
 }
 func (p *Core) systemError(ctx context.Context, s string) {
 	p.h.Log(ctx, "error", s)

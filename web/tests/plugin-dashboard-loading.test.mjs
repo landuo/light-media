@@ -6,7 +6,11 @@ import ts from 'typescript';
 import * as vue from 'vue';
 import * as dashboard from '../src/features/plugin-dashboard.ts';
 
-function mount(t, api) {
+function mount(
+  t,
+  api,
+  document = { hidden: false, addEventListener() {}, removeEventListener() {} },
+) {
   const { descriptor } = parse(
     readFileSync(new URL('../src/components/PluginDashboard.vue', import.meta.url), 'utf8'),
   );
@@ -19,7 +23,15 @@ function mount(t, api) {
   const hooks = {},
     module = { exports: {} };
   const grid = { on() {}, batchUpdate() {}, engine: { nodes: [] }, setStatic() {}, destroy() {} };
-  new Function('require', 'exports', 'window', 'localStorage', 'ResizeObserver', compiled)(
+  new Function(
+    'require',
+    'exports',
+    'window',
+    'localStorage',
+    'ResizeObserver',
+    'document',
+    compiled,
+  )(
     (name) => {
       if (name === 'vue')
         return {
@@ -46,6 +58,7 @@ function mount(t, api) {
     class {
       disconnect() {}
     },
+    document,
   );
   const scope = vue.effectScope();
   const state = scope.run(() => module.exports.default.setup({}, { expose() {} }));
@@ -124,4 +137,49 @@ test('late dashboard responses cannot restore removed or unmounted widgets', asy
   resolve({ cols: { md: 6 } });
   await late;
   assert.equal(state.visible.value.length, 0);
+});
+
+test('a hidden tab pauses widget reads and returning refreshes enabled widgets once', async (t) => {
+  const requests = [],
+    pending = new Map();
+  let visibilityHandler;
+  const document = {
+    hidden: false,
+    addEventListener(name, handler) {
+      if (name === 'visibilitychange') visibilityHandler = handler;
+    },
+    removeEventListener(name, handler) {
+      if (name === 'visibilitychange' && visibilityHandler === handler)
+        visibilityHandler = undefined;
+    },
+  };
+  const { state, hooks } = mount(
+    t,
+    (path) => {
+      requests.push(path);
+      return new Promise((resolve) => pending.set(path, resolve));
+    },
+    document,
+  );
+  const widgetReads = () =>
+    requests.filter((path) => path === '/plugins/visible/dashboard?key=').length;
+  const mounting = hooks.onMounted();
+  pending.get(requests[0])({ value: { visible: true } });
+  pending.get(requests[1])({ value: [{ id: 'visible', key: '' }] });
+  pending.get(requests[2])({ value: { items: {} } });
+  pending.get(requests[3])(meta);
+  await tick();
+  assert.equal(widgetReads(), 1);
+  pending.get('/plugins/visible/dashboard?key=')({ cols: { md: 6 }, elements: [] });
+  await mounting;
+  document.hidden = true;
+  visibilityHandler();
+  await state.loadItem(meta[0]);
+  assert.equal(widgetReads(), 1, 'a scheduled or manual read cannot fire while the tab is hidden');
+  document.hidden = false;
+  visibilityHandler();
+  await tick();
+  assert.equal(widgetReads(), 2, 'returning to the tab reads the enabled widget immediately');
+  pending.get('/plugins/visible/dashboard?key=')({ cols: { md: 6 } });
+  await tick();
 });

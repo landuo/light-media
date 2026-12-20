@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -70,6 +71,38 @@ var (
 	leadingGroup     = regexp.MustCompile(`^\s*(?:\[[^\]\r\n]{1,128}\]|【[^】\r\n]{1,128}】)\s*`)
 	groupSuffix      = regexp.MustCompile(`-([A-Za-z][A-Za-z0-9_.]{1,63})$`)
 )
+
+// User include/exclude patterns run for every candidate resource in a
+// subscription pass. Reuse compiled programs for the same expression, bounded
+// because a long-lived process can observe many policies.
+const maxPolicyPatterns = 64
+
+var policyPatterns = struct {
+	sync.RWMutex
+	compiled map[string]*regexp.Regexp
+}{}
+
+func compiledPolicyPattern(expression string) (*regexp.Regexp, error) {
+	policyPatterns.RLock()
+	re := policyPatterns.compiled[expression]
+	policyPatterns.RUnlock()
+	if re != nil {
+		return re, nil
+	}
+	re, err := regexp.Compile(expression)
+	if err != nil {
+		return nil, err
+	}
+	policyPatterns.Lock()
+	if policyPatterns.compiled == nil {
+		policyPatterns.compiled = make(map[string]*regexp.Regexp)
+	}
+	if len(policyPatterns.compiled) < maxPolicyPatterns || policyPatterns.compiled[expression] != nil {
+		policyPatterns.compiled[expression] = re
+	}
+	policyPatterns.Unlock()
+	return re, nil
+}
 
 // Evaluate distinguishes hard rejection from an explicit manual confirmation.
 // A confirmation item can be previewed manually, but is never auto accepted.
@@ -373,7 +406,7 @@ func checkResourcePolicy(ctx context.Context, resource sites.Resource, policy Po
 			reject("invalid_" + filter.name + "_regex")
 			continue
 		}
-		r, err := regexp.Compile(filter.expression)
+		r, err := compiledPolicyPattern(filter.expression)
 		if err != nil {
 			reject("invalid_" + filter.name + "_regex")
 			continue

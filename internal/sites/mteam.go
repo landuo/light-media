@@ -217,6 +217,10 @@ func discount(v string) (download, upload float64) {
 	return
 }
 
+// Site dates without an explicit zone are China Standard Time. Reuse the one
+// location instead of building a FixedZone for every parse attempt.
+var siteCST = time.FixedZone("CST", 8*3600)
+
 func dateValue(v any) string {
 	s := strings.TrimSpace(stringValue(v))
 	if s == "" || len(s) > 64 {
@@ -229,7 +233,7 @@ func dateValue(v any) string {
 		return time.Unix(n, 0).UTC().Format(time.RFC3339)
 	}
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02"} {
-		if t, err := time.ParseInLocation(layout, s, time.FixedZone("CST", 8*3600)); err == nil {
+		if t, err := time.ParseInLocation(layout, s, siteCST); err == nil {
 			return t.Format(time.RFC3339)
 		}
 	}

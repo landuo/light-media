@@ -286,6 +286,53 @@ func TestImportSourceSymlinkAndScanContainment(t *testing.T) {
 	}
 }
 
+// The periodic scan reuses the snapshot taken during the walk. That shortcut is
+// only valid while the path still stats to the same regular file; a rewrite,
+// removal or symlink swap must force the guarded re-snapshot.
+func TestDirectoryScanSnapshotReuseRejectsChangedPath(t *testing.T) {
+	a, source, _ := importTestApp(t)
+	path := filepath.Join(source, "Film (2024).mkv")
+	importWrite(t, path, []byte("original"))
+	raw, err := a.scanImportFiles(t.Context(), source, true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := raw.(map[string]any)["files"].([]importScanFile)
+	if len(files) != 1 || files[0].Snapshot == nil {
+		t.Fatalf("unexpected scan result: %+v", files)
+	}
+	if stamp, ok := reusableScanSnapshot(files[0]); !ok || stamp != *files[0].Snapshot {
+		t.Fatalf("unchanged scan snapshot was not reusable: %+v %v", stamp, ok)
+	}
+	if err := os.WriteFile(path, []byte("replacement with a different size"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reusableScanSnapshot(files[0]); ok {
+		t.Fatal("rewritten file reused the stale scan snapshot")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(filepath.Dir(source), "outside.mkv")
+	importWrite(t, outside, []byte("outside"))
+	if err := os.Symlink(outside, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reusableScanSnapshot(files[0]); ok {
+		t.Fatal("symlink replacement reused the stale scan snapshot")
+	}
+}
+
+// Using the open parent handle must not skip the filename validation the
+// guarded path open used to perform.
+func TestDirectoryScanKeepsImportPathValidation(t *testing.T) {
+	a, source, _ := importTestApp(t)
+	importWrite(t, filepath.Join(source, "bad\x01name.mkv"), []byte("synthetic"))
+	if _, err := a.scanImportFiles(t.Context(), source, true, nil, nil); err == nil {
+		t.Fatal("scan accepted a filename rejected by the guarded import path")
+	}
+}
+
 func TestImportOriginalIntentCompletesEvenWhenUnselectedExtrasRemain(t *testing.T) {
 	a, source, _ := importTestApp(t)
 	identity := importFixture(t, a, "movie")

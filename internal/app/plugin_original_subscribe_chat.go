@@ -459,26 +459,54 @@ func (a *App) enqueueOriginalChatSubscriptionSearch(ctx context.Context, s Subsc
 	return Job{}, bad("SUBSCRIPTION_SEARCH_INTERRUPTED", "已有不同的订阅任务，搜索未提交")
 }
 
+// originalJobRetryDelay is the wait between job-state reads. The first poll
+// still reacts within 100ms; doubling up to one second keeps a long-running
+// subscription wait from querying the single SQLite connection ten times a
+// second.
+func originalJobRetryDelay(attempt int) time.Duration {
+	delay := 100 * time.Millisecond
+	for i := 0; i < attempt; i++ {
+		delay *= 2
+		if delay >= time.Second {
+			return time.Second
+		}
+	}
+	return delay
+}
+
+// originalJobWait polls a job state until the step reports a terminal result,
+// a read error, or the context ends. It is shared by the plugin waits for a
+// subscription search and its accepted download child.
+func originalJobWait(ctx context.Context, step func(context.Context) (string, bool, error), delay func(int) time.Duration) (string, error) {
+	for attempt := 0; ; attempt++ {
+		state, done, err := step(ctx)
+		if err != nil || done {
+			return state, err
+		}
+		timer := time.NewTimer(delay(attempt))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 func (a *App) awaitOriginalChatSubscriptionJob(ctx context.Context, id string) (string, error) {
 	wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
+	return originalJobWait(wait, func(ctx context.Context) (string, bool, error) {
 		var state string
-		if err := a.Store.DB.QueryRowContext(wait, `SELECT state FROM jobs WHERE id=?`, id).Scan(&state); err != nil {
-			return "", err
+		if err := a.Store.DB.QueryRowContext(ctx, `SELECT state FROM jobs WHERE id=?`, id).Scan(&state); err != nil {
+			return "", false, err
 		}
 		switch state {
 		case "succeeded", "failed", "cancelled", "needs_review":
-			return state, nil
+			return state, true, nil
 		}
-		select {
-		case <-wait.Done():
-			return "", wait.Err()
-		case <-ticker.C:
-		}
-	}
+		return state, false, nil
+	}, originalJobRetryDelay)
 }
 
 func (a *App) markSubscriptionSearchAttempt(ctx context.Context, attempted Subscription) error {

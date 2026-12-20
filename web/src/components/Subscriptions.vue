@@ -48,7 +48,13 @@ import SubscriptionFilters from './SubscriptionFilters.vue';
 import { subscriptionFilterValue, setSubscriptionFilter } from '../features/subscription-filters';
 import { downloadDestination, downloadDirectoryPaths } from '../features/download-directories';
 const emit = defineEmits<{ close: []; saved: [subscription: any]; loaded: [items: any[]] }>();
-const props = defineProps<{ view: string; editorOnly?: boolean; initialMedia?: any; cachedItems?: any[]; ensureSettings?: () => Promise<void> }>(),
+const props = defineProps<{
+    view: string;
+    editorOnly?: boolean;
+    initialMedia?: any;
+    cachedItems?: any[];
+    ensureSettings?: () => Promise<void>;
+  }>(),
   subs = ref<any[]>(props.cachedItems ?? []),
   entries = ref<any[]>([]),
   editing = ref<any>(null),
@@ -76,7 +82,9 @@ const props = defineProps<{ view: string; editorOnly?: boolean; initialMedia?: a
   loading = ref(false);
 const calendarView = ref<CalendarView>('month'),
   calendarAnchor = ref(calendarDay(new Date()));
-const historyType = computed(() => (filterKind.value === 'movie' || filterKind.value === 'tv' ? filterKind.value : ''));
+const historyType = computed(() =>
+  filterKind.value === 'movie' || filterKind.value === 'tv' ? filterKind.value : '',
+);
 const siteOptions = computed(() => (ui.settings?.sites || []).filter((site: any) => site.enabled));
 const visibleSiteOptions = computed(() =>
   siteOptions.value.filter((site: any) =>
@@ -262,36 +270,64 @@ function editEvent() {
     selectedEvent.value = null;
   }
 }
-let loadGeneration = 0;
+// Subscription and calendar reads have separate generations. Moving the
+// calendar only cancels an older calendar read; a subscription read already in
+// flight (for example after saving) still lands instead of being discarded.
+let subscriptionGeneration = 0,
+  calendarGeneration = 0,
+  loadingGeneration = 0;
+function readSubscriptions(generation: number) {
+  return api('/subscriptions').then((response) => {
+    if (generation !== subscriptionGeneration) return;
+    subs.value = Array.isArray(response) ? response : response?.items || [];
+    if (!props.editorOnly) emit('loaded', subs.value);
+  });
+}
+function readCalendar(generation: number) {
+  const visible = days.value.filter(Boolean);
+  if (!visible.length) return Promise.resolve();
+  return api('/calendar?from=' + visible[0] + '&to=' + visible[visible.length - 1]).then((r) => {
+    if (generation === calendarGeneration) entries.value = r.entries || [];
+  });
+}
 async function load() {
-  const generation = ++loadGeneration;
+  const subscriptions = ++subscriptionGeneration;
+  const calendar = ++calendarGeneration;
+  const loadingToken = ++loadingGeneration;
   loading.value = true;
   try {
-    const reads = [api('/subscriptions').then((response) => {
-      if (generation !== loadGeneration) return;
-      subs.value = Array.isArray(response) ? response : response?.items || [];
-      if (!props.editorOnly) emit('loaded', subs.value);
-    })];
-    if (isCalendar.value) {
-      const visible = days.value.filter(Boolean);
-      if (visible.length) {
-        reads.push(api('/calendar?from=' + visible[0] + '&to=' + visible[visible.length - 1]).then((r) => {
-          if (generation === loadGeneration) entries.value = r.entries || [];
-        }));
-      }
-    }
-    await Promise.all(reads);
+    await Promise.all([
+      readSubscriptions(subscriptions),
+      isCalendar.value ? readCalendar(calendar) : Promise.resolve(),
+    ]);
   } catch (e) {
     await action(() => Promise.reject(e));
   } finally {
-    if (generation === loadGeneration) loading.value = false;
+    if (loadingToken === loadingGeneration) loading.value = false;
+  }
+}
+// Month, view and "today" navigation only changes the visible calendar range.
+// Reuse the loaded subscription list instead of reading it again for each move.
+async function loadCalendar() {
+  const calendar = ++calendarGeneration;
+  const loadingToken = ++loadingGeneration;
+  loading.value = true;
+  try {
+    await readCalendar(calendar);
+  } catch (e) {
+    await action(() => Promise.reject(e));
+  } finally {
+    if (loadingToken === loadingGeneration) loading.value = false;
   }
 }
 async function begin(s?: any) {
   if (!ui.settings && props.ensureSettings) {
     await props.ensureSettings();
     if (!mounted) return;
-    if (!ui.settings) { toast('无法载入编辑订阅所需的设置，请重试', true); return; }
+    if (!ui.settings) {
+      toast('无法载入编辑订阅所需的设置，请重试', true);
+      return;
+    }
   }
   editing.value = s
     ? clone(s)
@@ -347,7 +383,8 @@ async function find() {
 }
 async function pick(m: any, initial?: any) {
   const form = editing.value;
-  const media = initial || await action(() => api('/catalog/detail?kind=' + m.media_type + '&id=' + m.id));
+  const media =
+    initial || (await action(() => api('/catalog/detail?kind=' + m.media_type + '&id=' + m.id)));
   if (editing.value !== form) return;
   editing.value.media = media;
   editing.value.season =
@@ -394,7 +431,10 @@ async function openMulti() {
     const template = formInput();
     if (props.editorOnly) {
       if (template.tmdb_id) {
-        subs.value = await api('/subscriptions/matching?' + new URLSearchParams({ media_type: 'tv', tmdb_id: String(template.tmdb_id) }));
+        subs.value = await api(
+          '/subscriptions/matching?' +
+            new URLSearchParams({ media_type: 'tv', tmdb_id: String(template.tmdb_id) }),
+        );
       } else {
         const response = await api('/subscriptions');
         subs.value = Array.isArray(response) ? response : response.items;
@@ -481,15 +521,15 @@ async function state(s: any) {
 }
 function month(offset: number) {
   calendarAnchor.value = moveCalendar(calendarAnchor.value, calendarView.value, offset);
-  load();
+  void loadCalendar();
 }
 function today() {
   calendarAnchor.value = calendarDay(new Date());
-  load();
+  void loadCalendar();
 }
 function showCalendar(view: CalendarView) {
   calendarView.value = view;
-  load();
+  void loadCalendar();
 }
 async function applyView() {
   const view = props.view;
@@ -503,9 +543,12 @@ async function applyView() {
       p = path!.split('/'),
       q = new URLSearchParams(qs);
     const initial = props.initialMedia;
-    const reuse = initial?.title && (!initial.source || initial.source === 'themoviedb')
-      && initial.media_type === p[2] && Number(initial.id) === +p[3]!
-      && (p[2] === 'movie' || mediaDetailSeasons(initial).length > 0);
+    const reuse =
+      initial?.title &&
+      (!initial.source || initial.source === 'themoviedb') &&
+      initial.media_type === p[2] &&
+      Number(initial.id) === +p[3]! &&
+      (p[2] === 'movie' || mediaDetailSeasons(initial).length > 0);
     await pick({ media_type: p[2], id: +p[3]! }, reuse ? initial : undefined);
     if (!editing.value || view !== props.view) return;
     setSeason(
@@ -515,7 +558,12 @@ async function applyView() {
   }
 }
 let mounted = true;
-onUnmounted(() => { mounted = false; ++loadGeneration; });
+onUnmounted(() => {
+  mounted = false;
+  ++subscriptionGeneration;
+  ++calendarGeneration;
+  ++loadingGeneration;
+});
 onMounted(applyView);
 watch(() => props.view, applyView);
 </script>
@@ -736,9 +784,7 @@ watch(() => props.view, applyView);
               <button v-if="s.media.media_type === 'tv'" @click="openSeasons(s)">
                 <AppIcon name="calendar" />季详情
               </button>
-              <button @click="openFiles(s, s.season)">
-                <AppIcon name="download" />文件详情
-              </button>
+              <button @click="openFiles(s, s.season)"><AppIcon name="download" />文件详情</button>
               <button @click="state(s)">
                 <AppIcon :name="s.state === 'paused' ? 'play' : 'pause'" />{{
                   s.state === 'paused' ? '恢复' : '暂停'

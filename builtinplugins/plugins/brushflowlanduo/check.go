@@ -85,14 +85,11 @@ func (p *Core) Check(ctx context.Context, id string, wait bool) error {
 	}
 	return saveErr
 }
-func (p *Core) syncTags(ctx context.Context, t Task, ts, unmanaged *RecordSet, torrents []DownloadState) error {
-	ds, e := p.service(ctx, t)
-	if e != nil {
-		return fmt.Errorf("读取下载器服务失败: %w", e)
-	}
+func (p *Core) syncTags(ctx context.Context, t Task, ds *Downloader, ss []Site, ts, unmanaged *RecordSet, torrents []DownloadState) error {
 	if ds == nil || ds.Kind != "qbittorrent" {
 		return nil
 	}
+	var e error
 	added, removed, reset := []Row{}, []Row{}, []Row{}
 	for _, d := range torrents {
 		hash := torrentHash(d)
@@ -101,10 +98,7 @@ func (p *Core) syncTags(ctx context.Context, t Task, ts, unmanaged *RecordSet, t
 		hasUnique, hasGlobal := contains(tags, t.Tag()), contains(tags, GlobalTag)
 		primary := false
 		if hasGlobal && !exists {
-			site, _, e := p.siteByTorrent(ctx, d)
-			if e != nil {
-				return e
-			}
+			site, _ := p.siteByTorrent(d, ss)
 			if site == t.SiteID() {
 				for _, v := range p.Config().Tasks {
 					if v.SiteID() == site {
@@ -119,10 +113,7 @@ func (p *Core) syncTags(ctx context.Context, t Task, ts, unmanaged *RecordSet, t
 			if !exists {
 				r = unmanaged.Del(hash)
 				if r == nil {
-					r, e = p.convertRecord(ctx, t, d)
-					if e != nil {
-						return e
-					}
+					r = p.convertRecord(t, d, ss)
 				}
 				r["task_id"] = t.ID()
 				r["task_name"] = t.Name()
@@ -171,7 +162,7 @@ func (p *Core) missing(ctx context.Context, t Task, ts *RecordSet, check []strin
 	return p.syncNotice(ctx, t, "【刷流任务状态更新】", "更新为已删除", "下载器中找不到对应种子", removed)
 }
 func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
-	valid, e := p.validateReference(ctx, t, true)
+	valid, ss, e := p.loadReference(ctx, t, true)
 	if e != nil {
 		return fmt.Errorf("校验站点/下载器引用失败: %w", e)
 	}
@@ -219,7 +210,7 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 		r["result"] = "downloader_error"
 		return configError("连接下载器出错: " + e.Error())
 	}
-	if e = p.syncTags(ctx, t, ts, unmanaged, torrents); e != nil {
+	if e = p.syncTags(ctx, t, ds, ss, ts, unmanaged, torrents); e != nil {
 		return fmt.Errorf("同步标签失败: %w", e)
 	}
 	hashes := append([]string{}, ts.Order...)

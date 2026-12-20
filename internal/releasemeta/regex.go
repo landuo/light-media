@@ -7,6 +7,11 @@ import (
 	"light-media/internal/pyregex"
 )
 
+type staticRegexKey struct {
+	pattern    string
+	ignoreCase bool
+}
+
 var staticRegex sync.Map
 
 type configuredPatternKey struct {
@@ -59,10 +64,7 @@ func (c *configuredPatterns) compile(pattern string, ignoreCase bool) (*regexp2.
 }
 
 func expression(pattern string, ignoreCase bool) *regexp2.Regexp {
-	key := pattern
-	if ignoreCase {
-		key = "i:" + pattern
-	}
+	key := staticRegexKey{pattern, ignoreCase}
 	if cached, ok := staticRegex.Load(key); ok {
 		return cached.(*regexp2.Regexp)
 	}

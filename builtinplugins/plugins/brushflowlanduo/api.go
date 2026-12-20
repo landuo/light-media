@@ -316,9 +316,8 @@ func (p *Core) ratio(ctx context.Context, t Task, users map[string]UserData, sit
 	r["updated_at"] = optional(strings.Join(v, " "))
 	return r, nil
 }
-func (p *Core) evaluateRatio(ctx context.Context, t Task) (bool, string, Row, error) {
-	var site *Site
-	if t.B("site_ratio_control") && t.N("site_ratio_target") != 0 {
+func (p *Core) evaluateRatio(ctx context.Context, t Task, site *Site) (bool, string, Row, error) {
+	if site == nil && t.B("site_ratio_control") && t.N("site_ratio_target") != 0 {
 		var err error
 		site, err = p.site(ctx, t)
 		if err != nil {

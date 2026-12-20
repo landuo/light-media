@@ -84,10 +84,26 @@ func (a *App) guardSubscriptionState(ctx context.Context, key string, revision i
 	if a.paused() {
 		return &APIError{"AUTOMATION_PAUSED", "自动化已暂停", 409}
 	}
-	var s Subscription
-	if e := a.Store.Get(ctx, "subscription", key, &s); e != nil {
-		return e
+	// The guard runs before every candidate download and only needs the state
+	// and revision. Decoding the whole subscription (episode lists, dates,
+	// mappings) for that check dominated the search window's Store.Get cost.
+	var raw string
+	if e := a.Store.reader().QueryRowContext(ctx, `SELECT json_extract(payload,'$.state','$.revision') FROM subscribe WHERE uid=?`, key).Scan(&raw); e != nil {
+		return fmt.Errorf("record subscription/%s: %w", key, e)
 	}
+	var pair []json.RawMessage
+	if e := json.Unmarshal([]byte(raw), &pair); e != nil || len(pair) != 2 {
+		return fmt.Errorf("record subscription/%s: invalid state projection", key)
+	}
+	var state string
+	var current int
+	if e := json.Unmarshal(pair[0], &state); e != nil {
+		return fmt.Errorf("record subscription/%s: %w", key, e)
+	}
+	if e := json.Unmarshal(pair[1], &current); e != nil {
+		return fmt.Errorf("record subscription/%s: %w", key, e)
+	}
+	s := Subscription{ID: key, State: state, Revision: current}
 	allowed := a.subscriptionSearchState(ctx, s)
 	if expected != "" {
 		allowed = s.State == expected

@@ -159,6 +159,30 @@ func snapshotPath(name string) (importSnapshot, error) {
 	return snapshot(info)
 }
 
+// scanSnapshotCurrent cheaply confirms that a regular file still has the
+// metadata recorded by the directory walk. It is only a guard against using a
+// stale scan stamp; any mismatch falls back to the fully guarded snapshot.
+func scanSnapshotCurrent(name string, expected importSnapshot) bool {
+	if expected.Directory != "" {
+		return false
+	}
+	info, err := os.Lstat(name)
+	if err != nil {
+		return false
+	}
+	actual, err := snapshot(info)
+	return err == nil && actual == expected
+}
+
+// reusableScanSnapshot returns the walker's snapshot when the path still
+// stats to the same regular file. The guarded snapshot remains the fallback.
+func reusableScanSnapshot(file importScanFile) (importSnapshot, bool) {
+	if file.Snapshot == nil || !scanSnapshotCurrent(file.Path, *file.Snapshot) {
+		return importSnapshot{}, false
+	}
+	return *file.Snapshot, true
+}
+
 func importCopy(ctx context.Context, source io.Reader, target io.Writer, check func() error) (string, error) {
 	hash := sha256.New()
 	buffer := make([]byte, 256<<10)

@@ -162,7 +162,7 @@ func (p *Core) torrentInfo(t DownloadState) Row {
 	}
 	return Row{"hash": hash, "title": title, "seeding_time": seedtime, "ratio": ratio, "uploaded": uploaded, "downloaded": downloaded, "progress": actualProgress, "avg_upspeed": avg, "iatime": iatime, "dltime": unfinishedDownloadSeconds(t), "total_size": total, "add_time": time.Unix(int64(added), 0).In(p.h.Now().Location()).Format("2006-01-02 15:04:05"), "add_on": added, "tags": tags, "tracker": tracker}
 }
-func (p *Core) siteByTorrent(ctx context.Context, t DownloadState) (int, string, error) {
+func (p *Core) siteByTorrent(t DownloadState, sites []Site) (int, string) {
 	trackers := []string{}
 	tracker := text(t.Raw["tracker"])
 	if tracker == "" {
@@ -189,10 +189,6 @@ func (p *Core) siteByTorrent(ctx context.Context, t DownloadState) (int, string,
 			}
 		}
 	}
-	sites, e := p.h.Sites(ctx)
-	if e != nil {
-		return 0, "", e
-	}
 	last := "未知"
 	for _, tr := range trackers {
 		if tr == "" {
@@ -210,20 +206,17 @@ func (p *Core) siteByTorrent(ctx context.Context, t DownloadState) (int, string,
 		}
 		for _, s := range sites {
 			if sourceDomain(s.Domain) == domain {
-				return s.ID, s.Name, nil
+				return s.ID, s.Name
 			}
 		}
 	}
-	return 0, last, nil
+	return 0, last
 }
-func (p *Core) convertRecord(ctx context.Context, t Task, torrent DownloadState) (Row, error) {
+func (p *Core) convertRecord(t Task, torrent DownloadState, sites []Site) Row {
 	info := p.torrentInfo(torrent)
-	site, name, e := p.siteByTorrent(ctx, torrent)
-	if e != nil {
-		return nil, e
-	}
+	site, name := p.siteByTorrent(torrent, sites)
 	r := Row{"task_id": t.ID(), "task_name": t.Name(), "site": site, "site_name": name, "title": fallback(info["title"], ""), "size": fallback(info["total_size"], 0), "pubdate": nil, "description": nil, "imdbid": nil, "page_url": nil, "date_elapsed": nil, "freedate": nil, "uploadvolumefactor": nil, "downloadvolumefactor": nil, "hit_and_run": false, "volume_factor": nil, "freedate_diff": nil, "ratio": info["ratio"], "downloaded": info["downloaded"], "progress": info["progress"], "uploaded": info["uploaded"], "seeding_time": info["seeding_time"], "deleted": false, "time": value(info, "add_on", float64(p.h.Now().UnixNano())/1e9)}
-	return r, nil
+	return r
 }
 func (p *Core) candidateRecord(t Task, s Site, v Row) Row {
 	r := Row{"task_id": t.ID(), "task_name": t.Name(), "site": s.ID, "site_name": s.Name, "ratio": 0, "downloaded": 0, "uploaded": 0, "seeding_time": 0, "deleted": false, "time": float64(p.h.Now().UnixNano()) / 1e9, "add_on": float64(p.h.Now().UnixNano()) / 1e9}

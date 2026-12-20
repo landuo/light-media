@@ -76,7 +76,13 @@ function text(node) {
 
 async function mount(
   t,
-  { view = 'subscriptions', items = [subscription()], editorOnly = false, initialMedia, images = false } = {},
+  {
+    view = 'subscriptions',
+    items = [subscription()],
+    editorOnly = false,
+    initialMedia,
+    images = false,
+  } = {},
 ) {
   const fixture = {
       items,
@@ -105,6 +111,7 @@ async function mount(
   const api = async (path, body, method) => {
     fixture.requests.push({ path, body: body === undefined ? undefined : copy(body), method });
     if (path === '/subscriptions' && body === undefined) return fixture.items;
+    if (path.startsWith('/calendar?')) return { entries: [] };
     if (path === '/catalog/detail?kind=tv&id=42') return copy(media);
     if (path.startsWith('/subscriptions') && body) {
       if (fixture.failSave) throw new Error('订阅保存失败，请稍后重试');
@@ -547,4 +554,22 @@ test('500 subscriptions use bounded lazy-image pages and preserve editing and fi
   app.fixture.items = items.slice(0, 10);
   await app.click('刷新');
   assert.equal(cards().length, 10);
+});
+
+test('calendar month and view navigation keeps the loaded subscription list', async (t) => {
+  const app = await mount(t, { view: 'calendar' });
+  const reads = (prefix) =>
+    app.fixture.requests.filter((request) => request.path.startsWith(prefix));
+  assert.equal(reads('/subscriptions').length, 1);
+  assert.equal(reads('/calendar?').length, 1);
+  await app.click('上一页');
+  assert.equal(reads('/subscriptions').length, 1, 'moving a month must not reload subscriptions');
+  assert.equal(reads('/calendar?').length, 2);
+  await app.click('周');
+  assert.equal(
+    reads('/subscriptions').length,
+    1,
+    'switching the calendar view must not reload subscriptions',
+  );
+  assert.equal(reads('/calendar?').length, 3);
 });

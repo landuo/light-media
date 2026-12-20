@@ -35,7 +35,10 @@ func directoryRuleOwnsFileCached(settings *Settings, rule DirectoryRule, file im
 	// (media_type ""/None/全部), and finally any rule with a library path. Only the
 	// first pass existed here, so a movie that landed under a TV rule reported
 	// "此下载目录未配置启用的整理规则" instead of being organized at all.
-	active := []DirectoryRule{}
+	// One pass keeps the three MoviePilot choices in order without allocating
+	// a slice for every file on every five-minute sweep.
+	var firstExact, firstAgnostic, firstAny string
+	haveAny := false
 	dir := filepath.Dir(file.Path)
 	base := filepath.Base(file.Path)
 	for _, other := range settings.Directories {
@@ -56,25 +59,28 @@ func directoryRuleOwnsFileCached(settings *Settings, rule DirectoryRule, file im
 				cache[key] = shared
 			}
 		}
-		if shared.relevant && within(source, filepath.Join(shared.mapped, base)) {
-			active = append(active, other)
+		if !shared.relevant || !within(source, filepath.Join(shared.mapped, base)) {
+			continue
+		}
+		if !haveAny {
+			firstAny, haveAny = other.ID, true
+		}
+		if kind != "" && firstExact == "" && other.MediaType == kind {
+			firstExact = other.ID
+		}
+		if firstAgnostic == "" && (other.MediaType == "" || other.MediaType == "mixed" || other.MediaType == "None" || other.MediaType == "全部") {
+			firstAgnostic = other.ID
 		}
 	}
-	if len(active) == 0 {
+	if !haveAny {
 		return false
 	}
-	if kind != "" {
-		for _, other := range active {
-			if other.MediaType == kind {
-				return other.ID == rule.ID
-			}
-		}
+	if firstExact != "" {
+		return firstExact == rule.ID
 	}
-	for _, other := range active {
-		if other.MediaType == "" || other.MediaType == "mixed" || other.MediaType == "None" || other.MediaType == "全部" {
-			return other.ID == rule.ID
-		}
+	if firstAgnostic != "" {
+		return firstAgnostic == rule.ID
 	}
 	// Fall through to the first covering rule, like the original's last loop.
-	return active[0].ID == rule.ID
+	return firstAny == rule.ID
 }

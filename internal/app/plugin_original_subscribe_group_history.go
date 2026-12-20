@@ -137,33 +137,28 @@ func (a *App) originalSubscribeGroupDownloadHistory(ctx context.Context, hash st
 }
 
 func (a *App) awaitOriginalSubscribeGroupAcquisition(ctx context.Context, id string) error {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
+	_, err := originalJobWait(ctx, func(ctx context.Context) (string, bool, error) {
 		var kind, state string
 		err := a.Store.DB.QueryRowContext(ctx, `SELECT kind,state FROM jobs WHERE id=?`, id).Scan(&kind, &state)
 		if err != nil {
-			return err
+			return "", false, err
 		}
 		if kind != "subscription" {
-			return acquisitionEvidence()
+			return "", false, acquisitionEvidence()
 		}
 		switch state {
 		case "queued", "running", "retry_wait", "waiting_paused":
 		default:
-			return nil
+			return state, true, nil
 		}
 		runtime := &a.pluginOriginalBackground
 		runtime.mu.Lock()
 		closing := runtime.sourceEventsClosing || runtime.closed
 		runtime.mu.Unlock()
 		if closing {
-			return bad("PLUGIN_CALL_CLOSED", "插件事件已停止")
+			return "", false, bad("PLUGIN_CALL_CLOSED", "插件事件已停止")
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
+		return state, false, nil
+	}, originalJobRetryDelay)
+	return err
 }

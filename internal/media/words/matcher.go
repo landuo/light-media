@@ -27,11 +27,32 @@ type cached struct {
 	re      *regexp2.Regexp
 	err     error
 }
+
+// Prepared titles repeat: one search evaluates and sorts the same release
+// titles, periodic subscription checks see the same listings again, and
+// several sites often return identical names. The rule list is immutable for
+// one Matcher, so a bounded memo removes the repeated regex work without
+// changing results. Limited results are never stored because they depend on
+// the moment of the call and must be retried.
+const (
+	preparedEntries = 2048
+	preparedBytes   = 4 << 20
+)
+
+type preparedEntry struct {
+	key    string
+	result Result
+	bytes  int
+}
+
 type Matcher struct {
-	words []string
-	mu    sync.Mutex
-	cache map[string]*list.Element
-	lru   list.List
+	words         []string
+	mu            sync.Mutex
+	cache         map[string]*list.Element
+	lru           list.List
+	prepared      map[string]*list.Element
+	preparedLRU   list.List
+	preparedBytes int
 }
 type Result struct {
 	Title   string
@@ -90,6 +111,9 @@ func (m *Matcher) Prepare(title string) Result {
 		out.Limited = true
 		return out
 	}
+	if hit, ok := m.preparedResult(title); ok {
+		return hit
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for i, word := range m.words {
 		if i%16 == 0 && time.Now().After(deadline) {
@@ -140,7 +164,55 @@ func (m *Matcher) Prepare(title string) Result {
 			out.Applied = append(out.Applied, i)
 		}
 	}
+	if !out.Limited {
+		m.storePrepared(title, out)
+	}
 	return out
+}
+
+// preparedResult returns a caller-owned copy: callers never share the memo's
+// Applied slice, so a mutation cannot change later results.
+func (m *Matcher) preparedResult(title string) (Result, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	hit := m.prepared[title]
+	if hit == nil {
+		return Result{}, false
+	}
+	m.preparedLRU.MoveToFront(hit)
+	out := hit.Value.(*preparedEntry).result
+	out.Applied = append([]int{}, out.Applied...)
+	return out, true
+}
+
+func (m *Matcher) storePrepared(title string, result Result) {
+	result.Applied = append([]int{}, result.Applied...)
+	entry := &preparedEntry{key: title, result: result, bytes: len(title) + len(result.Title) + len(result.Applied)*8 + 64}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.prepared == nil {
+		m.prepared = map[string]*list.Element{}
+	}
+	if old := m.prepared[title]; old != nil {
+		m.preparedBytes -= old.Value.(*preparedEntry).bytes
+		delete(m.prepared, title)
+		m.preparedLRU.Remove(old)
+	}
+	if entry.bytes > preparedBytes/4 {
+		return
+	}
+	m.prepared[title] = m.preparedLRU.PushFront(entry)
+	m.preparedBytes += entry.bytes
+	for m.preparedBytes > preparedBytes || m.preparedLRU.Len() > preparedEntries {
+		tail := m.preparedLRU.Back()
+		if tail == nil {
+			break
+		}
+		old := tail.Value.(*preparedEntry)
+		m.preparedBytes -= old.bytes
+		delete(m.prepared, old.key)
+		m.preparedLRU.Remove(tail)
+	}
 }
 
 type replacementPart struct {

@@ -2,6 +2,7 @@ package decision
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"light-media/internal/catalog"
@@ -302,6 +303,47 @@ func TestAuthoritativeEpisodeBoundaries(t *testing.T) {
 	target.AiredEpisodes = []int{5, 64, 9999}
 	if d := Evaluate(resource("诛仙 S04E05 1080p"), target, Policy{}); !d.Accepted {
 		t.Fatalf("valid sparse authority rejected: %+v", d)
+	}
+}
+
+func TestPolicyPatternReuseIsConcurrent(t *testing.T) {
+	target := tvTarget(true)
+	item := resource("诛仙 S04E05 1080p")
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Go(func() {
+			policy := Policy{Include: `1080p|2160p|4K`, Exclude: `(?i)CAM|TS|HC`}
+			if i%2 == 0 {
+				policy.Include = `(?i)1080P`
+			}
+			for range 50 {
+				if d := Evaluate(item, target, policy); !d.Accepted {
+					t.Errorf("admitted episode rejected: %+v", d)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	bad := Policy{Include: `(`}
+	if d := Evaluate(item, target, bad); d.Accepted || !hasReason(d, "invalid_include_regex") {
+		t.Fatalf("invalid include accepted: %+v", d)
+	}
+}
+
+func BenchmarkEvaluateLongSeasonFilters(b *testing.B) {
+	target := tvTarget(true)
+	target.KnownEpisodes = nil
+	for i := 1; i <= 350; i++ {
+		target.KnownEpisodes = append(target.KnownEpisodes, i)
+	}
+	target.AiredEpisodes = target.KnownEpisodes
+	item := resource("诛仙 S04E05 1080p")
+	policy := Policy{Include: `1080p|2160p|4K`, Exclude: `(?i)CAM|TS|HC`}
+	b.ReportAllocs()
+	for b.Loop() {
+		if !Evaluate(item, target, policy).Accepted {
+			b.Fatal("expected admitted episode")
+		}
 	}
 }
 

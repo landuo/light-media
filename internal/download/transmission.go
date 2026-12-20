@@ -1,6 +1,7 @@
 package download
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -150,41 +151,183 @@ func legacyArgs(args map[string]any) map[string]any {
 	}
 	return out
 }
+
+var legacyKeyRenames = map[string]string{
+	"torrent-added": "torrent_added", "torrent-duplicate": "torrent_duplicate",
+	"hashString": "hash_string", "totalSize": "total_size", "percentDone": "percent_done",
+	"leftUntilDone": "left_until_done", "uploadRatio": "upload_ratio", "addedDate": "added_date",
+	"rateDownload": "rate_download", "rateUpload": "rate_upload", "downloadDir": "download_dir",
+	"bytesCompleted": "bytes_completed",
+}
+
 func normalizeLegacy(raw map[string]json.RawMessage) map[string]json.RawMessage {
-	// Normalize only known keys recursively, keeping payloads out of errors/logs.
-	var normalize func(any) any
-	keys := map[string]string{"torrent-added": "torrent_added", "torrent-duplicate": "torrent_duplicate", "hashString": "hash_string", "totalSize": "total_size", "percentDone": "percent_done", "leftUntilDone": "left_until_done", "uploadRatio": "upload_ratio", "addedDate": "added_date", "rateDownload": "rate_download", "rateUpload": "rate_upload", "downloadDir": "download_dir", "bytesCompleted": "bytes_completed"}
-	normalize = func(v any) any {
-		switch x := v.(type) {
-		case map[string]any:
-			r := map[string]any{}
-			for k, item := range x {
-				key := k
-				if modern, ok := keys[k]; ok {
-					key = modern
+	// Rename only known keys recursively, keeping payloads out of errors/logs.
+	out := make(map[string]json.RawMessage, len(raw))
+	for k, v := range raw {
+		if modern, ok := legacyKeyRenames[k]; ok {
+			k = modern
+		}
+		out[k] = normalizeLegacyValue(v)
+	}
+	return out
+}
+
+// normalizeLegacyValue rewrites legacy object key names in one pass over the
+// raw JSON. Scalars and unknown values are copied as-is, so large integers keep
+// their exact text and nothing is decoded twice. Invalid input is returned
+// unchanged; callers only pass values already accepted by the JSON decoder.
+func normalizeLegacyValue(raw json.RawMessage) json.RawMessage {
+	value := bytes.TrimSpace(raw)
+	if len(value) == 0 || value[0] != '{' && value[0] != '[' {
+		return raw
+	}
+	var out bytes.Buffer
+	out.Grow(len(value) + 64)
+	end, ok := rewriteLegacyJSON(&out, value, 0)
+	if !ok || len(bytes.TrimSpace(value[end:])) != 0 {
+		return raw
+	}
+	return out.Bytes()
+}
+
+func rewriteLegacyJSON(dst *bytes.Buffer, src []byte, i int) (int, bool) {
+	i = skipJSONSpace(src, i)
+	if i >= len(src) {
+		return i, false
+	}
+	switch src[i] {
+	case '{':
+		dst.WriteByte('{')
+		i++
+		first := true
+		for {
+			i = skipJSONSpace(src, i)
+			if i >= len(src) {
+				return i, false
+			}
+			if src[i] == '}' {
+				dst.WriteByte('}')
+				return i + 1, true
+			}
+			if !first {
+				if src[i] != ',' {
+					return i, false
 				}
-				r[key] = normalize(item)
+				dst.WriteByte(',')
+				i = skipJSONSpace(src, i+1)
+				if i >= len(src) {
+					return i, false
+				}
 			}
-			return r
-		case []any:
-			r := make([]any, len(x))
-			for i, item := range x {
-				r[i] = normalize(item)
+			first = false
+			keyStart := i
+			keyEnd, ok := scanJSONString(src, i)
+			if !ok {
+				return i, false
 			}
-			return r
-		default:
-			return v
+			key := src[keyStart+1 : keyEnd-1]
+			if bytes.IndexByte(key, '\\') >= 0 {
+				var decoded string
+				if json.Unmarshal(src[keyStart:keyEnd], &decoded) == nil {
+					key = []byte(decoded)
+				}
+			}
+			if modern, ok := legacyKeyRenames[string(key)]; ok {
+				dst.WriteByte('"')
+				dst.WriteString(modern)
+				dst.WriteByte('"')
+			} else {
+				dst.Write(src[keyStart:keyEnd])
+			}
+			i = skipJSONSpace(src, keyEnd)
+			if i >= len(src) || src[i] != ':' {
+				return i, false
+			}
+			dst.WriteByte(':')
+			i, ok = rewriteLegacyJSON(dst, src, i+1)
+			if !ok {
+				return i, false
+			}
+			i = skipJSONSpace(src, i)
+			if i >= len(src) {
+				return i, false
+			}
+		}
+	case '[':
+		dst.WriteByte('[')
+		i++
+		first := true
+		for {
+			i = skipJSONSpace(src, i)
+			if i >= len(src) {
+				return i, false
+			}
+			if src[i] == ']' {
+				dst.WriteByte(']')
+				return i + 1, true
+			}
+			if !first {
+				if src[i] != ',' {
+					return i, false
+				}
+				dst.WriteByte(',')
+				i++
+			}
+			first = false
+			var ok bool
+			i, ok = rewriteLegacyJSON(dst, src, i)
+			if !ok {
+				return i, false
+			}
+			i = skipJSONSpace(src, i)
+			if i >= len(src) {
+				return i, false
+			}
+		}
+	case '"':
+		end, ok := scanJSONString(src, i)
+		if !ok {
+			return i, false
+		}
+		dst.Write(src[i:end])
+		return end, true
+	default:
+		start := i
+		for i < len(src) && !isJSONSpace(src[i]) && src[i] != ',' && src[i] != ']' && src[i] != '}' {
+			i++
+		}
+		if i == start {
+			return i, false
+		}
+		dst.Write(src[start:i])
+		return i, true
+	}
+}
+
+func scanJSONString(src []byte, i int) (int, bool) {
+	if i >= len(src) || src[i] != '"' {
+		return i, false
+	}
+	for j := i + 1; j < len(src); j++ {
+		switch src[j] {
+		case '\\':
+			j++
+		case '"':
+			return j + 1, true
 		}
 	}
-	b, _ := json.Marshal(raw)
-	var values any
-	d := json.NewDecoder(strings.NewReader(string(b)))
-	d.UseNumber()
-	_ = d.Decode(&values)
-	b, _ = json.Marshal(normalize(values))
-	var out map[string]json.RawMessage
-	_ = json.Unmarshal(b, &out)
-	return out
+	return len(src), false
+}
+
+func skipJSONSpace(src []byte, i int) int {
+	for i < len(src) && isJSONSpace(src[i]) {
+		i++
+	}
+	return i
+}
+
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 type trTask struct {

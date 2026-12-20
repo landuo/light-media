@@ -155,6 +155,19 @@ func statsText(s string, limit int) string {
 
 var statsSize = regexp.MustCompile(`(?i)^([0-9][0-9,.]*)\s*([KMGTPE]?)(I?)B$`)
 
+var (
+	statsUploadedPattern     = regexp.MustCompile(`(?i)(?:^|[^总總\pL])(?:上传量?|上傳量?|Uploaded)\s*[:：]?\s*([\d,.]+\s*[KMGTPE]?I?B)\b`)
+	statsDownloadedPattern   = regexp.MustCompile(`(?i)(?:^|[^总總\pL])(?:下载量?|下載量?|Downloaded)\s*[:：]?\s*([\d,.]+\s*[KMGTPE]?I?B)\b`)
+	statsSeedingBytesPattern = regexp.MustCompile(`(?i)(?:^|[^总總\pL])(?:总做种体积|總做種體積|做种体积|做種體積|Seeding size)\s*[:：]?\s*([\d,.]+\s*[KMGTPE]?I?B)\b`)
+	statsSeedingPattern      = regexp.MustCompile(`(?i)(?:总做种数|總做種數|做种中|做種中|Torrents seeding)\s*[:：]?\s*([\d,]+)\b`)
+	statsLeechingPattern     = regexp.MustCompile(`(?i)(?:下载中|下載中|Torrents leeching)\s*[:：]?\s*([\d,]+)\b`)
+	statsRatioPattern        = regexp.MustCompile(`(?i)(?:分享率|Ratio)\s*[:：]?\s*([\d,.]+|∞|Inf(?:inity)?)`)
+	statsBonusNumberPattern  = regexp.MustCompile(`[\d][\d,.]*`)
+	statsBonusPattern        = regexp.MustCompile(`(?:魔力值?|积分|積分|Bonus)\s*[:：]?\s*([\d,.]+)`)
+	statsTrafficPattern      = regexp.MustCompile(`(?i)[\d,.]+\s*[KMGTPE]?I?B`)
+	statsSeedingAjaxPattern  = regexp.MustCompile(`getusertorrentlistajax\(\s*'([0-9a-fA-F-]+)'`)
+)
+
 func statsBytes(s string) (*int64, bool) {
 	m := statsSize.FindStringSubmatch(strings.TrimSpace(s))
 	if m == nil {
@@ -196,15 +209,15 @@ func statsInt(s string) (*int64, bool) {
 func parseUserHTML(s *UserStats, doc *html.Node, source string) {
 	t := statsPageText(doc)
 	for _, x := range []struct {
-		key, label string
-		value      **int64
+		key     string
+		pattern *regexp.Regexp
+		value   **int64
 	}{
-		{"uploaded", `(?:上传量?|上傳量?|Uploaded)`, &s.Uploaded},
-		{"downloaded", `(?:下载量?|下載量?|Downloaded)`, &s.Downloaded},
-		{"seeding_bytes", `(?:总做种体积|總做種體積|做种体积|做種體積|Seeding size)`, &s.SeedingBytes},
+		{"uploaded", statsUploadedPattern, &s.Uploaded},
+		{"downloaded", statsDownloadedPattern, &s.Downloaded},
+		{"seeding_bytes", statsSeedingBytesPattern, &s.SeedingBytes},
 	} {
-		r := regexp.MustCompile(`(?i)(?:^|[^总總\pL])` + x.label + `\s*[:：]?\s*([\d,.]+\s*[KMGTPE]?I?B)\b`)
-		if m := r.FindStringSubmatch(t); m != nil {
+		if m := x.pattern.FindStringSubmatch(t); m != nil {
 			if n, ok := statsBytes(m[1]); ok {
 				*x.value = n
 				s.Sources[x.key] = source + ":label"
@@ -212,20 +225,21 @@ func parseUserHTML(s *UserStats, doc *html.Node, source string) {
 		}
 	}
 	for _, x := range []struct {
-		key, label string
-		value      **int64
+		key     string
+		pattern *regexp.Regexp
+		value   **int64
 	}{
-		{"seeding", `(?:总做种数|總做種數|做种中|做種中|Torrents seeding)`, &s.Seeding},
-		{"leeching", `(?:下载中|下載中|Torrents leeching)`, &s.Leeching},
+		{"seeding", statsSeedingPattern, &s.Seeding},
+		{"leeching", statsLeechingPattern, &s.Leeching},
 	} {
-		if m := regexp.MustCompile(`(?i)` + x.label + `\s*[:：]?\s*([\d,]+)\b`).FindStringSubmatch(t); m != nil {
+		if m := x.pattern.FindStringSubmatch(t); m != nil {
 			if n, ok := statsInt(m[1]); ok {
 				*x.value = n
 				s.Sources[x.key] = source + ":label"
 			}
 		}
 	}
-	if m := regexp.MustCompile(`(?i)(?:分享率|Ratio)\s*[:：]?\s*([\d,.]+|∞|Inf(?:inity)?)`).FindStringSubmatch(t); m != nil {
+	if m := statsRatioPattern.FindStringSubmatch(t); m != nil {
 		if n, ok := statsFloat(m[1]); ok {
 			s.Ratio, s.RatioInfinite = n, false
 		} else {
@@ -236,7 +250,7 @@ func parseUserHTML(s *UserStats, doc *html.Node, source string) {
 	for _, a := range find(doc, func(n *html.Node) bool { return n.Data == "a" }) {
 		u, e := url.Parse(attribute(a, "href"))
 		if e == nil && path.Base(u.Path) == "mybonus.php" {
-			if m := regexp.MustCompile(`[\d][\d,.]*`).FindString(text(a)); m != "" {
+			if m := statsBonusNumberPattern.FindString(text(a)); m != "" {
 				if n, ok := statsFloat(m); ok {
 					s.Bonus = n
 					s.Sources["bonus"] = source + ":mybonus link"
@@ -245,7 +259,7 @@ func parseUserHTML(s *UserStats, doc *html.Node, source string) {
 		}
 	}
 	if s.Bonus == nil {
-		if m := regexp.MustCompile(`(?:魔力值?|积分|積分|Bonus)\s*[:：]?\s*([\d,.]+)`).FindStringSubmatch(t); m != nil {
+		if m := statsBonusPattern.FindStringSubmatch(t); m != nil {
 			if n, ok := statsFloat(m[1]); ok {
 				s.Bonus = n
 				s.Sources["bonus"] = source + ":label"
@@ -347,7 +361,7 @@ func parseHhanPanel(s *UserStats, doc *html.Node, source string) {
 		if cell == nil {
 			continue
 		}
-		value := regexp.MustCompile(`(?i)[\d,.]+\s*[KMGTPE]?I?B`).FindString(text(cell))
+		value := statsTrafficPattern.FindString(text(cell))
 		if n, ok := statsBytes(value); ok {
 			*field.dst = n
 			s.Sources[field.key] = source + ":user-info-panel native field"
@@ -560,7 +574,7 @@ func (c *Client) nexusSeedingStats(ctx context.Context, s *UserStats, profile *h
 	for _, a := range find(profile, func(n *html.Node) bool { return n.Data == "a" }) {
 		href := attribute(a, "href")
 		if csrf != "" && strings.Contains(href, "getusertorrentlistajax") && strings.Contains(href, "seeding") {
-			match := regexp.MustCompile(`getusertorrentlistajax\(\s*'([0-9a-fA-F-]+)'`).FindStringSubmatch(href)
+			match := statsSeedingAjaxPattern.FindStringSubmatch(href)
 			if match != nil && match[1] == s.UserID {
 				u = c.endpoint("ajax_getusertorrentlist.php")
 				firstBody = []byte(url.Values{userKey: {s.UserID}, "type": {"seeding"}, "csrf": {csrf}}.Encode())

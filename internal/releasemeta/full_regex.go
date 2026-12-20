@@ -57,6 +57,8 @@ func fullPattern(p, mode string) string {
 	switch mode {
 	case "legacy":
 		return expandSourceClasses(p, legacyAnimeDecimalClass, legacyAnimeWhitespaceClass, fullLegacyWord)
+	case "legacy_anime":
+		return legacyAnimeExpand(p)
 	case "legacy_metabase":
 		return expandSourceClasses(p, fullLegacyMetaDigits, fullLegacyMetaSpace, fullLegacyWord)
 	default:

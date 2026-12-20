@@ -270,7 +270,7 @@ func (p *Core) bandwidthCondition(ctx context.Context, t Task) (bool, string, er
 	return true, "", nil
 }
 func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
-	valid, e := p.validateReference(ctx, t, true)
+	valid, sites, e := p.loadReference(ctx, t, true)
 	if e != nil {
 		return e
 	}
@@ -291,15 +291,12 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 		reason(r, "不在开启时间段", 1)
 		return nil
 	}
-	s, e := p.site(ctx, t)
-	if e != nil {
-		return e
-	}
+	s := taskSite(sites, t)
 	if s == nil {
 		r["result"] = "site_missing"
 		return nil
 	}
-	passed, why, ratio, e := p.evaluateRatio(ctx, t)
+	passed, why, ratio, e := p.evaluateRatio(ctx, t, s)
 	if e != nil {
 		return e
 	}

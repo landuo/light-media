@@ -37,7 +37,7 @@ const title = ref(source.value.title);
 const definition = computed<RecommendSource>(() => ({ ...source.value, category: '' }));
 const feed = reactive(createExploreFeed());
 const activated = ref(true),
-  scrollY = ref(0);
+  showScrollTop = ref(false);
 const visible = computed(() => props.active && activated.value);
 let wasDeactivated = false,
   lastScroll = 0,
@@ -81,7 +81,12 @@ async function loadTitle() {
   }
 }
 function onScroll() {
-  if (visible.value) scrollY.value = window.scrollY;
+  if (!visible.value) return;
+  lastScroll = window.scrollY;
+  // The button only depends on crossing 200px. Updating a boolean instead of
+  // storing every offset keeps scrolling from re-rendering the loaded cards.
+  const next = lastScroll > 200;
+  if (showScrollTop.value !== next) showScrollTop.value = next;
 }
 function scrollToTop() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -90,7 +95,6 @@ watch(
   () => source.value.id,
   () => {
     resetExploreFeed(feed);
-    lastScroll = 0;
     void loadTitle();
   },
 );
@@ -104,7 +108,6 @@ onActivated(() => {
   if (wasDeactivated) void nextTick(() => window.scrollTo({ top: lastScroll, behavior: 'auto' }));
 });
 onDeactivated(() => {
-  lastScroll = scrollY.value;
   wasDeactivated = true;
   activated.value = false;
 });
@@ -148,7 +151,7 @@ onUnmounted(() => {
     </VInfiniteScroll>
     <Teleport to="body"
       ><button
-        v-if="visible && scrollY > 200 && display.smAndUp.value"
+        v-if="visible && showScrollTop && display.smAndUp.value"
         class="browse-scroll-top"
         aria-label="返回顶部"
         @click="scrollToTop"

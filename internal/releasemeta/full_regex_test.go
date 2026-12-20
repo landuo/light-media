@@ -28,6 +28,33 @@ func TestPreparedSourceUnicodeCaptures(t *testing.T) {
 	}
 }
 
+func TestStaticRegexKeepsIgnoreCaseDistinct(t *testing.T) {
+	folded := expression(`abc`, true)
+	literal := expression(`i:abc`, false)
+	if ok, err := folded.MatchString("ABC"); err != nil || !ok {
+		t.Fatalf("ignore-case pattern did not match: ok=%t err=%v", ok, err)
+	}
+	if ok, err := literal.MatchString("I:ABC"); err != nil || ok {
+		t.Fatalf("literal pattern matched case-insensitively: ok=%t err=%v", ok, err)
+	}
+	if ok, err := literal.MatchString("i:abc"); err != nil || !ok {
+		t.Fatalf("literal pattern did not match itself: ok=%t err=%v", ok, err)
+	}
+}
+
+func TestLegacyAnimePatternMatchesExpandedClasses(t *testing.T) {
+	for _, tc := range []struct{ pattern, want string }{
+		{`\d+`, legacyAnimeDecimalClass + `+`},
+		{`[\d]`, `[` + legacyAnimeDecimalClass[1:len(legacyAnimeDecimalClass)-1] + `]`},
+		{`\s`, legacyAnimeWhitespaceClass},
+		{`\.`, `\.`},
+	} {
+		if got := legacyAnimePattern(tc.pattern); got != tc.want {
+			t.Errorf("legacyAnimePattern(%q) = %q, want %q", tc.pattern, got, tc.want)
+		}
+	}
+}
+
 // Each iteration parses the same two ordinary (non-anime) release titles.
 func BenchmarkFullRegexOrdinaryTitles(b *testing.B) {
 	for _, mode := range []string{"rust", "legacy"} {

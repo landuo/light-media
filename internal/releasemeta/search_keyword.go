@@ -13,6 +13,8 @@ import (
 	"light-media/internal/releasemeta/legacyanime"
 )
 
+var latinWordPattern = regexp.MustCompile(`[a-zA-Z]+`)
+
 type SearchKeyword struct {
 	Present                      bool
 	Type, Keyword, Year, Content string
@@ -81,7 +83,7 @@ func IsSourceMediaTitle(text string) bool {
 	if text == "" {
 		return false
 	}
-	words := len(regexp.MustCompile(`[a-zA-Z]+`).FindAllString(text, -1))
+	words := len(latinWordPattern.FindAllString(text, -1))
 	for _, r := range text {
 		if r >= '\u4e00' && r <= '\u9fa5' {
 			words++

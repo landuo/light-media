@@ -379,12 +379,16 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 			key := directoryFileID(rule.ID, file.Path)
 			existing, seen := allObserved[file.Path]
 			if !seen || existing.State == directoryInspectionPending {
-				stamp, snapshotErr := snapshotTransferPath(file.Path)
-				if snapshotErr != nil {
-					if err := inspectFailed(file.Path, snapshotErr); err != nil {
-						return err
+				stamp, ok := reusableScanSnapshot(file)
+				if !ok {
+					var snapshotErr error
+					stamp, snapshotErr = snapshotTransferPath(file.Path)
+					if snapshotErr != nil {
+						if err := inspectFailed(file.Path, snapshotErr); err != nil {
+							return err
+						}
+						continue
 					}
-					continue
 				}
 				baseline := DirectoryObservedFile{ID: key, DirectoryID: rule.ID, Path: file.Path, State: "baseline", Reason: "由列表中更靠前的目录规则处理", Snapshot: stamp, StableSince: time.Now().UnixNano(), RuleFingerprint: fingerprint, LastSeen: now()}
 				if err := storeObservation(key, baseline); err != nil {
@@ -399,11 +403,15 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 		if a.paused() {
 			return bad("AUTOMATION_PAUSED", "自动化已暂停")
 		}
-		stamp, e := snapshotTransferPath(file.Path)
-		if e != nil {
+		stamp, ok := reusableScanSnapshot(file)
+		var snapshotErr error
+		if !ok {
+			stamp, snapshotErr = snapshotTransferPath(file.Path)
+		}
+		if snapshotErr != nil {
 			// A path may move between enumeration and inspection.
-			if e = inspectFailed(file.Path, e); e != nil {
-				return e
+			if snapshotErr = inspectFailed(file.Path, snapshotErr); snapshotErr != nil {
+				return snapshotErr
 			}
 			continue
 		}
