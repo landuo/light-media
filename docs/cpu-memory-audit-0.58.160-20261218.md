@@ -90,7 +90,7 @@
 
 - `subscriptionScheduler` 的 tick 从 15 秒放宽到 30 秒（`next_check` 为分钟级），全量读取 subscribe / JSON 解析次数减半；`dueSubscriptionChecks` 的准入窗口和原有边界测试不变。
 
-### 验证（本地、未部署）
+### 验证（本地 + 生产 0.58.167）
 
 - 新增行为测试：
   - `internal/app/job_index_trust_test.go`（12 个）：可信索引不查表、外部连接插入、加载失败兜底、探测失败保留信任、增量刷新与未提交 enqueue、暂停恢复、import 到期堆、organize 提升与订阅确认后的可信领取、30 秒订阅 tick。
@@ -104,7 +104,24 @@
   - `go vet ./internal/app ./builtinplugins/plugins/brushflowlanduo/...` 通过；
   - `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath ./cmd/server` 通过。
 - `BenchmarkSubscriptionIdlePoll`（fixtures）：单次空载轮询约 10.3 ms、1.22 MB 临时分配、6025 allocs；30 秒 tick 相比 15 秒使这部分频率减半（约 2 次/分钟）。
-- 本轮**未做**生产部署和 5 分钟生产 pprof 对比：fnos-cli 的 NAS 刷新令牌已失效（`invalid refresh token`），且没有在未获确认前改写生产二进制/容器。部署新构建后可用之前的方式对 `claimJob`、`pollDownloads`、`CheckPromotion`、`inspectDirectoryFiles` 做同窗口采样；本地行为测试已证明可信空闲领取不再执行领取 SQL、空载下载轮询不再解码无关历史、促销时钟在缓存有效期内不再读取 records。
+- 本轮已完成推送与生产部署；部署记录另见 [cpu-opt-0.58.167-20261220.json](<cpu-opt-0.58.167-20261220.json>)。
+
+### 生产部署与 5 分钟 pprof（2026-12-20）
+
+- 代码提交 `977d3dfd` 已 fast-forward 到 `main` 并推送 `origin/main`（`f31668f6..977d3dfd main -> main`），随后部署记录提交再推送。
+- 版本 `0.58.166` → `0.58.167`，build `nas-manual-977d3dfd`；Linux arm64 二进制 SHA-256 `95176de5f9b2521c8fdb6fcccc7e3cc55ca9867e5d026db1d55ad6beecfdbde1`。compose 仅把镜像 bind 从 `light-media-server-0.58.166` 改为 `light-media-server-0.58.167`；备份 `deployment-backups/compose.yaml.before-cpu-opt-0.58.167`。
+- 部署后 `/healthz`：`status=ok`、`version=0.58.167`、`build=nas-manual-977d3dfd`、`automation=running`、`plugins_loaded=19`、`plugins_enabled=15`；首页 200，标题「光影 · Light Media」。旧 `0.58.166` 二进制保留用于回滚。
+- 临时在数据目录写入 `debug.addr=127.0.0.1:6060`，仅监听回环，采集 300 秒 CPU profile（`2026-12-20T09:44:46Z..09:49:47Z`，即北京时间 17:44:46–17:49:47）；采集后删除 `debug.addr` 并重启，确认 6060 无监听、`debug.addr` 不存在，最终服务于 09:50:48Z 就绪。
+- profile 总计 15.00s 样本（5 分钟平均 5.00%）。窗口内有活跃订阅搜索（`searchSites` 4.59s、30.60%）和一次真实 BrushFlow `Check`，不是空载窗口；因此不与审查时的空载 4.76s（1.59%）做直接百分比相加比较，按符号绝对开销/构成判断：
+
+| 符号 | 5 分钟 profile（0.58.167） | 审查前空载记录 | 说明 |
+| --- | --- | --- | --- |
+| `claimJob` / `claimImportJob` | 未出现在 profile；低于 0.07s 丢弃阈值 | 约 26%（约 1.24s/5min） | `jobWorker` 累计 2.03s 中 1.98s 为 `checkSubscription` 实际执行；未观察到空闲领取 SQL 开销 |
+| `pollDownloads`（含 `pollDownloaderInstance`） | 0.18s，1.20%（实例轮询 0.14s） | 约 18%（约 0.86s/5min） | 活跃窗口下仍从约 0.86s 降到 0.18s |
+| `CheckPromotion` | 1.08s，7.20%；其中真实 `Check` 0.93s、records 读取 0.15s（1.0%） | 约 15%（约 0.71s/5min） | 重启后内存缓存为空，窗口内执行了一次真实检查；纯促销时钟/记录读取仅 0.15s，未见每分钟重复读取累计 |
+| `inspectDirectoryFiles` | 1.54s，10.27% | 上轮已优化，本轮未改 | 四项中当前剩余最大项，可作为下一轮候选 |
+
+- 生产日志复查：最终启动后未出现本轮相关的 `index_load_failed`、`monitor_failed`、`poll_failed`、panic 或任务队列错误；仅有站点搜索的外部 5xx/结构变化告警与既有插件命令菜单告警。完整日志与 profile 证据在 `work/deploy-cpu-opt-20261220/`。
 
 ### 已知边界
 
@@ -113,3 +130,4 @@
 - 任意下载器只要还有 imported intent，就仍是 `pollDownloads` 的候选，会保持每 30 秒一次 `List`；这是保留 TransferChain 全历史命中兜底的代价，稳定状态下只省去无关 intent 的解码。
 - 被准入冲突阻塞的 queued import 仍可能按既有的每秒唤醒节奏反复做 SQL 准入（本轮未改）。
 - 促销 records 若被插件 API 之外直接改写，缓存最多延迟 15 分钟；任务编辑、启停、清空、Brush 与全局删种已覆盖。
+- `promotion_next_at` 是进程内 Runtime 缓存，重启后首个分钟 tick 会重新读取一次 records；若已有记录到达下次检查/到期 margin 则立即执行一次真实 Check，之后恢复缓存节流。
