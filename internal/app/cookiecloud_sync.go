@@ -396,16 +396,15 @@ func (a *App) scheduleCookieCloudSync(ctx context.Context, at time.Time) error {
 		return err
 	}
 	defer tx.Rollback()
-	var raw []byte
+	raw, found, err := loadSchedulerClock(ctx, tx, "cookiecloud_clock")
+	if err != nil {
+		return err
+	}
 	var clock struct {
 		Interval int       `json:"interval"`
 		Next     time.Time `json:"next"`
 	}
-	err = tx.QueryRowContext(ctx, `SELECT payload FROM scheduler_state WHERE id='main'`).Scan(&raw)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err == nil && json.Unmarshal(raw, &clock) != nil {
+	if found && json.Unmarshal(raw, &clock) != nil {
 		return bad("COOKIECLOUD_CLOCK_CORRUPT", "CookieCloud同步时间无法读取")
 	}
 	previous := clock
@@ -425,7 +424,7 @@ func (a *App) scheduleCookieCloudSync(ctx context.Context, at time.Time) error {
 	if clock == previous {
 		return tx.Commit()
 	}
-	if err = txPut(ctx, tx, "cookiecloud_clock", "main", clock); err != nil {
+	if err = putSchedulerClock(ctx, tx, "cookiecloud_clock", clock); err != nil {
 		return err
 	}
 	return tx.Commit()

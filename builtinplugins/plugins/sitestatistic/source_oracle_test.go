@@ -139,11 +139,8 @@ func TestActualImagePython312StatisticsOracle(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				if mode == "today" {
-					// Today's chart intentionally diverges: only adjacent calendar
-					// days may be subtracted. Covered by TestTodayIncrementRequiresAdjacentDay.
-					continue
-				}
+				// Charts are stripped by the helper; today's series and labels are
+				// covered directly by selection_test.go against source semantics.
 				sameSourceJSONWithoutCharts(t, "dashboard."+mode, map[string]any{"cols": map[string]int{"cols": 12}, "attrs": map[string]any{}, "elements": []Node{{"component": "VRow", "content": elements}}}, want)
 			}
 			notice, e := BuildNotification(selected, c.Mode, "2026-10-16")
