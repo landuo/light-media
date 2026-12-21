@@ -61,7 +61,7 @@ func TestOriginalSiteCacheDomainAndClearFixedSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			if sample.Fail != nil {
-				if _, err := a.Store.DB.Exec(`CREATE TRIGGER owned_clear_failure BEFORE DELETE ON site_state WHEN OLD.record_kind='site_cooldown' AND OLD.id='cache-foobar' BEGIN SELECT RAISE(ABORT,'owned second cache failure'); END`); err != nil {
+				if _, err := a.Store.DB.Exec(`CREATE TRIGGER owned_clear_failure BEFORE DELETE ON site_cooldown WHEN OLD.id='cache-foobar' BEGIN SELECT RAISE(ABORT,'owned second cache failure'); END`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -78,7 +78,7 @@ func TestOriginalSiteCacheDomainAndClearFixedSource(t *testing.T) {
 					}
 				}
 				var count int
-				if err := a.Store.DB.QueryRow(`SELECT count(*) FROM site_state WHERE id=?`, id).Scan(&count); err != nil || count != want {
+				if err := a.Store.DB.QueryRow(`SELECT count(*) FROM site_cooldown WHERE id=?`, id).Scan(&count); err != nil || count != want {
 					t.Fatal("source prefix/partial commit cache effect", id, count, want, err)
 				}
 			}

@@ -195,7 +195,7 @@ func TestTransferHistoryDeletionHonorsIndependentFileChoices(t *testing.T) {
 	}
 }
 
-func TestTransferHistoryDeletionKeepsChangedSourceAfterDeletingTarget(t *testing.T) {
+func TestTransferHistoryDeletionRejectsChangedSourceBeforeDeletingTarget(t *testing.T) {
 	a, item := historyRemovalFixture(t)
 	if err := os.Remove(item.Source); err != nil {
 		t.Fatal(err)
@@ -208,8 +208,8 @@ func TestTransferHistoryDeletionKeepsChangedSourceAfterDeletingTarget(t *testing
 	if got, err := os.ReadFile(item.Source); err != nil || string(got) != replacement {
 		t.Fatalf("replacement source was changed: %v", err)
 	}
-	if _, err := os.Stat(item.Target); !os.IsNotExist(err) {
-		t.Fatalf("destination should already have been removed: %v", err)
+	if _, err := os.Stat(item.Target); err != nil {
+		t.Fatalf("rejected source check must retain destination: %v", err)
 	}
 	if _, err := a.transferHistoryItem(t.Context(), item.ID); err != nil {
 		t.Fatalf("failed source deletion must retain history: %v", err)
