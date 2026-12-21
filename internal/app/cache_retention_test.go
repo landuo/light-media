@@ -99,3 +99,48 @@ func TestCacheEntryRetentionDeletesInBoundedBatches(t *testing.T) {
 		t.Fatalf("old cache rows left = %d, %v", left, err)
 	}
 }
+
+func TestDownloadPreviewRetentionKeepsLiveReferencedAndUnconfirmed(t *testing.T) {
+	a := newTestApp(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	old := now.Add(-time.Hour).Format(time.RFC3339Nano)
+	live := now.Add(10 * time.Minute).Format(time.RFC3339Nano)
+	reviewOld := now.Add(-downloadReviewRetention - time.Hour).Format(time.RFC3339Nano)
+	put := func(kind, id string, value map[string]any) {
+		t.Helper()
+		if err := a.Store.Put(ctx, kind, id, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("download_preview", "preview_live", map[string]any{"expires_at": live})
+	put("download_preview", "preview_expired", map[string]any{"expires_at": old})
+	put("download_preview", "preview_referenced", map[string]any{"expires_at": old})
+	put("intent", "intent_referenced", map[string]any{"preview_id": "preview_referenced"})
+	put("download_review", "plan_unconfirmed", map[string]any{"intent_id": "intent_unconfirmed", "confirmed": false, "expires_at": old})
+	put("download_review", "plan_confirmed", map[string]any{"intent_id": "intent_confirmed", "confirmed": true, "expires_at": reviewOld})
+	put("download_review", "plan_active", map[string]any{"intent_id": "intent_active", "confirmed": true, "expires_at": reviewOld})
+	put("intent", "intent_active", map[string]any{"import_plan_id": "plan_active", "state": "downloaded"})
+
+	if err := cleanupDownloadPreviews(ctx, a.Store.DB, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []struct{ kind, id string }{
+		{"download_preview", "preview_live"},
+		{"download_preview", "preview_referenced"},
+		{"download_review", "plan_unconfirmed"},
+		{"download_review", "plan_active"},
+	} {
+		if err := a.Store.Get(ctx, kept.kind, kept.id, &map[string]any{}); err != nil {
+			t.Fatalf("retention removed %s/%s: %v", kept.kind, kept.id, err)
+		}
+	}
+	for _, gone := range []struct{ kind, id string }{
+		{"download_preview", "preview_expired"},
+		{"download_review", "plan_confirmed"},
+	} {
+		if err := a.Store.Get(ctx, gone.kind, gone.id, &map[string]any{}); err == nil {
+			t.Fatalf("expired unreferenced %s/%s survived cleanup", gone.kind, gone.id)
+		}
+	}
+}

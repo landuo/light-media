@@ -14,6 +14,11 @@ const media = ref<any>(null),
   loading = ref(true),
   error = ref('');
 const actions = ref<InstanceType<typeof ExploreActions>>();
+function detailResult(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('影视详情返回格式无效，请重试');
+  return value as Record<string, any>;
+}
 async function load() {
   loading.value = true;
   error.value = '';
@@ -21,16 +26,14 @@ async function load() {
     const query = new URLSearchParams({ source: source!, kind: kind!, source_id: sourceId! });
     if (title != null) query.set('title', title);
     if (year != null) query.set('year', year);
-    media.value =
-      source === 'themoviedb'
-        ? {
-            ...(await api(
-              '/catalog/detail?' + new URLSearchParams({ kind: kind!, id: sourceId! }),
-            )),
-            source,
-            source_id: sourceId,
-          }
-        : await api('/catalog/explore/detail?' + query);
+    if (source === 'themoviedb') {
+      const detail = detailResult(
+        await api('/catalog/detail?' + new URLSearchParams({ kind: kind!, id: sourceId! })),
+      );
+      media.value = { ...detail, source, source_id: sourceId };
+    } else {
+      media.value = detailResult(await api('/catalog/explore/detail?' + query));
+    }
   } catch (e) {
     error.value = errorText(e);
   } finally {

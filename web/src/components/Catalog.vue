@@ -138,6 +138,16 @@ async function loadSeason() {
     if (generation === seasonSeq) seasonLoading.value = false;
   }
 }
+function previousPage() {
+  if (loading.value || page.value <= 1) return;
+  page.value--;
+  return load();
+}
+function nextPage() {
+  if (loading.value || !hasMore.value) return;
+  page.value++;
+  return load();
+}
 function change() {
   ++loadSeq;
   page.value = 0;
@@ -284,24 +294,9 @@ onUnmounted(() => {
         </p>
       </div>
       <div class="pagination" v-if="total > 1 || hasMore">
-        <button
-          :disabled="page <= 1"
-          @click="
-            page--;
-            load();
-          "
-        >
-          上一页</button
+        <button :disabled="loading || page <= 1" @click="previousPage">上一页</button
         ><span>{{ page }} / {{ total }}</span
-        ><button
-          :disabled="!hasMore"
-          @click="
-            page++;
-            load();
-          "
-        >
-          下一页
-        </button>
+        ><button :disabled="loading || !hasMore" @click="nextPage">下一页</button>
       </div></template
     ></template
   >
@@ -379,7 +374,16 @@ onUnmounted(() => {
           ]"
         />
       </div>
-      <MediaCards :items="filteredCredits.slice(0, creditsLimit)" />
+      <MediaCards v-if="filteredCredits.length" :items="filteredCredits.slice(0, creditsLimit)" />
+      <div v-else class="empty-state">
+        <span>⌕</span>
+        <h3>{{ credits.length ? '没有符合条件的作品' : '暂无出演作品' }}</h3>
+        <p>
+          {{
+            credits.length ? '切换作品类型可查看其他记录。' : '该演员暂无可显示的电影或剧集记录。'
+          }}
+        </p>
+      </div>
       <div class="pagination" v-if="filteredCredits.length > creditsLimit">
         <button @click="creditsLimit += 24">加载更多 · 共 {{ filteredCredits.length }} 部</button>
       </div>

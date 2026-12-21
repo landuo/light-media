@@ -24,7 +24,7 @@ func TestDomainListQueriesKeepTheirOwnKindOrderAndBounds(t *testing.T) {
 	exec(`INSERT INTO downloadhistory(uid,payload,updated_at,record_kind) VALUES('native_a','{"id":"n"}','2026-12-04T00:00:02Z','native_download')`)
 	exec(`INSERT INTO message(uid,payload,updated_at,record_kind,read) VALUES('notice_a','{"id":"a"}','2026-12-04T00:00:01Z','notification',0)`)
 	exec(`INSERT INTO message(uid,payload,updated_at,record_kind,read) VALUES('web_a','{"id":"w"}','2026-12-04T00:00:02Z','message',0)`)
-	exec(`INSERT INTO plugin_record(kind,id,payload,updated_at) VALUES('audit','audit_a','{"id":"a"}','2026-12-04T00:00:01Z')`)
+	exec(`INSERT INTO audit_log(id,payload,updated_at) VALUES('audit_a','{"id":"a"}','2026-12-04T00:00:01Z')`)
 	exec(`INSERT INTO plugin_record(kind,id,payload,updated_at) VALUES('app_state','state_a','{"id":"s"}','2026-12-04T00:00:02Z')`)
 	exec(`INSERT INTO subscribe(uid,payload,updated_at,record_kind,state) VALUES('sub_active','{"id":"active","state":"active"}','2026-12-04T00:00:01Z','subscription','active')`)
 	exec(`INSERT INTO subscribe(uid,payload,updated_at,record_kind,state) VALUES('sub_done','{"id":"done","state":"completed"}','2026-12-04T00:00:02Z','subscription','completed')`)

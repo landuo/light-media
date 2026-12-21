@@ -193,3 +193,15 @@ func TestDownloaderTaskActionsApplyToApplicationTaggedTasksAndKeepFiles(t *testi
 		t.Fatal("unverified external task modified")
 	}
 }
+
+func TestDownloadHashPrefixGuardsShortDaemonHashes(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"short", "short"},
+		{strings.Repeat("a", 40), strings.Repeat("a", 40)},
+		{strings.Repeat("b", 64), strings.Repeat("b", 40)},
+	} {
+		if got := downloadHashPrefix(tc.in); got != tc.want {
+			t.Errorf("downloadHashPrefix(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

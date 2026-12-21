@@ -333,5 +333,10 @@ func (a *App) exportManagedSites(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("Content-Disposition", `attachment; filename="light-media-sites-`+time.Now().In(shanghai()).Format("20060102")+`.json"`)
-	_ = json.NewEncoder(w).Encode(document)
+	if err := json.NewEncoder(w).Encode(document); err != nil {
+		return
+	}
+	// The download contains site credentials; record who exported it without
+	// storing any credential material in the audit row.
+	a.auditRequest(r.Context(), "GET.sites.export", w.Header().Get("X-Request-ID"), http.StatusOK)
 }

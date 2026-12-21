@@ -756,11 +756,20 @@ func (a *App) runFNOSSync(ctx context.Context, job Job, assetID string) (returnE
 	}
 	defer func() {
 		if returnErr != nil {
-			asset.FNOSState = "needs_attention"
-			asset.Error = a.clean(returnErr.Error())
 			persist, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = a.Store.Put(persist, "asset", asset.ID, asset)
+			// Network calls run without importMu and may span a concurrent
+			// removal or state change. Never persist this stale pre-network
+			// snapshot over the newer authority record.
+			var current Asset
+			if err := a.Store.Get(persist, "asset", asset.ID, &current); err != nil ||
+				current.State == "removed" || current.State == "missing_confirmed" || current.State == "superseded" ||
+				current.RootID != asset.RootID || current.Path != asset.Path || mediaKey(current.Media) != mediaKey(asset.Media) {
+				return
+			}
+			current.FNOSState = "needs_attention"
+			current.Error = a.clean(returnErr.Error())
+			_ = a.Store.Put(persist, "asset", asset.ID, current)
 		}
 	}()
 	scanDirectory := filepath.Dir(actual)

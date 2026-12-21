@@ -359,6 +359,13 @@ func (a *App) runNativeDownload(ctx context.Context, job Job, key string) (resul
 	return a.acceptNativeDownload(ctx, in, job, sourceContext)
 }
 
+func downloadHashPrefix(hash string) string {
+	if len(hash) > 40 {
+		return hash[:40]
+	}
+	return hash
+}
+
 func (a *App) downloaderTaskAction(ctx context.Context, downloaderID, hash, action string) error {
 	switch action {
 	case "start", "pause", "verify", "remove_keep_data", "remove_with_data":
@@ -423,12 +430,15 @@ func (a *App) downloaderTaskAction(ctx context.Context, downloaderID, hash, acti
 	}
 	if action == "remove_keep_data" || action == "remove_with_data" {
 		// Cancel own bookkeeping too, so a queued retry cannot re-add the torrent.
+		// A daemon can report a short hash; only compare a 40-character prefix
+		// when the reported value is at least that long.
+		prefix := downloadHashPrefix(actual)
 		tx, e := a.Store.DB.BeginTx(ctx, nil)
 		if e != nil {
 			return e
 		}
 		defer tx.Rollback()
-		if _, e = tx.ExecContext(ctx, `UPDATE downloadhistory SET payload=json_set(payload,'$.state','cancelled','$.updated_at',?),updated_at=? WHERE downloader=? AND length(download_hash) IN (40,64) AND (lower(download_hash)=lower(?) OR (length(download_hash)!=length(?) AND substr(lower(download_hash),1,40)=lower(?)))`, now(), now(), d.ID, actual, actual, actual[:40]); e != nil {
+		if _, e = tx.ExecContext(ctx, `UPDATE downloadhistory SET payload=json_set(payload,'$.state','cancelled','$.updated_at',?),updated_at=? WHERE downloader=? AND length(download_hash) IN (40,64) AND (lower(download_hash)=lower(?) OR (length(download_hash)!=length(?) AND substr(lower(download_hash),1,40)=lower(?)))`, now(), now(), d.ID, actual, actual, prefix); e != nil {
 			return e
 		}
 		if _, e = tx.ExecContext(ctx, `UPDATE jobs SET state='cancelled',generation=generation+1,updated_at=? WHERE kind IN ('download','native_download') AND json_extract(payload,'$.id') IN (SELECT uid FROM downloadhistory WHERE downloader=? AND state='cancelled') AND state='queued'`, now(), d.ID); e != nil {

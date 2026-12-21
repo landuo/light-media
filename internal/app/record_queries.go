@@ -16,8 +16,7 @@ const (
  WHERE record_kind='import_plan' ORDER BY updated_at DESC,id LIMIT ? OFFSET ?`
 	libraryAssetListSQL = `SELECT payload FROM library_asset INDEXED BY library_asset_list
  WHERE record_kind='asset' ORDER BY updated_at DESC,id LIMIT ? OFFSET ?`
-	auditListSQL = `SELECT payload FROM plugin_record INDEXED BY plugin_record_updated
- WHERE kind='audit' ORDER BY updated_at DESC,id LIMIT ?`
+	auditListSQL = `SELECT payload FROM audit_log ORDER BY updated_at DESC,id LIMIT ?`
 	activeSubscriptionListSQL = `SELECT payload FROM subscribe
  WHERE record_kind='subscription' AND state='active' ORDER BY updated_at DESC,uid LIMIT ?`
 	downloadIntentListSQL = `SELECT payload FROM downloadhistory INDEXED BY download_list

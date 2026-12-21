@@ -939,6 +939,9 @@ func (a *App) scheduler(ctx context.Context) {
 			if e := a.cleanupMaterialOrphans(ctx); e != nil {
 				a.log("WARN", "downloads", "material_cleanup_failed", "未确认的种子材料清理失败", "", "")
 			}
+			if e := cleanupDownloadPreviews(ctx, a.Store.DB, time.Now()); e != nil {
+				a.log("WARN", "downloads", "preview_cleanup_failed", "过期下载预览清理失败", "", "")
+			}
 			lastMaterialCleanup = time.Now()
 		}
 		if time.Since(lastPoll) >= 30*time.Second {

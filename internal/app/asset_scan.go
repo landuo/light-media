@@ -296,6 +296,11 @@ func (a *App) scanLibrary(ctx context.Context, job Job, rootID string) (returnEr
 					found = true
 					break
 				}
+				// Match importSeriesNFO: a present invalid or wrong-type
+				// tvshow.nfo is a conflict, not an absent file to search past.
+				if !os.IsNotExist(e) {
+					break
+				}
 				if parent == root.Path {
 					break
 				}

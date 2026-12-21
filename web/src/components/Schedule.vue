@@ -5,6 +5,7 @@ import { action, api, date } from '../api';
 import { ref } from 'vue';
 const props = defineProps<{ model: any }>();
 const preview = ref<any>(null);
+const previewing = ref(false);
 const days = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 function day(i: number) {
   const p = props.model.weekdays.indexOf(i);
@@ -12,7 +13,13 @@ function day(i: number) {
   else props.model.weekdays.splice(p, 1);
 }
 async function check() {
-  preview.value = await action(() => api('/schedule/preview', { schedule: props.model }));
+  if (previewing.value) return;
+  previewing.value = true;
+  try {
+    preview.value = await action(() => api('/schedule/preview', { schedule: props.model }));
+  } finally {
+    previewing.value = false;
+  }
 }
 </script>
 <template>
@@ -56,7 +63,9 @@ async function check() {
     <button
       v-for="(d, i) in days"
       :key="d"
+      type="button"
       :class="['small', { selected: model.weekdays.includes(i) }]"
+      :aria-pressed="model.weekdays.includes(i)"
       @click="day(i)"
     >
       {{ d }}
@@ -96,6 +105,7 @@ async function check() {
   <div class="section-heading">
     <h3>例外日期</h3>
     <button
+      type="button"
       class="small"
       @click="model.exceptions.push({ date: '', action: 'skip', target_date: '', episode: 0 })"
     >
@@ -125,9 +135,13 @@ async function check() {
       type="number"
       min="0"
       placeholder="集数，0 表示全部"
-    /><button class="small danger" @click="model.exceptions.splice(i, 1)">移除</button>
+    /><button type="button" class="small danger" @click="model.exceptions.splice(i, 1)">
+      移除
+    </button>
   </div>
-  <button class="small" @click="check">预览接下来更新时间</button>
+  <button type="button" class="small" :disabled="previewing" @click="check">
+    {{ previewing ? '正在计算…' : '预览接下来更新时间' }}
+  </button>
   <div v-if="preview" class="notice">
     <p>{{ preview.note }}</p>
     <strong>接下来的检查</strong>
