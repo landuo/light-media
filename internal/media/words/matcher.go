@@ -47,12 +47,44 @@ type preparedEntry struct {
 
 type Matcher struct {
 	words         []string
+	rules         []wordRule
 	mu            sync.Mutex
 	cache         map[string]*list.Element
 	lru           list.List
+	replacements  map[replacementKey]replacementEntry
 	prepared      map[string]*list.Element
 	preparedLRU   list.List
 	preparedBytes int
+}
+
+type replacementKey struct {
+	pattern, value string
+}
+
+type replacementEntry struct {
+	parts []replacementPart
+	err   error
+}
+
+type wordRuleKind uint8
+
+const (
+	wordRuleSkip wordRuleKind = iota
+	wordRuleReplace
+	wordRuleOffset
+	wordRuleComplex
+	wordRuleMalformed
+)
+
+// The word list is immutable for one Matcher, so rule syntax is parsed once in
+// New instead of re-splitting and regex-matching every rule for each title.
+type wordRule struct {
+	kind        wordRuleKind
+	pattern     string
+	replacement string
+	front       string
+	back        string
+	expression  string
 }
 type Result struct {
 	Title   string
@@ -76,7 +108,42 @@ func New(rules []string) (*Matcher, error) {
 	if total > MaxBytes || len(rules) > 100000 {
 		return nil, errors.New("recognition word list too large")
 	}
-	return &Matcher{words: append([]string(nil), rules...), cache: map[string]*list.Element{}}, nil
+	m := &Matcher{words: append([]string(nil), rules...), cache: map[string]*list.Element{}}
+	m.rules = make([]wordRule, len(m.words))
+	for i, word := range m.words {
+		m.rules[i] = parseWordRule(word)
+	}
+	return m, nil
+}
+
+func parseWordRule(word string) wordRule {
+	switch {
+	case word == "" || strings.HasPrefix(word, "#"):
+		return wordRule{kind: wordRuleSkip}
+	case strings.Contains(word, " => ") && strings.Contains(word, " && ") && strings.Contains(word, " >> ") && strings.Contains(word, " <> "):
+		fields := combined.FindStringSubmatch(word)
+		if fields == nil {
+			return wordRule{kind: wordRuleMalformed}
+		}
+		for n := 1; n < len(fields); n++ {
+			fields[n] = strings.TrimSpace(fields[n])
+		}
+		return wordRule{kind: wordRuleComplex, pattern: fields[1], replacement: fields[2], front: fields[3], back: fields[4], expression: fields[5]}
+	case strings.Contains(word, " => "):
+		fields := strings.Split(word, " => ")
+		return wordRule{kind: wordRuleReplace, pattern: fields[0], replacement: fields[1]}
+	case strings.Contains(word, " >> ") && strings.Contains(word, " <> "):
+		fields := strings.Split(word, " <> ")
+		offset := strings.Split(fields[1], " >> ")
+		if len(offset) < 2 {
+			return wordRule{kind: wordRuleMalformed}
+		}
+		return wordRule{kind: wordRuleOffset, front: fields[0], back: offset[0], expression: offset[1]}
+	case strings.TrimSpace(word) != "":
+		return wordRule{kind: wordRuleReplace, pattern: word}
+	default:
+		return wordRule{kind: wordRuleSkip}
+	}
 }
 
 // Python named captures use the default Unicode classes, dollar boundary and
@@ -115,43 +182,28 @@ func (m *Matcher) Prepare(title string) Result {
 		return hit
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for i, word := range m.words {
+	for i, rule := range m.rules {
 		if i%16 == 0 && time.Now().After(deadline) {
 			out.Limited = true
 			break
 		}
-		if word == "" || strings.HasPrefix(word, "#") {
-			continue
-		}
 		var applied bool
 		var err error
-		switch {
-		case strings.Contains(word, " => ") && strings.Contains(word, " && ") && strings.Contains(word, " >> ") && strings.Contains(word, " <> "):
-			fields := combined.FindStringSubmatch(word)
-			if fields == nil {
-				out.Failed++
-				continue
-			}
-			for n := 1; n < len(fields); n++ {
-				fields[n] = strings.TrimSpace(fields[n])
-			}
-			out.Title, applied, err = m.replace(out.Title, fields[1], fields[2])
+		switch rule.kind {
+		case wordRuleComplex:
+			out.Title, applied, err = m.replace(out.Title, rule.pattern, rule.replacement)
 			if applied {
-				out.Title, applied, err = m.offset(out.Title, fields[3], fields[4], fields[5])
+				out.Title, applied, err = m.offset(out.Title, rule.front, rule.back, rule.expression)
 			}
-		case strings.Contains(word, " => "):
-			fields := strings.Split(word, " => ")
-			out.Title, applied, err = m.replace(out.Title, fields[0], fields[1])
-		case strings.Contains(word, " >> ") && strings.Contains(word, " <> "):
-			fields := strings.Split(word, " <> ")
-			offset := strings.Split(fields[1], " >> ")
-			if len(offset) < 2 {
-				out.Failed++
-				continue
-			}
-			out.Title, applied, err = m.offset(out.Title, fields[0], offset[0], offset[1])
-		case strings.TrimSpace(word) != "":
-			out.Title, applied, err = m.replace(out.Title, word, "")
+		case wordRuleReplace:
+			out.Title, applied, err = m.replace(out.Title, rule.pattern, rule.replacement)
+		case wordRuleOffset:
+			out.Title, applied, err = m.offset(out.Title, rule.front, rule.back, rule.expression)
+		case wordRuleMalformed:
+			out.Failed++
+			continue
+		default:
+			continue
 		}
 		if err != nil {
 			out.Failed++
@@ -219,6 +271,30 @@ type replacementPart struct {
 	literal   string
 	group     int
 	reference bool
+}
+
+// Replacement templates are immutable strings from the frozen rule list; a
+// parsed template only depends on its compiled pattern's group names, so the
+// validation and allocation happen once per distinct pattern/template.
+const maxReplacementCache = 1024
+
+func (m *Matcher) replacementParts(re *regexp2.Regexp, pattern, value string) ([]replacementPart, error) {
+	m.mu.Lock()
+	if entry, ok := m.replacements[replacementKey{pattern, value}]; ok {
+		m.mu.Unlock()
+		return entry.parts, entry.err
+	}
+	m.mu.Unlock()
+	parts, err := replacement(re, value)
+	m.mu.Lock()
+	if m.replacements == nil {
+		m.replacements = make(map[replacementKey]replacementEntry)
+	}
+	if len(m.replacements) < maxReplacementCache {
+		m.replacements[replacementKey{pattern, value}] = replacementEntry{parts: parts, err: err}
+	}
+	m.mu.Unlock()
+	return parts, err
 }
 
 // Python replacement syntax is deliberately independent of .NET's $ syntax.
@@ -322,7 +398,7 @@ func (m *Matcher) replace(title, pattern, value string) (string, bool, error) {
 	if err != nil {
 		return title, false, err
 	}
-	parts, err := replacement(re, value)
+	parts, err := m.replacementParts(re, pattern, value)
 	if err != nil {
 		return title, false, err
 	}

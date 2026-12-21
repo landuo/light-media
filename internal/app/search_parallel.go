@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"sync"
@@ -336,21 +337,45 @@ func (a *App) cacheSearchResources(ctx context.Context, resources []sites.Resour
 		return err
 	}
 	defer tx.Rollback()
+	// Every result shares the same cache table and has no child rows. Preparing
+	// once per page removes the per-result SQL parse that dominated this path.
+	table, ok := recordTableFor("resource")
+	if !ok {
+		return bad("STORE_CONFIG", "resource 缓存表未配置")
+	}
+	insert, err := tx.PrepareContext(ctx, recordInsertSQL("resource", table))
+	if err != nil {
+		return err
+	}
+	defer insert.Close()
 	fetchedAt := now()
+	var staleContexts []string
 	for _, resource := range resources {
 		value := map[string]any{"resource": resource, "query": queries[resource.ID], "page": page, "fetched_at": fetchedAt, "media_key": identity}
-		if err = txPut(ctx, tx, "resource", resource.SiteID+":"+resource.ID, value); err != nil {
-			return err
+		payload, e := json.Marshal(value)
+		if e != nil {
+			return e
 		}
-		if snapshot, ok := private[resource.SiteID+":"+resource.ID]; ok {
-			if err = a.saveDownloadContextTx(ctx, tx, snapshot); err != nil {
-				return err
+		key := resource.SiteID + ":" + resource.ID
+		if _, e = insert.ExecContext(ctx, key, payload, fetchedAt); e != nil {
+			return e
+		}
+		if snapshot, ok := private[key]; ok {
+			if e = a.saveDownloadContextTx(ctx, tx, snapshot); e != nil {
+				return e
 			}
 		} else {
 			// A new native response supersedes a stale plugin-only context.
-			if _, err = tx.ExecContext(ctx, `DELETE FROM download_context WHERE id=?`, "search_resource:"+resource.SiteID+":"+resource.ID); err != nil {
-				return err
-			}
+			staleContexts = append(staleContexts, "search_resource:"+key)
+		}
+	}
+	if len(staleContexts) > 0 {
+		ids, e := json.Marshal(staleContexts)
+		if e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, `DELETE FROM download_context WHERE id IN (SELECT value FROM json_each(?))`, string(ids)); e != nil {
+			return e
 		}
 	}
 	return tx.Commit()

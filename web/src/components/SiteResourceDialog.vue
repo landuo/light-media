@@ -18,6 +18,7 @@ const output = ref<any>(null),
   downloaded = ref<Record<string, string>>({});
 const request = ref({ query: '', page: 1 });
 const names = computed(() => ({ [props.site.id]: props.site.name }));
+const selectedSet = computed(() => new Set(selected.value));
 const candidates = computed<Candidate[]>(() => output.value?.candidates || []);
 let alive = true;
 async function search(reset = false) {
@@ -133,7 +134,7 @@ onUnmounted(() => {
                   <input
                     type="checkbox"
                     :aria-label="'选择 ' + candidate.resource.title"
-                    :checked="selected.includes(candidateKey(candidate))"
+                    :checked="selectedSet.has(candidateKey(candidate))"
                     @change="select(candidate)"
                   />
                 </td>
@@ -204,7 +205,7 @@ onUnmounted(() => {
             :candidates="[candidate]"
             :names="names"
             :downloads="downloaded"
-            :selected="selected"
+            :selected="selectedSet.has(candidateKey(candidate))"
             @select="select"
             @download="open"
           />

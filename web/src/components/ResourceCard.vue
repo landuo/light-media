@@ -20,7 +20,8 @@ const props = defineProps<{
   candidates: Candidate[];
   names: Record<string, string>;
   downloads: Record<string, string>;
-  selected: string[];
+  // Per-card membership keeps a checkbox toggle from re-rendering every card.
+  selected: boolean;
 }>();
 const first = computed(() => props.candidates[0]!);
 const title = computed(() => props.mediaTitle || resourceTitleQuery(first.value.resource.title));
@@ -66,7 +67,7 @@ function relativeDate(value: string) {
   <article
     class="release-card"
     :class="{
-      'is-selected': selected.includes(candidateKey(candidates[0]!)),
+      'is-selected': selected,
       'is-downloaded': downloads[candidateKey(first)],
       'list-layout': layout === 'list',
     }"
@@ -91,7 +92,7 @@ function relativeDate(value: string) {
         ><input
           type="checkbox"
           :aria-label="'选择 ' + first.resource.title"
-          :checked="selected.includes(candidateKey(first))"
+          :checked="selected"
           @change="$emit('select', first)"
       /></label>
       <span class="site-name" :title="siteName">

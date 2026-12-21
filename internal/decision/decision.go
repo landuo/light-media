@@ -61,11 +61,20 @@ type Decision struct {
 	NeedsConfirmation bool     `json:"needs_confirmation"`
 }
 
+const (
+	epMarkerPattern      = `(?i)(?:S[0-9]{1,2}[ ._]*E[0-9]+(?:(?:E[0-9]+)+|-E?[0-9]+)?|EP\s*[0-9]+|第\s*[0-9一二三四五六七八九十百零〇两]+\s*[集话])`
+	seasonPackPattern    = `(?i)(?:^|[ ._\-])S([0-9]{1,2})(?:$|[ ._\-])`
+	qualityMarkerPattern = `(?i)(?:^|[^A-Za-z0-9])(?:4320p|2160p|1080p|1080i|720p|576p|480p|4k|8k|web[ ._-]?dl|webrip|blu[ ._-]?ray|bdrip|hdtv|remux|x26[45]|h[ ._-]?26[45]|hevc|avc|av1)(?:$|[^A-Za-z0-9])`
+)
+
 var (
-	yearMarker       = regexp.MustCompile(`(?:19|20)[0-9]{2}`)
-	epMarker         = regexp.MustCompile(`(?i)(?:S[0-9]{1,2}[ ._]*E[0-9]+(?:(?:E[0-9]+)+|-E?[0-9]+)?|EP\s*[0-9]+|第\s*[0-9一二三四五六七八九十百零〇两]+\s*[集话])`)
-	seasonPack       = regexp.MustCompile(`(?i)(?:^|[ ._\-])S([0-9]{1,2})(?:$|[ ._\-])`)
-	qualityMarker    = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(?:4320p|2160p|1080p|1080i|720p|576p|480p|4k|8k|web[ ._-]?dl|webrip|blu[ ._-]?ray|bdrip|hdtv|remux|x26[45]|h[ ._-]?26[45]|hevc|avc|av1)(?:$|[^A-Za-z0-9])`)
+	yearMarker    = regexp.MustCompile(`(?:19|20)[0-9]{2}`)
+	epMarker      = regexp.MustCompile(epMarkerPattern)
+	seasonPack    = regexp.MustCompile(seasonPackPattern)
+	qualityMarker = regexp.MustCompile(qualityMarkerPattern)
+	// titleMarkers finds the same earliest marker as scanning epMarker,
+	// seasonPack and qualityMarker separately, in one leftmost scan.
+	titleMarkers     = regexp.MustCompile(`(?:` + epMarkerPattern + `)|(?:` + seasonPackPattern + `)|(?:` + qualityMarkerPattern + `)`)
 	resolutionMarker = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(4320p|2160p|1080p|1080i|720p|576p|480p|4k|8k)(?:$|[^A-Za-z0-9])`)
 	codecMarker      = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9])(x265|h[ ._-]?265|hevc|x264|h[ ._-]?264|avc|av1|vc[ ._-]?1)(?:$|[^A-Za-z0-9])`)
 	leadingGroup     = regexp.MustCompile(`^\s*(?:\[[^\]\r\n]{1,128}\]|【[^】\r\n]{1,128}】)\s*`)
@@ -629,13 +638,10 @@ func matchesTitle(value string, m catalog.Media) bool {
 	return false
 }
 func markerCut(value string) int {
-	cut := len(value)
-	for _, r := range []*regexp.Regexp{epMarker, seasonPack, qualityMarker} {
-		if loc := r.FindStringIndex(value); loc != nil && loc[0] < cut {
-			cut = loc[0]
-		}
+	if loc := titleMarkers.FindStringIndex(value); loc != nil {
+		return loc[0]
 	}
-	return cut
+	return len(value)
 }
 func titleIdentity(title string, m catalog.Media) (bool, int) {
 	stem := stripExtension(title)

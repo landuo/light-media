@@ -129,6 +129,11 @@ func (p *Core) syncTags(ctx context.Context, t Task, ds *Downloader, ss []Site, 
 			removed = append(removed, unmanaged.Values[hash])
 		}
 	}
+	// Most checks see the same tag membership; do not rewrite both full record
+	// sets when nothing was added, removed or restored.
+	if len(added) == 0 && len(removed) == 0 && len(reset) == 0 {
+		return nil
+	}
 	if e = p.put(ctx, t.ID(), "torrents", ts); e != nil {
 		return e
 	}
@@ -643,12 +648,9 @@ func (p *Core) archive(ctx context.Context, t Task, rs *RecordSet) error {
 	if t.N("auto_archive_days") <= 0 {
 		return nil
 	}
-	arch, e := p.records(ctx, t.ID(), "archived")
-	if e != nil {
-		return e
-	}
 	now := float64(p.h.Now().UnixNano()) / 1e9
-	for _, h := range append([]string{}, rs.Order...) {
+	moving := []string{}
+	for _, h := range rs.Order {
 		r := rs.Values[h]
 		if !truth(r["deleted"]) {
 			continue
@@ -660,8 +662,18 @@ func (p *Core) archive(ctx context.Context, t Task, rs *RecordSet) error {
 			numeric = true
 		}
 		if v == nil || numeric && now-number(v) > t.N("auto_archive_days")*86400 {
-			arch.Set(h, rs.Del(h))
+			moving = append(moving, h)
 		}
+	}
+	if len(moving) == 0 {
+		return nil
+	}
+	arch, e := p.records(ctx, t.ID(), "archived")
+	if e != nil {
+		return e
+	}
+	for _, h := range moving {
+		arch.Set(h, rs.Del(h))
 	}
 	return p.put(ctx, t.ID(), "archived", arch)
 }

@@ -644,9 +644,12 @@ func (l *runtimeLogger) cleanupHistory() {
 	deleteBatches(`DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, now.Add(-180*24*time.Hour).Format(time.RFC3339Nano))
 	deleteBatches(`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE state IN ('succeeded','cancelled','failed','needs_review') AND updated_at<? ORDER BY updated_at LIMIT 500)`, jobCutoff)
 	deleteBatches(`DELETE FROM import_meta WHERE id IN (SELECT id FROM import_meta WHERE updated_at<? ORDER BY updated_at LIMIT 500)`, jobCutoff)
+	if cleanupErr == nil {
+		cleanupErr = cleanupCacheEntries(ctx, l.app.Store.DB, now)
+	}
 	l.mu.Lock()
 	if cleanupErr != nil {
-		l.cleanupError = "历史任务或操作记录清理尚未完成"
+		l.cleanupError = "历史任务、操作记录或缓存清理尚未完成"
 	} else {
 		l.cleanupError = ""
 	}

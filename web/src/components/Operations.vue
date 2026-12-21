@@ -20,6 +20,7 @@ import {
 import DownloadReview from './DownloadReview.vue';
 import AppIcon from './AppIcon.vue';
 import { jobQueueInfo } from '../features/job-queue';
+import { appendLiveLogs } from '../features/live-logs';
 function logLevelLabel(level: any) {
   return (
     {
@@ -32,7 +33,14 @@ function logLevelLabel(level: any) {
     }[String(level || '').toUpperCase()] || String(level || '')
   );
 }
+// Log entries are immutable API/SSE records. Live updates re-render the same
+// rows, so derived facts and display time are cached per entry object.
+const logFactsCache = new WeakMap<object, { label: string; value: string }[]>(),
+  logTimeCache = new WeakMap<object, string>();
 function logFacts(entry: Record<string, any>) {
+  if (!entry || typeof entry !== 'object') return [];
+  const cached = logFactsCache.get(entry);
+  if (cached) return cached;
   const message = String(entry.message || '');
   const facts: { label: string; value: string }[] = [];
   const add = (label: string, value: any) => {
@@ -43,7 +51,16 @@ function logFacts(entry: Record<string, any>) {
   add('对象', entry.target);
   add('结果', entry.result);
   add('详情', entry.detail);
+  logFactsCache.set(entry, facts);
   return facts;
+}
+function logTime(entry: Record<string, any>) {
+  if (!entry || typeof entry !== 'object') return '—';
+  const cached = logTimeCache.get(entry);
+  if (cached !== undefined) return cached;
+  const text = date(entry.time);
+  logTimeCache.set(entry, text);
+  return text;
 }
 const props = defineProps<{ view: string; initialJob?: string }>(),
   data = ref<any>(null),
@@ -113,6 +130,8 @@ let sse: EventSource | null = null,
   jobListRequest: AbortController | undefined,
   logRequest: AbortController | undefined;
 let logSnapshotQuery: string | undefined;
+const liveLogBuffer: any[] = [];
+let liveFlushTimer: ReturnType<typeof setTimeout> | undefined;
 function logParams() {
   const keyword = logQuery.value.trim();
   return new URLSearchParams(keyword ? { q: keyword } : {});
@@ -153,7 +172,10 @@ async function loadMoreDownloads() {
   error.value = '';
   try {
     const next = await api(
-      '/downloads?view=compact&limit=' + downloadPageSize + '&offset=' + (data.value.intents?.length || 0),
+      '/downloads?view=compact&limit=' +
+        downloadPageSize +
+        '&offset=' +
+        (data.value.intents?.length || 0),
     );
     data.value = {
       ...data.value,
@@ -216,6 +238,9 @@ async function loadLogs(silent: boolean) {
     const query = logParams().toString();
     const result = await api('/logs?' + query, undefined, undefined, request.signal);
     if (logRequest !== request || request.signal.aborted || !logQueryMatches(query)) return;
+    // Frames buffered under the previous query/while the snapshot was in flight
+    // must not be prepended after the new snapshot lands.
+    resetLiveLogs();
     data.value = result;
     logSnapshotQuery = query;
     logGap.value = result?.gap ? '历史日志存在缺口，当前查询可能不完整。' : '';
@@ -350,6 +375,7 @@ async function moreLogs() {
     query.set('cursor', cursor);
     const next = await api('/logs?' + query, undefined, undefined, request.signal);
     if (!current()) return;
+    resetLiveLogs();
     const seen = new Set(
       (snapshot.entries || []).filter((entry: any) => entry.id).map((entry: any) => entry.id),
     );
@@ -517,7 +543,32 @@ async function jobAction(j: any, name: string) {
   load();
   if (jobDetail.value?.job.id === j.id) inspectJob(j);
 }
+function cancelLiveFlush() {
+  if (liveFlushTimer !== undefined) {
+    clearTimeout(liveFlushTimer);
+    liveFlushTimer = undefined;
+  }
+}
+function resetLiveLogs() {
+  cancelLiveFlush();
+  liveLogBuffer.length = 0;
+}
+function flushLiveLogs() {
+  cancelLiveFlush();
+  if (!liveLogBuffer.length) return;
+  const existing = Array.isArray(data.value?.entries) ? data.value.entries : [];
+  const entries = appendLiveLogs(existing, liveLogBuffer.splice(0));
+  if (data.value) data.value.entries = entries;
+  else data.value = { entries };
+}
+function queueLiveLog(entry: any) {
+  liveLogBuffer.push(entry);
+  // A busy server can emit many frames per second. Coalesce one short burst
+  // into a single newest-first update instead of re-rendering every frame.
+  if (liveFlushTimer === undefined) liveFlushTimer = setTimeout(flushLiveLogs, 80);
+}
 function stream() {
+  flushLiveLogs();
   sse?.close();
   sse = null;
   if (live.value) {
@@ -527,19 +578,18 @@ function stream() {
         const entry = JSON.parse(e.data);
         const needle = logQuery.value.trim().toLowerCase();
         if (needle && !JSON.stringify(entry).toLowerCase().includes(needle)) return;
-        if (!data.value) data.value = { entries: [] };
-        if (entry.id && data.value.entries.some((x: any) => x.id === entry.id)) return;
-        data.value.entries.unshift(entry);
-        data.value.entries = data.value.entries.slice(0, 2000);
+        queueLiveLog(entry);
       } catch {}
     };
     sse.addEventListener('gap', () => {
+      flushLiveLogs();
       logGap.value = '实时日志存在缺口，已停止跟随。请重新查询历史日志补齐上下文。';
       sse?.close();
       sse = null;
       live.value = false;
     });
     sse.onerror = () => {
+      flushLiveLogs();
       sse?.close();
       sse = null;
       live.value = false;
@@ -556,6 +606,7 @@ onMounted(() => {
     inspectJob({ id: decodeURIComponent(props.initialJob) });
 });
 onUnmounted(() => {
+  resetLiveLogs();
   logRequest?.abort();
   logRequest = undefined;
   jobListRequest?.abort();
@@ -1049,11 +1100,7 @@ onUnmounted(() => {
   <template v-else-if="view === 'logs'"
     ><section class="panel logs-filter">
       <form class="form-grid" @submit.prevent="load()">
-        <VTextField
-          v-model="logQuery"
-          placeholder="操作、对象、结果或关联 ID"
-          label="关键词"
-        />
+        <VTextField v-model="logQuery" placeholder="操作、对象、结果或关联 ID" label="关键词" />
         <div class="button-row">
           <button type="button" class="button" @click="go('jobs')">任务队列</button
           ><button class="primary">查询日志</button
@@ -1095,7 +1142,7 @@ onUnmounted(() => {
         :key="entry.seq || i"
         :class="['log-line', String(entry.level).toLowerCase()]"
       >
-        <time>{{ date(entry.time) }}</time
+        <time>{{ logTime(entry) }}</time
         ><b :title="entry.level">{{ logLevelLabel(entry.level) }}</b
         ><span class="log-module">{{ entry.module_label || entry.module }}</span>
         <span class="log-body">
@@ -1474,6 +1521,10 @@ onUnmounted(() => {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'PingFang SC', monospace;
   font-size: 13px;
   line-height: 1.85;
+  /* Up to 2000 retained rows stay in the DOM and remain searchable/copyable;
+     the browser skips layout and paint for rows outside the viewport. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
 }
 .log-line:last-child {
   border-bottom: 0;

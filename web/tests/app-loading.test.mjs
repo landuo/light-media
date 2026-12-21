@@ -23,7 +23,7 @@ async function flush() {
   await Promise.resolve();
   await vue.nextTick();
 }
-function mount(overrides = {}, hash = '#discover') {
+function mount(overrides = {}, hash = '#discover', document = { hidden: false }) {
   const ui = vue.reactive({ status: null, settings: null });
   const requests = [],
     feed = [],
@@ -44,7 +44,15 @@ function mount(overrides = {}, hash = '#discover') {
   const module = { exports: {} },
     scope = vue.effectScope();
   let unmount;
-  new Function('require', 'exports', 'location', 'setTimeout', 'clearTimeout', compiled)(
+  new Function(
+    'require',
+    'exports',
+    'location',
+    'setTimeout',
+    'clearTimeout',
+    'document',
+    compiled,
+  )(
     (name) => {
       if (name === 'vue')
         return {
@@ -89,6 +97,7 @@ function mount(overrides = {}, hash = '#discover') {
     (timer) => {
       if (timer) timer.canceled = true;
     },
+    document,
   );
   const app = scope.run(() => module.exports.default.setup({}, { expose() {} }));
   return {
@@ -416,5 +425,26 @@ test('a running server restart closes the business gate and resumes lightweight 
   h.timers[0].fn();
   await flush();
   assert.equal(h.app.pageReady.value, true);
+  h.close();
+});
+
+test('hiding the tab cancels the readiness timer and returning resumes the probe', async () => {
+  let starting = true;
+  const document = { hidden: false };
+  const h = mount({ '/ready': () => ({ starting }) }, '#discover', document);
+  await h.app.bootstrap();
+  await flush();
+  assert.equal(h.app.serviceStarting.value, true);
+  assert.equal(h.timers.length, 1);
+  assert.equal(h.timers[0].ms, 1500);
+  document.hidden = true;
+  h.app.refreshVisibleNotifications();
+  assert.equal(h.timers[0].canceled, true, 'no readiness probe is left armed in a hidden tab');
+  starting = false;
+  document.hidden = false;
+  h.app.refreshVisibleNotifications();
+  await flush();
+  assert.equal(h.app.pageReady.value, true);
+  assert.equal(h.timers.length, 1, 'readiness stops as soon as the server is ready');
   h.close();
 });

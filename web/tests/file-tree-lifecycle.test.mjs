@@ -12,7 +12,7 @@ async function flush() {
     await vue.nextTick();
   }
 }
-function mount(t, file, props, respond) {
+function mount(t, file, props, respond, options = {}) {
   const { descriptor } = parse(
     fs.readFileSync(new URL('../src/components/' + file, import.meta.url), 'utf8'),
   );
@@ -23,7 +23,15 @@ function mount(t, file, props, respond) {
     scope = vue.effectScope(),
     requests = [];
   let unmount;
-  new Function('require', 'exports', 'localStorage', code)(
+  new Function(
+    'require',
+    'exports',
+    'localStorage',
+    'document',
+    'setTimeout',
+    'clearTimeout',
+    code,
+  )(
     (name) => {
       if (name === 'vue')
         return {
@@ -37,6 +45,7 @@ function mount(t, file, props, respond) {
         return {
           ui: { settings: {} },
           errorText: String,
+          toast() {},
           api: (url, body, method, signal) => {
             const row = { url, path: new URLSearchParams(url.split('?')[1]).get('path'), signal };
             requests.push(row);
@@ -53,6 +62,9 @@ function mount(t, file, props, respond) {
       },
       setItem() {},
     },
+    options.document ?? { hidden: false },
+    options.setTimeout ?? ((fn, ms) => setTimeout(fn, ms)),
+    options.clearTimeout ?? ((timer) => clearTimeout(timer)),
   );
   const app = scope.run(() => module.exports.default.setup(props, { expose() {}, emit() {} }));
   t.after(() => {
@@ -199,4 +211,55 @@ test('actual FileManager cancels listings and distinguishes navigation from expl
   h.requests[3].resolve({ items: [dir('/late')] });
   await late;
   assert.deepEqual(h.app.listing.value, []);
+});
+
+test('a hidden tab stops scrape job polling and resumes on the next visible tick', async (t) => {
+  const timers = new Map();
+  let nextTimer = 0,
+    jobPolls = 0;
+  const document = { hidden: true };
+  const h = mount(
+    t,
+    'FileManager.vue',
+    {},
+    async (row) => {
+      if (row.url === '/files/scrape') return { jobs: [{ id: 'job-one' }] };
+      if (row.url.startsWith('/jobs/')) {
+        jobPolls++;
+        return { job: { state: 'succeeded' } };
+      }
+      throw new Error('Unexpected file manager request ' + row.url);
+    },
+    {
+      document,
+      setTimeout(fn, delay) {
+        const id = ++nextTimer;
+        timers.set(id, { fn, delay });
+        return id;
+      },
+      clearTimeout(id) {
+        timers.delete(id);
+      },
+    },
+  );
+  const runNextTimer = async () => {
+    const entry = timers.entries().next();
+    assert.equal(entry.done, false, 'scrape progress sleep is pending');
+    timers.delete(entry.value[0]);
+    entry.value[1].fn();
+    await flush();
+  };
+  h.app.scrapePaths.value = ['/data/one.mkv'];
+  const scraping = h.app.scrape();
+  await flush();
+  assert.equal(h.requests[0].url, '/files/scrape');
+  assert.equal(jobPolls, 0, 'a hidden tab reads no job status');
+  await runNextTimer();
+  assert.equal(jobPolls, 0, 'repeated hidden ticks still read no job status');
+  document.hidden = false;
+  await runNextTimer();
+  await scraping;
+  assert.equal(jobPolls, 1, 'the next visible tick resumes job status reads');
+  assert.equal(h.app.scrapeOpen.value, false);
+  assert.equal(h.app.scrapeBusy.value, false);
 });

@@ -1336,6 +1336,20 @@ func (a *App) restoreBrowserOperation(ctx context.Context, id string) (browserOp
 	}
 	return plan, e
 }
+
+// browserScrapeSubtreeQuery selects only assets under one clean absolute path
+// through the existing asset_path index. A prefix range cannot express the
+// root: "/" is shorter than every child, so every absolute path starts with
+// '/' and sorts before '0'.
+func browserScrapeSubtreeQuery(path string) (string, []any) {
+	// sourceAllowed already rejects non-clean paths, so these bounds never
+	// need a second normalization.
+	if path == "/" {
+		return `SELECT payload FROM library_asset WHERE path>='/' AND path<'0'`, nil
+	}
+	return `SELECT payload FROM library_asset WHERE path=? OR (path>=? AND path<?)`, []any{path, path + "/", path + "0"}
+}
+
 func (a *App) browserScrape(ctx context.Context, paths []string) (any, error) {
 	if len(paths) == 0 || len(paths) > 100 {
 		return nil, bad("INVALID_SELECTION", "请选择 1–100 个已登记文件或目录")
@@ -1349,39 +1363,48 @@ func (a *App) browserScrape(ctx context.Context, paths []string) (any, error) {
 			return nil, bad("INVALID_SOURCE", "选择超出允许目录")
 		}
 	}
-	rows, e := a.Store.DB.QueryContext(ctx, `SELECT payload FROM library_asset WHERE 1=1`)
-	if e != nil {
-		return nil, e
-	}
 	assets := []Asset{}
-	for rows.Next() {
-		var b []byte
-		if e = rows.Scan(&b); e != nil {
-			rows.Close()
+	seen := map[string]bool{}
+	for _, path := range paths {
+		query, args := browserScrapeSubtreeQuery(path)
+		rows, e := a.Store.DB.QueryContext(ctx, query, args...)
+		if e != nil {
 			return nil, e
 		}
-		var asset Asset
-		if e = json.Unmarshal(b, &asset); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		for _, path := range paths {
-			if within(path, asset.Path) && asset.State != "removed" {
-				assets = append(assets, asset)
-				break
+		for rows.Next() {
+			var b []byte
+			if e = rows.Scan(&b); e != nil {
+				rows.Close()
+				return nil, e
+			}
+			var asset Asset
+			if e = json.Unmarshal(b, &asset); e != nil {
+				rows.Close()
+				return nil, e
+			}
+			if asset.State == "removed" || !within(path, asset.Path) {
+				continue
+			}
+			if asset.ID != "" {
+				if seen[asset.ID] {
+					continue
+				}
+				seen[asset.ID] = true
+			}
+			assets = append(assets, asset)
+			if len(assets) > 200 {
+				rows.Close()
+				return nil, bad("FILE_SELECTION_LIMIT", "一次最多刮削 200 个媒体文件，请缩小选择范围")
 			}
 		}
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return nil, e
+		}
 	}
 	if len(assets) == 0 {
 		return nil, bad("FILE_MEDIA_UNIDENTIFIED", "未找到已登记媒体，请先识别整理，或在媒体库登记外部文件后刮削")
-	}
-	if len(assets) > 200 {
-		return nil, bad("FILE_SELECTION_LIMIT", "一次最多刮削 200 个媒体文件，请缩小选择范围")
 	}
 	jobs := []Job{}
 	for _, asset := range assets {

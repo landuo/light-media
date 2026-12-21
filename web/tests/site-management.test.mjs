@@ -636,6 +636,22 @@ test('single-site resource browse loads recent items, searches and paginates usi
   assert.deepEqual(download.props.request, { query: 'Example', page: 2, browse: true });
 });
 
+test('resource cards receive per-card selection so a click leaves other cards on the same prop value', async (t) => {
+  const view = await mount(t, 'SiteResourceDialog', {
+    props: { site: { id: 'one', name: '示例一', enabled: false } },
+  });
+  const cards = () => view.nodes().filter((node) => node.type?.name === 'ResourceCard');
+  assert.equal(cards().length, 1);
+  assert.equal(cards()[0].props.selected, false);
+  cards()[0].props.onSelect(cards()[0].props.candidates[0]);
+  await vue.nextTick();
+  assert.equal(cards()[0].props.selected, true);
+  const checkbox = view
+    .nodes()
+    .find((node) => node.type === 'input' && node.props?.['aria-label'] === '选择 Synthetic');
+  assert.equal(checkbox.props.checked, true);
+});
+
 test('Rousi URL selects API credentials for add, edit and credential refresh', async (t) => {
   const view = await mount(t, 'SiteManager', {
     api: async (path, body, method, fixture) => {

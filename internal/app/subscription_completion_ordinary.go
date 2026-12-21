@@ -88,17 +88,37 @@ func (a *App) refreshOrdinaryCompletionScopeResolved(ctx context.Context, s Subs
 			return s, nil, err
 		}
 		missing := 0
+		confirmedSet := make(map[int]bool, len(confirmed))
+		for _, episode := range confirmed {
+			confirmedSet[episode] = true
+		}
+		var localEpisodes map[int]bool
 		for _, episode := range state.Targets() {
-			var count int
-			if slices.Contains(confirmed, episode) {
-				count = 1
-			} else if !resolved.Existence.replacesLocal() {
-				e = a.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM asset_slots WHERE media_key=? AND season=? AND episode=?`, mediaKey(s.Media), s.Season, episode).Scan(&count)
+			present := confirmedSet[episode]
+			if !present && !resolved.Existence.replacesLocal() {
+				if localEpisodes == nil {
+					localEpisodes = map[int]bool{}
+					rows, err := a.Store.DB.QueryContext(ctx, `SELECT episode FROM asset_slots WHERE media_key=? AND season=?`, mediaKey(s.Media), s.Season)
+					if err != nil {
+						return s, nil, err
+					}
+					for rows.Next() {
+						var local int
+						if err = rows.Scan(&local); err != nil {
+							rows.Close()
+							return s, nil, err
+						}
+						localEpisodes[local] = true
+					}
+					if err = rows.Err(); err != nil {
+						rows.Close()
+						return s, nil, err
+					}
+					rows.Close()
+				}
+				present = localEpisodes[episode]
 			}
-			if e != nil {
-				return s, nil, e
-			}
-			if count == 0 && !slices.Contains(state.Note, episode) {
+			if !present && !slices.Contains(state.Note, episode) {
 				missing++
 			}
 		}

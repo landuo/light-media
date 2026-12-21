@@ -243,7 +243,7 @@ var nativeTables = []recordTable{
 	{name: "audit_log", cols: []recordColumn{{"ts", "$.time", "TEXT", ""}, {"workflow_id", "$.workflow_id", "TEXT", ""}, {"event", "$.event", "TEXT", ""}},
 		idx: []string{`CREATE INDEX IF NOT EXISTS audit_log_retention ON audit_log(updated_at)`, `CREATE INDEX IF NOT EXISTS audit_log_ts ON audit_log(ts)`, `CREATE INDEX IF NOT EXISTS audit_log_workflow ON audit_log(workflow_id)`}},
 	{name: "cache_entry", cols: []recordColumn{{"expires_at", "$.expires_at", "TEXT", ""}},
-		idx: []string{`CREATE INDEX IF NOT EXISTS cache_entry_expires ON cache_entry(expires_at)`}},
+		idx: []string{`CREATE INDEX IF NOT EXISTS cache_entry_expires ON cache_entry(expires_at)`, `CREATE INDEX IF NOT EXISTS cache_entry_updated ON cache_entry(updated_at)`}},
 	{name: "workflow_lock", cols: []recordColumn{{"media_key", "$.media_key", "TEXT", ""}, {"created_at", "$.created_at", "TEXT", ""}}},
 }
 

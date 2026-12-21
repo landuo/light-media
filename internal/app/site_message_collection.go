@@ -594,7 +594,8 @@ func (a *App) siteMessageSourceExistsTx(ctx context.Context, tx *sql.Tx, source 
 	if err != nil {
 		return false, err
 	}
-	values := []any{}
+	fastMatch := false
+	var fallback []any
 	for rows.Next() {
 		var raw []byte
 		var record notificationRecord
@@ -624,7 +625,32 @@ func (a *App) siteMessageSourceExistsTx(ctx context.Context, tx *sql.Tx, source 
 		if err != nil {
 			break
 		}
-		values = append(values, value)
+		// Most history rows hold the same scalar kind. For two strings or two
+		// integers, SQLite's CAST-to-TEXT equality is plain Go equality; NULL
+		// is never equal. Compare those here and keep the SQL expression only
+		// for mixed kinds, booleans and floats, so a large history no longer
+		// issues one query per row just to compare.
+		switch v := value.(type) {
+		case nil:
+			continue
+		case string:
+			if s, ok := arg.(string); ok {
+				if v == s {
+					fastMatch = true
+				}
+				continue
+			}
+		case int64:
+			if i, ok := arg.(int64); ok {
+				if v == i {
+					fastMatch = true
+				}
+				continue
+			}
+		}
+		if !fastMatch {
+			fallback = append(fallback, value)
+		}
 	}
 	if err == nil {
 		err = rows.Err()
@@ -633,7 +659,10 @@ func (a *App) siteMessageSourceExistsTx(ctx context.Context, tx *sql.Tx, source 
 	if err != nil {
 		return false, err
 	}
-	for _, value := range values {
+	if fastMatch {
+		return true, nil
+	}
+	for _, value := range fallback {
 		var equal bool
 		if err = tx.QueryRowContext(ctx, `SELECT coalesce(CAST(? AS TEXT)=CAST(? AS TEXT),0)`, value, arg).Scan(&equal); err != nil {
 			return false, err

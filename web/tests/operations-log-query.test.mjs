@@ -4,35 +4,44 @@ import fs from 'node:fs';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import * as vue from 'vue';
+import * as liveLogs from '../src/features/live-logs.ts';
 const { descriptor } = parse(
   fs.readFileSync(new URL('../src/components/Operations.vue', import.meta.url), 'utf8'),
 );
 const compiled = ts.transpileModule(compileScript(descriptor, { id: 'logs' }).content, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-function mount(t) {
+function mount(t, options = {}) {
   const requests = [];
   let unmount;
   const module = { exports: {} },
     scope = vue.effectScope();
-  new Function('require', 'exports', compiled)((name) => {
-    if (name === 'vue')
-      return {
-        ...vue,
-        onMounted() {},
-        onUnmounted(fn) {
-          unmount = fn;
-        },
-      };
-    if (name === '../api')
-      return {
-        ui: { settings: {} },
-        errorText: String,
-        api: (path, body, method, signal) =>
-          new Promise((resolve, reject) => requests.push({ path, signal, resolve, reject })),
-      };
-    return {};
-  }, module.exports);
+  new Function('require', 'exports', 'EventSource', 'setTimeout', 'clearTimeout', compiled)(
+    (name) => {
+      if (name === 'vue')
+        return {
+          ...vue,
+          onMounted() {},
+          onUnmounted(fn) {
+            unmount = fn;
+          },
+        };
+      if (name === '../api')
+        return {
+          ui: { settings: {} },
+          errorText: String,
+          apiURL: (path) => path,
+          api: (path, body, method, signal) =>
+            new Promise((resolve, reject) => requests.push({ path, signal, resolve, reject })),
+        };
+      if (name === '../features/live-logs') return liveLogs;
+      return {};
+    },
+    module.exports,
+    options.EventSource,
+    options.setTimeout ?? ((fn, delay) => setTimeout(fn, delay)),
+    options.clearTimeout ?? ((timer) => clearTimeout(timer)),
+  );
   const app = scope.run(() =>
     module.exports.default.setup({ view: 'logs' }, { expose() {}, emit() {} }),
   );
@@ -171,4 +180,195 @@ test('log page keeps keyword as the only filter and does not render technical ID
   app.logQuery.value = '';
   assert.deepEqual([...app.logParams().keys()], []);
   assert.equal(app.logDetails, undefined);
+});
+
+test('actual live log stream batches SSE frames, dedupes and keeps newest first within the cap', async (t) => {
+  const timers = [];
+  let source;
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+      this.closed = false;
+      source = this;
+    }
+    addEventListener(name, handler) {
+      this.listeners[name] = handler;
+    }
+    close() {
+      this.closed = true;
+    }
+    emit(payload) {
+      this.onmessage({ data: JSON.stringify(payload) });
+    }
+    trigger(name) {
+      this.listeners[name]?.();
+    }
+  }
+  const h = mount(t, {
+    EventSource: FakeEventSource,
+    setTimeout: (fn, delay) => {
+      const timer = { fn, delay, active: true };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => {
+      if (timer) timer.active = false;
+    },
+  });
+  const initial = h.app.load();
+  h.requests[0].resolve({ entries: [{ id: 'old', time: '2026-01-01T00:00:00Z', message: 'old' }] });
+  await initial;
+  h.app.live.value = true;
+  h.app.stream();
+  assert.equal(source.url, '/logs/stream?');
+  // Oldest -> newest arrival order. Duplicates are ignored across loaded rows
+  // and inside the same burst.
+  source.emit({ id: 'a', time: '2026-01-01T00:00:01Z', message: 'first' });
+  source.emit({ id: 'a', time: '2026-01-01T00:00:02Z', message: 'repeat' });
+  source.emit({ id: 'old', time: '2026-01-01T00:00:03Z', message: 'old again' });
+  source.emit({ id: 'b', time: '2026-01-01T00:00:04Z', message: 'second' });
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['old'],
+    'frames wait for the short flush window',
+  );
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 80);
+  timers[0].fn();
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['b', 'a', 'old'],
+  );
+  assert.equal(h.app.data.value.entries[0].message, 'second');
+
+  // A later burst still prepends newest first and dedupes against the new list.
+  source.emit({ id: 'c', time: '2026-01-01T00:00:05Z', message: 'third' });
+  source.emit({ id: 'b', time: '2026-01-01T00:00:06Z', message: 'b repeat' });
+  timers[1].fn();
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['c', 'b', 'a', 'old'],
+  );
+  assert.equal(timers.length, 2, 'one timer per open burst');
+
+  // The keyword filter applies to raw frames as they arrive, as before.
+  h.app.logQuery.value = 'third';
+  source.emit({ id: 'd', time: '2026-01-01T00:00:07Z', message: 'other' });
+  source.emit({ id: 'e', time: '2026-01-01T00:00:08Z', message: 'the third entry' });
+  timers[2].fn();
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['e', 'c', 'b', 'a', 'old'],
+  );
+
+  // Gap closes the stream but keeps the rows that arrived before it.
+  source.emit({ id: 'f', time: '2026-01-01T00:00:09Z', message: 'third before gap' });
+  source.trigger('gap');
+  assert.equal(source.closed, true);
+  assert.equal(h.app.live.value, false);
+  assert.match(h.app.logGap.value, /缺口/);
+  assert.equal(h.app.data.value.entries[0].id, 'f');
+});
+
+test('a live stream error flushes buffered rows before it reports the disconnect', async (t) => {
+  const timers = [];
+  let source;
+  class FakeEventSource {
+    constructor() {
+      source = this;
+    }
+    addEventListener() {}
+    close() {
+      this.closed = true;
+    }
+    emit(payload) {
+      this.onmessage({ data: JSON.stringify(payload) });
+    }
+  }
+  const h = mount(t, {
+    EventSource: FakeEventSource,
+    setTimeout: (fn, delay) => {
+      const timer = { fn, delay };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: () => {},
+  });
+  h.app.live.value = true;
+  h.app.stream();
+  source.emit({ id: 'one', time: '2026-01-01T00:00:01Z', message: 'before error' });
+  source.onerror();
+  assert.equal(source.closed, true);
+  assert.equal(h.app.live.value, false);
+  assert.match(h.app.error.value, /已断开/);
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['one'],
+  );
+});
+
+test('buffered live log frames cannot leak into a newly queried snapshot', async (t) => {
+  const timers = [];
+  let source;
+  class FakeEventSource {
+    constructor() {
+      this.listeners = {};
+      source = this;
+    }
+    addEventListener(name, handler) {
+      this.listeners[name] = handler;
+    }
+    close() {}
+    emit(payload) {
+      this.onmessage({ data: JSON.stringify(payload) });
+    }
+  }
+  const h = mount(t, {
+    EventSource: FakeEventSource,
+    setTimeout: (fn, delay) => {
+      const timer = { fn, delay, active: true };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => {
+      if (timer) timer.active = false;
+    },
+  });
+  const initial = h.app.load();
+  h.requests[0].resolve({ entries: [{ id: 'old', time: '2026-01-01T00:00:00Z', message: 'old' }] });
+  await initial;
+  h.app.live.value = true;
+  h.app.stream();
+  source.emit({
+    id: 'stale',
+    time: '2026-01-01T00:00:01Z',
+    message: 'arrived before the new query',
+  });
+  assert.equal(timers.length, 1);
+  h.app.logQuery.value = 'new';
+  const changed = h.app.load();
+  const request = h.requests.at(-1);
+  request.resolve({
+    entries: [{ id: 'fresh', time: '2026-01-01T00:00:02Z', message: 'new result' }],
+  });
+  await changed;
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['fresh'],
+  );
+  assert.equal(timers[0].active, false, 'the old flush timer was cancelled');
+  timers[0].fn();
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['fresh'],
+  );
+
+  // Frames arriving after the snapshot still show live.
+  source.emit({ id: 'after', time: '2026-01-01T00:00:03Z', message: 'new live frame' });
+  timers[1].fn();
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['after', 'fresh'],
+  );
 });

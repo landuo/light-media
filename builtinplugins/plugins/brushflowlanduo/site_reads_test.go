@@ -3,6 +3,7 @@ package brushflowlanduo
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,46 @@ func TestCheckLoadsSitesAndServiceOncePerTask(t *testing.T) {
 	// One selected downloader service in runCheck and one in CleanupTaskTag.
 	if host.downloaderReads != 2 {
 		t.Fatalf("downloader service reads = %d, want 2", host.downloaderReads)
+	}
+}
+
+// countingPutHost counts full record-set saves by task data name.
+type countingPutHost struct {
+	*promotionHost
+	puts map[string]int
+}
+
+func (h *countingPutHost) Put(ctx context.Context, key string, value any) error {
+	if parts := strings.Split(key, "."); len(parts) == 3 && parts[0] == "task" {
+		h.puts[parts[2]]++
+	}
+	return h.promotionHost.Put(ctx, key, value)
+}
+
+// A steady check with no tag membership changes and nothing old enough to
+// archive must not rewrite the large record sets unchanged. Progress and
+// final totals are still persisted before the check returns.
+func TestCheckSkipsUnchangedRecordSetWrites(t *testing.T) {
+	now := promotionNow()
+	task := promotionTask()
+	task.Row["auto_archive_days"] = 1
+	hash := "1212121212121212121212121212121212121212"
+	record := promotionRecord(task, hash, now, 1)
+	torrent := promotionTorrent(task, hash, now, 1)
+	host := &countingPutHost{promotionHost: &promotionHost{now: now, data: map[string]json.RawMessage{}, torrents: []DownloadState{torrent}}, puts: map[string]int{}}
+	raw, err := json.Marshal(Rows{hash: record})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.data[taskKey(task.ID(), "torrents")] = raw
+	core := newCore(host, Config{Settings: Row{"enabled": true}, Tasks: []Task{task}})
+	if err := core.runCheck(context.Background(), task, Row{}); err != nil {
+		t.Fatal(err)
+	}
+	if host.puts["unmanaged"] != 0 || host.puts["archived"] != 0 {
+		t.Fatalf("unchanged record sets were rewritten: %v", host.puts)
+	}
+	if host.puts["torrents"] != 2 || host.puts["statistic"] != 1 {
+		t.Fatalf("remaining writes = %v, want progress+final torrents and statistic", host.puts)
 	}
 }

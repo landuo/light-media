@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { VBtn } from 'vuetify/components/VBtn';
 import { VCard } from 'vuetify/components/VCard';
 import { VIcon } from 'vuetify/components/VIcon';
@@ -6,7 +7,7 @@ import { VSkeletonLoader } from 'vuetify/components/VSkeletonLoader';
 import { candidateKey, type Candidate } from '../features/resources';
 import ResourceCard from './ResourceCard.vue';
 
-defineProps<{
+const props = defineProps<{
   groups: Candidate[][];
   results: Candidate[];
   names: Record<string, string>;
@@ -16,6 +17,7 @@ defineProps<{
   hasCandidates: boolean;
   loading: boolean;
 }>();
+const selectedSet = computed(() => new Set(props.selected));
 // Keep existing card props stable when another site's results change the
 // surrounding groups or their order. Changed candidates have new identities.
 const cardGroups = new WeakMap<Candidate, Candidate[]>();
@@ -43,7 +45,7 @@ defineEmits<{
       :candidates="cardCandidates(group)"
       :names="names"
       :downloads="downloads"
-      :selected="selected"
+      :selected="selectedSet.has(candidateKey(group[0]!))"
       :media-title="mediaTitle"
       @download="$emit('download', $event)"
       @select="$emit('select', $event)"
@@ -57,7 +59,7 @@ defineEmits<{
       :candidates="cardCandidates([candidate])"
       :names="names"
       :downloads="downloads"
-      :selected="selected"
+      :selected="selectedSet.has(candidateKey(candidate))"
       :media-title="mediaTitle"
       @download="$emit('download', $event)"
       @select="$emit('select', $event)"

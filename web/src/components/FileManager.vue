@@ -248,14 +248,21 @@ async function scrape() {
       response.jobs.map((job: any) => (typeof job === 'string' ? job : job.id)),
     );
     while (alive && pending.size) {
-      for (const id of [...pending]) {
-        const detail = await api('/jobs/' + encodeURIComponent(id)),
-          job = detail.job || detail;
-        if (['failed', 'cancelled', 'needs_review'].includes(job.state))
-          throw new Error(job.error_message || '刮削失败');
-        if (job.state === 'succeeded') pending.delete(id);
+      // A hidden tab does not need job progress. Re-check on the next tick
+      // after the tab is visible instead of reading up to 200 job records
+      // every second in the background.
+      if (!document.hidden) {
+        for (const id of [...pending]) {
+          const detail = await api('/jobs/' + encodeURIComponent(id)),
+            job = detail.job || detail;
+          if (!alive) return;
+          if (['failed', 'cancelled', 'needs_review'].includes(job.state))
+            throw new Error(job.error_message || '刮削失败');
+          if (job.state === 'succeeded') pending.delete(id);
+          if (document.hidden) break;
+        }
       }
-      if (pending.size) await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (alive && pending.size) await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     if (!alive) return;
     toast('刮削完成');

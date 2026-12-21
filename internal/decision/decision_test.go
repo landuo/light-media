@@ -330,6 +330,75 @@ func TestPolicyPatternReuseIsConcurrent(t *testing.T) {
 	}
 }
 
+// markerCut used to take the minimum start of three separate regex scans.
+// The combined leftmost expression must agree on overlaps, offset zero, case
+// variants and absent markers.
+func TestTitleMarkerUnionMatchesSeparateScans(t *testing.T) {
+	separate := func(value string) int {
+		cut := len(value)
+		if loc := epMarker.FindStringIndex(value); loc != nil && loc[0] < cut {
+			cut = loc[0]
+		}
+		if loc := seasonPack.FindStringIndex(value); loc != nil && loc[0] < cut {
+			cut = loc[0]
+		}
+		if loc := qualityMarker.FindStringIndex(value); loc != nil && loc[0] < cut {
+			cut = loc[0]
+		}
+		return cut
+	}
+	check := func(value string) {
+		t.Helper()
+		union := len(value)
+		if loc := titleMarkers.FindStringIndex(value); loc != nil {
+			union = loc[0]
+		}
+		if want := separate(value); union != want || markerCut(value) != want {
+			t.Errorf("markers for %q: union=%d markerCut=%d want=%d", value, union, markerCut(value), want)
+		}
+	}
+	for _, value := range []string{
+		"", "plain.title", "S01E02 1080p", "Title.2023.2160p.WEB-DL", "S01", "S01 ", " S01", "Title S02 E03",
+		"title.s01.e02.web-dl", "title.s01e02.WEBRip", "第 12 集 1080p", "第12话 720p", "EP12 1080p", "1080p before S01E02",
+		"WEB-DL before 第1集", "Title S01E02E03-04 4K", "Title.2023.S02.1080p", "S01xE02", "xS01E02", "Title-S01-E02-2160P",
+	} {
+		check(value)
+	}
+	fragments := []string{"Title", " ", ".", "-", "_", "S01", "S01E02", "S01E02E03", "E04", "第1集", "第 12 话", "EP05", "1080p", "2160P", "4k", "WEB-DL", "REMUX"}
+	for _, left := range fragments {
+		for _, right := range fragments {
+			check(left + right)
+			check(left + "x" + right)
+		}
+	}
+}
+
+func BenchmarkEvaluateAliasTitleBatch(b *testing.B) {
+	m := catalog.Media{ID: 228429, MediaType: "tv", Title: "斗罗大陆Ⅱ绝世唐门", OriginalTitle: "斗罗大陆Ⅱ绝世唐门",
+		Aliases: []string{"Soul Land 2", "Soul Land S02", "Douluo Dalu II Jueshi Tangmen"}}
+	target := Target{Media: m, Season: 1, Episodes: []int{179}, KnownEpisodes: []int{178, 179, 180}, AiredEpisodes: []int{178, 179}, Auto: true}
+	resources := []sites.Resource{
+		resource("Soul Land S02E179 2023 1080p WEB-DL H265 AAC-ADWeb"),
+		resource("Soul Land S02E179 2023 2160p WEB-DL H265 DDP2.0-ADWeb"),
+		resource("斗罗大陆.Soul.Land.S02E179.2023.2160p.WEB-DL.H265.DDP2.0-ADWeb"),
+		resource("斗罗大陆Ⅱ绝世唐门.Douluo.Dalu.II.Jueshi.Tangmen.S01E179.2023.2160p.WEB-DL.H265.AAC"),
+		resource("Soul Land 3 2023 S01E01 1080p WEB-DL H265 AAC-ADWeb"),
+		resource("Other Show S01E179 2023 1080p WEB-DL H265 AAC-ADWeb"),
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		accepted := 0
+		for _, r := range resources {
+			if Evaluate(r, target, Policy{}).Accepted {
+				accepted++
+			}
+		}
+		if accepted != 4 {
+			b.Fatalf("accepted = %d, want 4", accepted)
+		}
+	}
+}
+
 func BenchmarkEvaluateLongSeasonFilters(b *testing.B) {
 	target := tvTarget(true)
 	target.KnownEpisodes = nil

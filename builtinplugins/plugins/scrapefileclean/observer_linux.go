@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 type renamePending struct {
@@ -62,6 +64,8 @@ func openNativeDirectory(path string, pin *authorizedRoot) (*os.File, error) {
 
 type nativeWatcher struct {
 	fd         int
+	wakeR      int
+	wakeW      int
 	cancel     context.CancelFunc
 	done       chan struct{}
 	events     chan Event
@@ -81,17 +85,38 @@ func NativeWatch(parent context.Context, root string, open func(string) (*os.Fil
 		return nil, e
 	}
 	ctx, cancel := context.WithCancel(parent)
-	w := &nativeWatcher{fd: fd, cancel: cancel, done: make(chan struct{}), events: make(chan Event, 4096), report: report, root: root, dirs: map[int]string{}, known: map[string]bool{}, pending: map[uint32]renamePending{}, open: open}
+	w := &nativeWatcher{fd: fd, wakeR: -1, wakeW: -1, cancel: cancel, done: make(chan struct{}), events: make(chan Event, 4096), report: report, root: root, dirs: map[int]string{}, known: map[string]bool{}, pending: map[uint32]renamePending{}, open: open}
 	if e = w.addTree(root, false); e != nil {
 		syscall.Close(fd)
 		cancel()
 		return nil, e
 	}
+	// A nonblocking self-pipe wakes the poll when the parent context ends;
+	// idle watchers no longer wake every 10ms to look for expired renames.
+	var pipe [2]int
+	if e = unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK); e != nil {
+		syscall.Close(fd)
+		cancel()
+		return nil, e
+	}
+	w.wakeR, w.wakeW = pipe[0], pipe[1]
 	go w.run(ctx)
 	return w, nil
 }
 func (w *nativeWatcher) Events() <-chan Event { return w.events }
 func (w *nativeWatcher) Close() error         { w.once.Do(w.cancel); <-w.done; return nil }
+func (w *nativeWatcher) wake() {
+	if w.wakeW < 0 {
+		return
+	}
+	var one [1]byte
+	for {
+		_, e := syscall.Write(w.wakeW, one[:])
+		if !errors.Is(e, syscall.EINTR) {
+			return
+		}
+	}
+}
 func (w *nativeWatcher) fail(e error) {
 	w.report(e)
 	w.cancel()
@@ -362,44 +387,93 @@ func (w *nativeWatcher) event(wd int, mask, cookie uint32, name string) {
 		delete(w.known, p)
 	}
 }
+
+// expireTimeout bounds the poll wait by the oldest stale rename cookie. A
+// zero timeout lets the next loop expire it; -1 blocks until a file or stop
+// event, so an idle watcher does no periodic work.
+func (w *nativeWatcher) expireTimeout() int {
+	oldest := time.Duration(-1)
+	now := time.Now()
+	for _, pending := range w.pending {
+		remaining := pending.at.Add(500 * time.Millisecond).Sub(now)
+		if remaining < 0 {
+			remaining = 0
+		}
+		if oldest < 0 || remaining < oldest {
+			oldest = remaining
+		}
+	}
+	if oldest < 0 {
+		return -1
+	}
+	return int((oldest + time.Millisecond - 1) / time.Millisecond)
+}
 func (w *nativeWatcher) run(ctx context.Context) {
 	defer close(w.done)
 	defer close(w.events)
-	defer syscall.Close(w.fd)
+	wakeDone := make(chan struct{})
+	stopWake := context.AfterFunc(ctx, func() {
+		w.wake()
+		close(wakeDone)
+	})
+	defer func() {
+		if !stopWake() {
+			<-wakeDone
+		}
+		syscall.Close(w.fd)
+		syscall.Close(w.wakeR)
+		syscall.Close(w.wakeW)
+	}()
 	data := make([]byte, 64<<10)
+	fds := []unix.PollFd{{Fd: int32(w.fd), Events: unix.POLLIN}, {Fd: int32(w.wakeR), Events: unix.POLLIN}}
 	for ctx.Err() == nil {
-		n, e := syscall.Read(w.fd, data)
-		if e == nil {
-			for pos := 0; pos+syscall.SizeofInotifyEvent <= n; {
-				if ctx.Err() != nil {
-					return
-				}
-				wd := int(int32(binary.NativeEndian.Uint32(data[pos:])))
-				mask := binary.NativeEndian.Uint32(data[pos+4:])
-				cookie := binary.NativeEndian.Uint32(data[pos+8:])
-				size := int(binary.NativeEndian.Uint32(data[pos+12:]))
-				end := pos + syscall.SizeofInotifyEvent + size
-				if end > n {
-					w.fail(errors.New("incomplete inotify event"))
-					return
-				}
-				name := strings.TrimRight(string(data[pos+syscall.SizeofInotifyEvent:end]), "\x00")
-				w.event(wd, mask, cookie, name)
-				pos = end
-			}
-			if n > 0 {
-				w.expire()
-				continue
-			}
-		} else if !errors.Is(e, syscall.EAGAIN) && !errors.Is(e, syscall.EINTR) {
+		n, e := unix.Poll(fds, w.expireTimeout())
+		if errors.Is(e, syscall.EINTR) {
+			continue
+		}
+		if e != nil {
 			w.fail(e)
 			return
 		}
-		w.expire()
-		select {
-		case <-ctx.Done():
+		if fds[1].Revents != 0 {
 			return
-		case <-time.After(10 * time.Millisecond):
 		}
+		if n > 0 && fds[0].Revents != 0 {
+			for {
+				read, e := syscall.Read(w.fd, data)
+				if errors.Is(e, syscall.EAGAIN) || errors.Is(e, syscall.EINTR) {
+					break
+				}
+				if e != nil {
+					w.fail(e)
+					return
+				}
+				if read <= 0 {
+					break
+				}
+				for pos := 0; pos+syscall.SizeofInotifyEvent <= read; {
+					if ctx.Err() != nil {
+						return
+					}
+					wd := int(int32(binary.NativeEndian.Uint32(data[pos:])))
+					mask := binary.NativeEndian.Uint32(data[pos+4:])
+					cookie := binary.NativeEndian.Uint32(data[pos+8:])
+					size := int(binary.NativeEndian.Uint32(data[pos+12:]))
+					end := pos + syscall.SizeofInotifyEvent + size
+					if end > read {
+						w.fail(errors.New("incomplete inotify event"))
+						return
+					}
+					name := strings.TrimRight(string(data[pos+syscall.SizeofInotifyEvent:end]), "\x00")
+					w.event(wd, mask, cookie, name)
+					pos = end
+				}
+				w.expire()
+				if ctx.Err() != nil {
+					return
+				}
+			}
+		}
+		w.expire()
 	}
 }

@@ -340,7 +340,10 @@ async function checkReadiness() {
     if (generation !== authGeneration || !auth.value?.authenticated) return;
     if (typeof status?.starting !== 'boolean') throw new Error('服务状态无法确认，请重试');
     readiness.value = !status.starting;
-    if (!readiness.value) readyTimer = setTimeout(() => void checkReadiness(), 1500);
+    // A hidden tab does not display the startup gate; the visible handler
+    // resumes the 1.5s readiness probe immediately when the tab returns.
+    if (!readiness.value && !pageHidden())
+      readyTimer = setTimeout(() => void checkReadiness(), 1500);
   } catch (e) {
     if (generation === authGeneration) readinessError.value = errorText(e);
   }
@@ -445,8 +448,19 @@ async function logout() {
   expired();
   await action(() => api('/auth/logout', {}));
 }
+function pageHidden() {
+  return typeof document !== 'undefined' && document.hidden;
+}
 function refreshVisibleNotifications() {
-  if (document.hidden || !businessReady.value) return;
+  if (pageHidden()) {
+    clearTimeout(readyTimer);
+    return;
+  }
+  if (readiness.value === false) {
+    void checkReadiness();
+    return;
+  }
+  if (!businessReady.value) return;
   if (!notificationsOpen.value) void loadStatus();
   else if (!notificationsLoading.value) void loadNotifications();
 }
