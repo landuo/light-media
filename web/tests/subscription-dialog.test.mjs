@@ -159,6 +159,11 @@ async function mount(
             }
           },
         };
+      if (dependency === '../features/modal-focus')
+        return {
+          useDialogFocus: () => ({ dialog: vue.ref() }),
+          useDialogFocusWhen: () => ({ dialog: vue.ref() }),
+        };
       if (dependency === '../features/subscriptions') return subscriptions;
       if (dependency === '../features/explore-media') return exploreMedia;
       if (dependency === '../features/subscription-filters') return subscriptionFilters;

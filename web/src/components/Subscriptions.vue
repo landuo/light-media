@@ -42,6 +42,7 @@ import AppIcon from './AppIcon.vue';
 import Schedule from './Schedule.vue';
 import MappingRules from './MappingRules.vue';
 import MultiSeasonSubscribe from './MultiSeasonSubscribe.vue';
+import { useDialogFocusWhen } from '../features/modal-focus';
 import SubscriptionFilesDialog from './SubscriptionFilesDialog.vue';
 import SubscriptionHistoryDialog from './SubscriptionHistoryDialog.vue';
 import SubscriptionSeasonDialog from './SubscriptionSeasonDialog.vue';
@@ -468,6 +469,16 @@ function closeEditor() {
   editing.value = null;
   if (props.editorOnly) emit('close');
 }
+const { dialog: editorDialog } = useDialogFocusWhen(
+  () => Boolean(editing.value) && !multiSeason.value,
+  closeEditor,
+);
+const { dialog: eventDialog } = useDialogFocusWhen(
+  () => Boolean(selectedEvent.value),
+  () => {
+    selectedEvent.value = null;
+  },
+);
 function subscriptionChanged(subscription: any) {
   emit('saved', subscription);
   if (props.editorOnly) {
@@ -905,11 +916,12 @@ watch(() => props.view, applyView);
     @click.self="closeEditor"
   >
     <section
+      ref="editorDialog"
       class="modal subscription-dialog"
       role="dialog"
       aria-modal="true"
       :aria-labelledby="editorID + '-title'"
-      @keydown.esc="closeEditor"
+      tabindex="-1"
     >
       <header class="subscription-dialog-header">
         <div class="subscription-dialog-title">
@@ -1347,7 +1359,14 @@ watch(() => props.view, applyView);
     </section>
   </div>
   <div v-if="selectedEvent" class="modal-backdrop" @click.self="selectedEvent = null">
-    <section class="modal" role="dialog" aria-modal="true" aria-label="更新详情">
+    <section
+      ref="eventDialog"
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="更新详情"
+      tabindex="-1"
+    >
       <header class="section-heading">
         <h2>更新详情</h2>
         <button class="icon-button" aria-label="关闭更新详情" @click="selectedEvent = null">
