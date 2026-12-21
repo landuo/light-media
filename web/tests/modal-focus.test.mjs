@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  createDialogFocusStack,
   dialogFocusables,
   dialogTabDestination,
   handleDialogKeydown,
@@ -121,4 +122,107 @@ test('custom import and CookieCloud dialogs bind the shared focus containment', 
     'utf8',
   );
   assert.equal(importSource.includes('keydown.esc.stop'), false, 'one Escape path only');
+});
+
+test('download review, add-download, and site-resource dialogs share the focus stack', () => {
+  for (const [name, root] of [
+    ['DownloadReview.vue', '<section'],
+    ['SiteResourceDialog.vue', '<section'],
+    ['AddDownloadDialog.vue', '<form'],
+  ]) {
+    const source = readFileSync(new URL('../src/components/' + name, import.meta.url), 'utf8');
+    assert.match(source, /useDialogFocus\(close\)/, name);
+    assert.match(source, /ref="dialog"/, name);
+    assert.match(source, /tabindex="-1"/, name);
+    assert.match(source, new RegExp(root + '[\\s\\S]*?role="dialog"'), name);
+  }
+  const add = readFileSync(
+    new URL('../src/components/AddDownloadDialog.vue', import.meta.url),
+    'utf8',
+  );
+  assert.match(add, /function close\(\) \{\s*if \(!busy\.value\) emit\('close'\)/);
+  const resource = readFileSync(
+    new URL('../src/components/SiteResourceDialog.vue', import.meta.url),
+    'utf8',
+  );
+  assert.match(resource, /function close\(\) \{\s*if \(active\.value\) return;\s*emit\('close'\)/);
+});
+
+function focusableContainer(name) {
+  const button = {
+    name,
+    focused: false,
+    focus() {
+      focused = this;
+      focusedElement = this;
+    },
+  };
+  return {
+    name,
+    button,
+    contains(child) {
+      return child === button;
+    },
+    focus() {
+      focusedElement = this;
+    },
+  };
+}
+let focusedElement;
+
+test('the dialog stack lets only the top dialog close or trap Tab', () => {
+  const stack = createDialogFocusStack();
+  const page = {
+    name: 'page',
+    focus() {
+      focusedElement = this;
+    },
+  };
+  const outer = focusableContainer('outer');
+  const inner = focusableContainer('inner');
+  let outerClosed = 0;
+  let innerClosed = 0;
+  focusedElement = page;
+  const outerEntry = stack.open(outer, () => outerClosed++, page);
+  const innerEntry = stack.open(inner, () => innerClosed++);
+  assert.equal(stack.depth(), 2);
+
+  const escape = key('Escape');
+  stack.keydown(escape);
+  assert.equal(innerClosed, 1);
+  assert.equal(outerClosed, 0, 'only the top dialog answers Escape');
+  assert.equal(escape.prevented, 1);
+
+  stack.close(innerEntry);
+  assert.equal(stack.depth(), 1);
+  assert.equal(focusedElement, outer, 'closing the inner dialog restores focus into the outer');
+
+  const outerEscape = key('Escape');
+  stack.keydown(outerEscape);
+  assert.equal(outerClosed, 1);
+  assert.equal(outerEscape.prevented, 1);
+
+  stack.close(outerEntry);
+  assert.equal(stack.depth(), 0);
+  assert.equal(focusedElement, page, 'closing the last dialog restores the original trigger');
+});
+
+test('a dialog stack restores the page trigger even when the parent unmounts first', () => {
+  const stack = createDialogFocusStack();
+  const page = {
+    name: 'page',
+    focus() {
+      focusedElement = this;
+    },
+  };
+  const outer = focusableContainer('outer');
+  const inner = focusableContainer('inner');
+  focusedElement = page;
+  const outerEntry = stack.open(outer, () => {}, page);
+  const innerEntry = stack.open(inner, () => {});
+  stack.close(outerEntry);
+  assert.equal(stack.depth(), 1);
+  stack.close(innerEntry);
+  assert.equal(stack.depth(), 0);
+  assert.equal(focusedElement, page);
 });

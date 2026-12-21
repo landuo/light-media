@@ -542,15 +542,32 @@ func newRecognitionSelectionFixture(t *testing.T, configure ...func(*recognition
 
 func recognitionSelectionClaim(t *testing.T, f *recognitionSelectionFixture) (Job, Intent) {
 	t.Helper()
-	job, err := f.app.claim(context.Background())
-	var body struct {
-		ID string `json:"id"`
+	ctx := context.Background()
+	for {
+		job, err := f.app.claim(ctx)
+		if err != nil {
+			t.Fatal("missing selected core download", job.Kind, err)
+		}
+		// Accepting one selected download legitimately queues completion
+		// preparation before the next selected download. This test covers
+		// selection context/restart, not completion; cancel that unrelated
+		// preparation so the next selected download can be claimed.
+		if job.Kind == "subscription_completion_prepare" {
+			if _, err := f.app.Store.DB.ExecContext(ctx, `UPDATE jobs SET state='cancelled',generation=generation+1 WHERE id=?`, job.ID); err != nil {
+				t.Fatal("cancel unrelated completion preparation", err)
+			}
+			f.app.indexRemove(job.ID)
+			continue
+		}
+		var body struct {
+			ID string `json:"id"`
+		}
+		var in Intent
+		if job.Kind != "download" || json.Unmarshal(job.Payload, &body) != nil || f.app.Store.Get(ctx, "intent", body.ID, &in) != nil {
+			t.Fatal("missing selected core download", job.Kind, err)
+		}
+		return job, in
 	}
-	var in Intent
-	if err != nil || job.Kind != "download" || json.Unmarshal(job.Payload, &body) != nil || f.app.Store.Get(context.Background(), "intent", body.ID, &in) != nil {
-		t.Fatal("missing selected core download", job.Kind, err)
-	}
-	return job, in
 }
 
 func recognitionSelectionRun(t *testing.T, f *recognitionSelectionFixture, job Job) {

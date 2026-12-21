@@ -152,7 +152,7 @@ func TestSubscriptionQualityActualFullModeNonePackFinishesAndThenOrganizes(t *te
 				}
 				var history, accepted, subs int
 				a.Store.DB.QueryRow(`SELECT COUNT(*) FROM plugin_record WHERE kind='subscription_history'`).Scan(&history)
-				a.Store.DB.QueryRow(`SELECT COUNT(*) FROM subscription_receipt WHERE 1=1`).Scan(&accepted)
+				a.Store.DB.QueryRow(`SELECT COUNT(*) FROM plugin_record WHERE kind='subscription_quality_accepted'`).Scan(&accepted)
 				a.Store.DB.QueryRow(`SELECT COUNT(*) FROM subscribe WHERE 1=1`).Scan(&subs)
 				if history != 0 || accepted != 1 || subs != 1 || adds.Load() != 1 {
 					t.Fatal("scope expansion discarded accepted fact or repeated external action", history, accepted, subs, adds.Load())

@@ -6,6 +6,7 @@ import { api, bytes, errorText, toast, ui } from '../api';
 import AppIcon from './AppIcon.vue';
 import DownloadTarget from './DownloadTarget.vue';
 import type { Candidate } from '../features/resources';
+import { useDialogFocus } from '../features/modal-focus';
 
 const props = defineProps<{ candidate: Candidate; request?: any; media?: any }>();
 const emit = defineEmits<{ close: []; done: [result: any]; error: [message: string] }>();
@@ -16,6 +17,10 @@ const downloader = ref(''),
   error = ref('');
 const mediaType = ref(props.media?.media_type || 'movie'),
   tmdbID = ref<number | undefined>(props.media?.id);
+function close() {
+  if (!busy.value) emit('close');
+}
+const { dialog } = useDialogFocus(close);
 const siteName = computed(
   () =>
     ui.settings?.sites?.find((s: any) => s.id === props.candidate.resource.site_id)?.name ||
@@ -116,12 +121,14 @@ async function start() {
 }
 </script>
 <template>
-  <div class="modal-backdrop" @click.self="!busy && emit('close')">
+  <div class="modal-backdrop" @click.self="close">
     <form
+      ref="dialog"
       class="modal download-dialog"
       role="dialog"
       aria-modal="true"
       aria-label="确认下载"
+      tabindex="-1"
       @submit.prevent="start"
     >
       <div class="section-heading">
@@ -130,13 +137,7 @@ async function start() {
           <h2>确认下载</h2>
           <p class="hint">{{ siteName }}{{ media?.title ? ' - ' + media.title : '' }}</p>
         </div>
-        <button
-          type="button"
-          class="icon-button"
-          aria-label="关闭"
-          :disabled="busy"
-          @click="emit('close')"
-        >
+        <button type="button" class="icon-button" aria-label="关闭" :disabled="busy" @click="close">
           <AppIcon name="close" />
         </button>
       </div>

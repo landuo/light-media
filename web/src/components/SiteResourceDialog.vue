@@ -5,6 +5,7 @@ import { candidateKey, type Candidate } from '../features/resources';
 import ResourceCard from './ResourceCard.vue';
 import AddDownloadDialog from './AddDownloadDialog.vue';
 import AppIcon from './AppIcon.vue';
+import { useDialogFocus } from '../features/modal-focus';
 const props = defineProps<{ site: { id: string; name: string; enabled: boolean } }>();
 const emit = defineEmits<{ close: [] }>();
 const query = ref(''),
@@ -18,6 +19,11 @@ const output = ref<any>(null),
   downloaded = ref<Record<string, string>>({});
 const request = ref({ query: '', page: 1 });
 const names = computed(() => ({ [props.site.id]: props.site.name }));
+function close() {
+  if (active.value) return;
+  emit('close');
+}
+const { dialog } = useDialogFocus(close);
 const selectedSet = computed(() => new Set(selected.value));
 const candidates = computed<Candidate[]>(() => output.value?.candidates || []);
 let alive = true;
@@ -71,18 +77,20 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div class="site-resource-backdrop" @click.self="emit('close')">
+  <div class="site-resource-backdrop" @click.self="close">
     <section
+      ref="dialog"
       class="site-resource-dialog"
       role="dialog"
       aria-modal="true"
+      tabindex="-1"
       :aria-label="site.name + ' 资源浏览'"
     >
       <header>
         <div class="site-resource-heading">
           <h2>{{ site.name }} 资源浏览</h2>
         </div>
-        <button class="icon-button" aria-label="关闭站点资源" @click="emit('close')">
+        <button class="icon-button" aria-label="关闭站点资源" @click="close">
           <AppIcon name="close" />
         </button>
       </header>

@@ -64,6 +64,8 @@ async function mount(
   new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'document', compiled)(
     (name) => {
       if (name === 'vue') return { ...vue, onBeforeUnmount: (fn) => unmount.push(fn) };
+      if (name === '../features/modal-focus')
+        return { useDialogFocus: () => ({ dialog: vue.ref() }) };
       if (name.startsWith('vuetify/')) return new Proxy({}, { get: (_, key) => ({ name: key }) });
       if (name.endsWith('.vue'))
         return { __esModule: true, default: { name: name.split('/').at(-1).replace('.vue', '') } };

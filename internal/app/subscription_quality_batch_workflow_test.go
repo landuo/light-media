@@ -96,7 +96,7 @@ func TestSubscriptionQualityActualBatchFullPackFirstKnownFailureFallbackUnknownS
 								t.Error(e)
 							}
 						} else {
-							if _, e := a.Store.DB.Exec(`DELETE FROM subscription_acquisition WHERE id=?`, job.ID); e != nil {
+							if _, e := a.Store.DB.Exec(`DELETE FROM plugin_record WHERE kind='subscription_acquisition' AND id=?`, job.ID); e != nil {
 								t.Error(e)
 							}
 						}
@@ -177,7 +177,7 @@ func TestSubscriptionQualityActualBatchFullPackFirstKnownFailureFallbackUnknownS
 						}
 					}
 					if branch == "root_deleted_after_add" {
-						if _, e := a.Store.DB.Exec(`DELETE FROM subscription_acquisition WHERE id=?`, job.ID); e != nil {
+						if _, e := a.Store.DB.Exec(`DELETE FROM plugin_record WHERE kind='subscription_acquisition' AND id=?`, job.ID); e != nil {
 							t.Error(e)
 						}
 					}
@@ -364,11 +364,11 @@ func TestSubscriptionQualityActualBatchFullPackFirstKnownFailureFallbackUnknownS
 				if branch == "receipt_tamper_cold" {
 					var sealed []byte
 					var key string
-					if ce = a.Store.DB.QueryRow(`SELECT id,payload FROM subscription_receipt WHERE 1=1`).Scan(&key, &sealed); ce != nil {
+					if ce = a.Store.DB.QueryRow(`SELECT id,payload FROM plugin_record WHERE kind='subscription_acquisition_receipt'`).Scan(&key, &sealed); ce != nil {
 						t.Fatal(ce)
 					}
 					sealed[len(sealed)-1] ^= 1
-					if _, ce = a.Store.DB.Exec(`UPDATE subscription_receipt SET payload=? WHERE id=?`, sealed, key); ce != nil {
+					if _, ce = a.Store.DB.Exec(`UPDATE plugin_record SET payload=? WHERE kind='subscription_acquisition_receipt' AND id=?`, sealed, key); ce != nil {
 						t.Fatal(ce)
 					}
 				}
@@ -440,8 +440,8 @@ func TestSubscriptionQualityActualBatchFullPackFirstKnownFailureFallbackUnknownS
 				if ce = a.Store.DB.QueryRow(`SELECT COUNT(*) FROM jobs WHERE kind='subscription_acquisition_receipt'`).Scan(&jobs); ce != nil {
 					t.Fatal(ce)
 				}
-				a.Store.DB.QueryRow(`SELECT COUNT(*) FROM subscription_receipt WHERE 1=1`).Scan(&facts)
-				a.Store.DB.QueryRow(`SELECT COUNT(*) FROM subscription_receipt WHERE 1=1`).Scan(&markers)
+				a.Store.DB.QueryRow(`SELECT COUNT(*) FROM plugin_record WHERE kind='subscription_quality_accepted'`).Scan(&facts)
+				a.Store.DB.QueryRow(`SELECT COUNT(*) FROM download_post_add WHERE 1=1`).Scan(&markers)
 				if jobs != 0 || facts != 0 || markers != 1 {
 					t.Fatal("missing scope fabricated native authority or dropped known receipt marker", jobs, facts, markers)
 				}

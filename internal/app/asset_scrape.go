@@ -734,7 +734,8 @@ func (a *App) runFNOSSync(ctx context.Context, job Job, assetID string) (returnE
 	}); err != nil {
 		return err
 	}
-	if err = a.revalidateAssetOperation(ctx, asset); err != nil {
+	current, err := a.currentFNOSAsset(ctx, asset)
+	if err != nil {
 		return err
 	}
 	libraryGUID, actual, err := matchFNOSDirectory(asset.Path, actual, libraries)
@@ -749,46 +750,62 @@ func (a *App) runFNOSSync(ctx context.Context, job Job, assetID string) (returnE
 		return err
 	}
 	defer release()
-	asset.FNOSState = "scan_requested"
-	asset.FNOSGUID = ""
-	if err = a.Store.Put(ctx, "asset", asset.ID, asset); err != nil {
+	current.FNOSState = "scan_requested"
+	current.FNOSGUID = ""
+	if err = a.Store.Put(ctx, "asset", current.ID, current); err != nil {
 		return err
 	}
 	defer func() {
 		if returnErr != nil {
 			persist, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			// Network calls run without importMu and may span a concurrent
-			// removal or state change. Never persist this stale pre-network
-			// snapshot over the newer authority record.
-			var current Asset
-			if err := a.Store.Get(persist, "asset", asset.ID, &current); err != nil ||
-				current.State == "removed" || current.State == "missing_confirmed" || current.State == "superseded" ||
-				current.RootID != asset.RootID || current.Path != asset.Path || mediaKey(current.Media) != mediaKey(asset.Media) {
+			// Network calls run without importMu and may span concurrent
+			// state updates or another sync. Only touch fields this sync owns
+			// on the current authority row.
+			var latest Asset
+			if err := a.Store.Get(persist, "asset", asset.ID, &latest); err != nil {
 				return
 			}
-			current.FNOSState = "needs_attention"
-			current.Error = a.clean(returnErr.Error())
-			_ = a.Store.Put(persist, "asset", asset.ID, current)
+			if latest.FNOSState == "visible" && latest.FNOSGUID != "" {
+				return // another sync published success while unlocked
+			}
+			eligible := (latest.State == "present" || latest.State == "external") &&
+				(latest.ScrapeState == "scraped" || latest.ScrapeState == "external") &&
+				latest.RootID == asset.RootID && latest.Path == asset.Path && mediaKey(latest.Media) == mediaKey(asset.Media)
+			if !eligible {
+				// Preserve the newer state/error (e.g. checkAsset missing/changed
+				// or removal); only clear our own pending scan marker.
+				if latest.FNOSState == "scan_requested" {
+					latest.FNOSState = "needs_attention"
+					_ = a.Store.Put(persist, "asset", latest.ID, latest)
+				}
+				return
+			}
+			latest.FNOSState = "needs_attention"
+			latest.Error = a.clean(returnErr.Error())
+			_ = a.Store.Put(persist, "asset", latest.ID, latest)
 		}
 	}()
 	scanDirectory := filepath.Dir(actual)
-	if asset.Media.MediaType == "tv" && importBool(asset.Renaming, true) {
+	if current.Media.MediaType == "tv" && importBool(current.Renaming, true) {
 		scanDirectory = filepath.Dir(scanDirectory)
 	}
 	scope := libraryGUID + ":" + filepath.ToSlash(scanDirectory)
-	lastScan, _ := time.Parse(time.RFC3339Nano, asset.FNOSScanAt)
-	if !pluginOwnsScan && (asset.FNOSScanScope != scope || lastScan.IsZero() || time.Since(lastScan) >= 2*time.Minute) {
+	lastScan, _ := time.Parse(time.RFC3339Nano, current.FNOSScanAt)
+	if !pluginOwnsScan && (current.FNOSScanScope != scope || lastScan.IsZero() || time.Since(lastScan) >= 2*time.Minute) {
 		if err = a.withoutImportLock(func() error {
 			return service.Scan(ctx, libraryGUID, filepath.ToSlash(scanDirectory))
 		}); err != nil {
 			return err
 		}
-		if err = a.revalidateAssetOperation(ctx, asset); err != nil {
+		current, err = a.currentFNOSAsset(ctx, asset)
+		if err != nil {
 			return err
 		}
-		asset.FNOSScanAt, asset.FNOSScanScope = now(), scope
-		if err = a.Store.Put(ctx, "asset", asset.ID, asset); err != nil {
+		// Scan metadata is owned by this pass, but never reset a concurrent
+		// visible result or unrelated fields.
+		current.FNOSScanAt, current.FNOSScanScope = now(), scope
+		if err = a.Store.Put(ctx, "asset", current.ID, current); err != nil {
 			return err
 		}
 	}
@@ -796,32 +813,36 @@ func (a *App) runFNOSSync(ctx context.Context, job Job, assetID string) (returnE
 		return err
 	}
 	kind := "Movie"
-	if asset.Media.MediaType == "tv" {
+	if current.Media.MediaType == "tv" {
 		kind = "Episode"
 	}
 	var guid string
 	if err = a.withoutImportLock(func() error {
 		var callErr error
-		guid, callErr = service.Verify(ctx, libraryGUID, asset.Media.Title, kind, filepath.ToSlash(actual))
+		guid, callErr = service.Verify(ctx, libraryGUID, current.Media.Title, kind, filepath.ToSlash(actual))
 		return callErr
 	}); err != nil {
 		return err
 	}
-	if err = a.revalidateAssetOperation(ctx, asset); err != nil {
+	current, err = a.currentFNOSAsset(ctx, asset)
+	if err != nil {
 		return err
 	}
-	asset.FNOSState = "visible"
-	asset.FNOSGUID = guid
-	asset.Error = ""
+	if current.FNOSState == "visible" && current.FNOSGUID != "" {
+		return nil // a concurrent sync already published the verified identity
+	}
+	current.FNOSState = "visible"
+	current.FNOSGUID = guid
+	current.Error = ""
 	tx, err := a.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = txPut(ctx, tx, "asset", asset.ID, asset); err != nil {
+	if err = txPut(ctx, tx, "asset", current.ID, current); err != nil {
 		return err
 	}
-	if err = recordDomainEventTx(ctx, tx, assetDomainEvent("library.visible", job, asset)); err != nil {
+	if err = recordDomainEventTx(ctx, tx, assetDomainEvent("library.visible", job, current)); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -829,4 +850,25 @@ func (a *App) runFNOSSync(ctx context.Context, job Job, assetID string) (returnE
 	}
 	a.event(ctx, job, "INFO", "fnos", "visible", "已根据实际父链、季集和服务器文件路径确认飞牛可见")
 	return nil
+}
+
+// currentFNOSAsset reloads the authority asset after an unlocked network
+// phase. Success writes are applied to this row so concurrent state, path or
+// ownership changes are preserved or rejected instead of being overwritten.
+func (a *App) currentFNOSAsset(ctx context.Context, expected Asset) (Asset, error) {
+	var current Asset
+	if err := a.Store.Get(ctx, "asset", expected.ID, &current); err != nil {
+		return current, err
+	}
+	if current.State == "removed" || current.State == "missing_confirmed" || current.State == "superseded" {
+		return current, bad("REVIEW_ASSET", "资产已移除或确认缺失，不能继续操作")
+	}
+	if current.RootID != expected.RootID || current.Path != expected.Path || mediaKey(current.Media) != mediaKey(expected.Media) {
+		return current, bad("REVIEW_ASSET_CHANGED", "资产路径或归属已变化，请重试")
+	}
+	if (current.State != "present" && current.State != "external") ||
+		(current.ScrapeState != "scraped" && current.ScrapeState != "external") {
+		return current, bad("REVIEW_ASSET_CHANGED", "资产状态或刮削状态已变化，请重试飞牛同步")
+	}
+	return current, nil
 }

@@ -57,36 +57,90 @@ export function handleDialogKeydown(
   }
 }
 
+type FocusEntry = {
+  container: HTMLElement | null;
+  close: () => void;
+  previous: HTMLElement | null;
+};
+
+function focusIfConnected(target: HTMLElement | null | undefined) {
+  if (!target || target.isConnected === false || typeof target.focus !== 'function') return;
+  target.focus();
+}
+
+// A small stack so nested custom dialogs (for example SiteResourceDialog ->
+// AddDownloadDialog) only let the top dialog answer Esc/Tab, and closing an
+// inner dialog returns focus into the dialog below it.
+export function createDialogFocusStack() {
+  const entries: FocusEntry[] = [];
+  let returnFocus: HTMLElement | null = null;
+  function open(
+    container: HTMLElement | null,
+    close: () => void,
+    previous: HTMLElement | null = null,
+  ) {
+    if (!entries.length) returnFocus = previous;
+    const entry: FocusEntry = { container, close, previous };
+    entries.push(entry);
+    return entry;
+  }
+  function close(entry: FocusEntry) {
+    const index = entries.indexOf(entry);
+    if (index < 0) return;
+    const wasTop = index === entries.length - 1;
+    entries.splice(index, 1);
+    if (!entries.length) {
+      const target = returnFocus;
+      returnFocus = null;
+      focusIfConnected(target);
+      return;
+    }
+    if (!wasTop) return;
+    const top = entries.at(-1)!;
+    if (entry.previous && top.container?.contains?.(entry.previous))
+      focusIfConnected(entry.previous);
+    else focusIfConnected(top.container);
+  }
+  function keydown(event: KeyboardEvent) {
+    const top = entries.at(-1);
+    if (top) handleDialogKeydown(event, top.container, top.close);
+  }
+  return { open, close, keydown, depth: () => entries.length };
+}
+
+const dialogStack = createDialogFocusStack();
+
 // Minimal keyboard containment for custom (non-Vuetify) modals: focus the
 // dialog container on mount, trap Tab at both ends, close on Escape, and restore
-// the previously focused element on unmount.
+// the previously focused element (or the dialog below) on unmount.
 export function useDialogFocus(close: () => void) {
   const dialog = ref<HTMLElement>();
-  let previous: HTMLElement | null = null;
+  let entry: FocusEntry | undefined;
   let listening = false;
   function onKeydown(event: KeyboardEvent) {
-    if (!dialog.value) return;
-    handleDialogKeydown(event, dialog.value, close);
+    dialogStack.keydown(event);
   }
   onMounted(() => {
     if (typeof document === 'undefined') return;
-    previous = (document.activeElement as HTMLElement | null) || null;
+    const previous = (document.activeElement as HTMLElement | null) || null;
+    entry = dialogStack.open(dialog.value ?? null, close, previous);
     document.addEventListener('keydown', onKeydown);
     listening = true;
     void nextTick(() => {
-      if (!dialog.value || typeof dialog.value.focus !== 'function') return;
-      if (previous && dialog.value.contains?.(previous)) return;
-      dialog.value.focus();
+      const container = dialog.value;
+      if (!container || typeof container.focus !== 'function') return;
+      if (previous && container.contains?.(previous)) return;
+      container.focus();
     });
   });
   onBeforeUnmount(() => {
     if (listening && typeof document !== 'undefined')
       document.removeEventListener('keydown', onKeydown);
     listening = false;
-    const target = previous;
-    previous = null;
-    if (target && target.isConnected !== false && typeof target.focus === 'function')
-      target.focus();
+    if (entry) {
+      dialogStack.close(entry);
+      entry = undefined;
+    }
   });
   return { dialog };
 }

@@ -4,6 +4,7 @@ import { VSelect } from 'vuetify/components/VSelect';
 import { ref, onMounted } from 'vue';
 import { api, action, ui, bytes, date, label, errorText, go } from '../api';
 import AppIcon from './AppIcon.vue';
+import { useDialogFocus } from '../features/modal-focus';
 const props = defineProps<{ intent: any }>();
 const emit = defineEmits<{ close: []; completed: [] }>();
 const data = ref<any>(null),
@@ -20,6 +21,10 @@ const data = ref<any>(null),
   error = ref(''),
   loading = ref(false);
 let identityGeneration = 0;
+function close() {
+  emit('close');
+}
+const { dialog } = useDialogFocus(close);
 function ready(file: any) {
   return (
     !file.mapping_error &&
@@ -135,14 +140,16 @@ onMounted(load);
 <template>
   <div class="modal-backdrop">
     <section
+      ref="dialog"
       class="modal wide review-dialog"
       role="dialog"
       aria-modal="true"
       aria-label="实际文件与人工纠错"
+      tabindex="-1"
     >
       <div class="section-heading">
         <h2>实际文件与人工纠错</h2>
-        <button class="icon-button" aria-label="关闭" @click="emit('close')">
+        <button class="icon-button" aria-label="关闭" @click="close">
           <AppIcon name="close" />
         </button>
       </div>
