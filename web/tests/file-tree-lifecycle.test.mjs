@@ -53,6 +53,11 @@ function mount(t, file, props, respond, options = {}) {
           },
         };
       if (name === '../features/file-browser') return browser;
+      if (name === '../features/modal-focus')
+        return {
+          useDialogFocus: () => ({ dialog: vue.ref() }),
+          useDialogFocusWhen: () => ({ dialog: vue.ref() }),
+        };
       return {};
     },
     module.exports,

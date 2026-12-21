@@ -63,6 +63,11 @@ async function openFiles(
   new Function('require', 'exports', compiled)((name) => {
     if (name === '../api') return apiModule;
     if (name === '../features/file-browser') return browser;
+    if (name === '../features/modal-focus')
+      return {
+        useDialogFocus: () => ({ dialog: vue.ref() }),
+        useDialogFocusWhen: () => ({ dialog: vue.ref() }),
+      };
     if (name.endsWith('.vue')) return { default: { name } };
     if (/^vuetify\/components\/(VTextField|VSelect|VTextarea|VVirtualScroll)$/.test(name)) {
       const component = name.split('/').at(-1);

@@ -15,6 +15,7 @@ import {
   type BrowserRoot,
 } from '../features/file-browser';
 import ReorganizeDialog from './ReorganizeDialog.vue';
+import { useDialogFocusWhen } from '../features/modal-focus';
 import FileDirectoryTree from './FileDirectoryTree.vue';
 import FileManagerIcon from './FileManagerIcon.vue';
 import AppIcon from './AppIcon.vue';
@@ -314,6 +315,24 @@ const recognitionOpen = ref(false),
   recognitionError = ref(''),
   recognized = ref<any>(null),
   recognizedPath = ref('');
+function closeOperation() {
+  if (!operationBusy.value) operation.value = '';
+}
+function closeScrape() {
+  if (!scrapeBusy.value) scrapeOpen.value = false;
+}
+function closeRecognition() {
+  recognitionOpen.value = false;
+}
+const { dialog: operationDialog } = useDialogFocusWhen(
+  () => Boolean(operation.value),
+  closeOperation,
+);
+const { dialog: scrapeDialog } = useDialogFocusWhen(() => scrapeOpen.value, closeScrape);
+const { dialog: recognitionDialog } = useDialogFocusWhen(
+  () => recognitionOpen.value,
+  closeRecognition,
+);
 async function recognize(item: BrowserItem) {
   recognitionOpen.value = true;
   recognitionBusy.value = true;
@@ -657,15 +676,17 @@ onUnmounted(() => {
       <div
         v-if="operation"
         class="file-dialog-backdrop"
-        @click.self="!operationBusy && (operation = '')"
+        @click.self="closeOperation"
       >
         <section
+          ref="operationDialog"
           class="file-action-dialog"
           role="dialog"
           aria-modal="true"
           :aria-label="
             operation === 'mkdir' ? '新建目录' : operation === 'rename' ? '重命名' : '确认删除'
           "
+          tabindex="-1"
         >
           <header>
             <h2>
@@ -675,7 +696,7 @@ onUnmounted(() => {
               class="file-icon-button"
               aria-label="关闭"
               :disabled="operationBusy"
-              @click="operation = ''"
+              @click="closeOperation"
             >
               <FileManagerIcon name="close" />
             </button>
@@ -698,7 +719,7 @@ onUnmounted(() => {
               }}？
             </p>
             <footer>
-              <button type="button" :disabled="operationBusy" @click="operation = ''">取消</button
+              <button type="button" :disabled="operationBusy" @click="closeOperation">取消</button
               ><button
                 :class="operation === 'delete' ? 'danger' : 'primary'"
                 :disabled="operationBusy"
@@ -720,16 +741,23 @@ onUnmounted(() => {
       <div
         v-if="scrapeOpen"
         class="file-dialog-backdrop"
-        @click.self="!scrapeBusy && (scrapeOpen = false)"
+        @click.self="closeScrape"
       >
-        <section class="file-action-dialog" role="dialog" aria-modal="true" aria-label="确认刮削">
+        <section
+          ref="scrapeDialog"
+          class="file-action-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label="确认刮削"
+          tabindex="-1"
+        >
           <header>
             <h2>{{ scrapeBusy ? '处理中' : '确认' }}</h2>
             <button
               class="file-icon-button"
               aria-label="关闭"
               :disabled="scrapeBusy"
-              @click="scrapeOpen = false"
+              @click="closeScrape"
             >
               <FileManagerIcon name="close" />
             </button>
@@ -745,7 +773,7 @@ onUnmounted(() => {
             }}
           </p>
           <footer>
-            <button :disabled="scrapeBusy" @click="scrapeOpen = false">取消</button
+            <button :disabled="scrapeBusy" @click="closeScrape">取消</button
             ><button class="primary" :disabled="scrapeBusy" @click="scrape">确认</button>
           </footer>
         </section>
@@ -753,20 +781,22 @@ onUnmounted(() => {
       <div
         v-if="recognitionOpen"
         class="file-dialog-backdrop"
-        @click.self="recognitionOpen = false"
+        @click.self="closeRecognition"
       >
         <section
+          ref="recognitionDialog"
           class="file-action-dialog recognize-dialog"
           role="dialog"
           aria-modal="true"
           aria-label="识别结果"
+          tabindex="-1"
         >
           <header>
             <h2>识别结果</h2>
             <button
               class="file-icon-button"
               aria-label="关闭识别结果"
-              @click="recognitionOpen = false"
+              @click="closeRecognition"
             >
               <FileManagerIcon name="close" />
             </button>
@@ -798,7 +828,7 @@ onUnmounted(() => {
               <p>{{ recognized.media?.overview }}</p>
             </div>
           </div>
-          <footer><button @click="recognitionOpen = false">关闭</button></footer>
+          <footer><button @click="closeRecognition">关闭</button></footer>
         </section>
       </div>
     </Teleport>

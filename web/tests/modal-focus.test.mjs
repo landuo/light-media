@@ -124,6 +124,18 @@ test('custom import and CookieCloud dialogs bind the shared focus containment', 
   assert.equal(importSource.includes('keydown.esc.stop'), false, 'one Escape path only');
 });
 
+test('FileManager operation, scrape, and recognition dialogs use the dynamic focus helper', () => {
+  const source = readFileSync(
+    new URL('../src/components/FileManager.vue', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /useDialogFocusWhen\(/);
+  assert.match(source, /ref="operationDialog"/);
+  assert.match(source, /ref="scrapeDialog"/);
+  assert.match(source, /ref="recognitionDialog"/);
+  assert.match(source, /function closeOperation\(\) \{\s*if \(!operationBusy\.value\) operation\.value = ''/);
+});
+
 test('SiteManager edit, delete, and statistics dialogs use the dynamic focus helper', () => {
   const source = readFileSync(
     new URL('../src/components/SiteManager.vue', import.meta.url),
