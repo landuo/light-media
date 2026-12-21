@@ -82,6 +82,8 @@ async function mount(
     editorOnly = false,
     initialMedia,
     images = false,
+    loadError = '',
+    calendarError = '',
   } = {},
 ) {
   const fixture = {
@@ -94,6 +96,8 @@ async function mount(
       navigation: [],
       confirm: false,
       failSave: false,
+      loadError,
+      calendarError,
     },
     mounted = [],
     module = { exports: {} };
@@ -110,8 +114,14 @@ async function mount(
   };
   const api = async (path, body, method) => {
     fixture.requests.push({ path, body: body === undefined ? undefined : copy(body), method });
-    if (path === '/subscriptions' && body === undefined) return fixture.items;
-    if (path.startsWith('/calendar?')) return { entries: [] };
+    if (path === '/subscriptions' && body === undefined) {
+      if (fixture.loadError) throw new Error(fixture.loadError);
+      return fixture.items;
+    }
+    if (path.startsWith('/calendar?')) {
+      if (fixture.calendarError) throw new Error(fixture.calendarError);
+      return { entries: [] };
+    }
     if (path === '/catalog/detail?kind=tv&id=42') return copy(media);
     if (path.startsWith('/subscriptions') && body) {
       if (fixture.failSave) throw new Error('订阅保存失败，请稍后重试');
@@ -572,4 +582,48 @@ test('calendar month and view navigation keeps the loaded subscription list', as
     'switching the calendar view must not reload subscriptions',
   );
   assert.equal(reads('/calendar?').length, 3);
+});
+
+test('a failed subscription read shows an inline error and retry instead of a false empty state', async (t) => {
+  const movie = subscription();
+  movie.media = { ...movie.media, media_type: 'movie' };
+  const app = await mount(t, {
+    view: 'subscriptions?type=movie',
+    items: [movie],
+    loadError: '订阅读取失败',
+  });
+  const alerts = () => app.nodes().filter((node) => node.props?.role === 'alert');
+  assert.ok(
+    alerts().some((node) => text(node).includes('订阅列表读取失败：订阅读取失败')),
+    'the failure is visible in the page',
+  );
+  assert.equal(
+    app.nodes().some((node) => node.props?.class === 'empty-state'),
+    false,
+    'a failed read must not claim there are no subscriptions',
+  );
+  app.fixture.loadError = '';
+  await app.click('重试');
+  await vue.nextTick();
+  assert.equal(alerts().length, 0);
+  assert.equal(app.nodes().filter((node) => node.props?.class === 'subscription-card').length, 1);
+});
+
+test('a failed calendar read offers an inline retry without claiming the month is empty', async (t) => {
+  const app = await mount(t, { view: 'calendar', calendarError: '日历读取失败' });
+  const alerts = () => app.nodes().filter((node) => node.props?.role === 'alert');
+  assert.ok(alerts().some((node) => text(node).includes('日历读取失败：日历读取失败')));
+  assert.equal(
+    alerts().some((node) => text(node).includes('订阅列表读取失败')),
+    false,
+    'the subscription list succeeded and is not blamed',
+  );
+  const calendarReads = () =>
+    app.fixture.requests.filter((request) => request.path.startsWith('/calendar?')).length;
+  assert.equal(calendarReads(), 1);
+  app.fixture.calendarError = '';
+  await app.click('重试');
+  await vue.nextTick();
+  assert.equal(alerts().length, 0);
+  assert.equal(calendarReads(), 2);
 });

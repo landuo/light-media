@@ -67,19 +67,19 @@ func (run *importAdmission) release() {
 const importClaimBatch = 64
 
 func (a *App) claimImportJob(ctx context.Context) (Job, error) {
-	job, err := a.claimImportJobAdmission(ctx)
+	job, _, err := a.claimImportJobAdmission(ctx)
 	if err == nil {
 		a.clearImportAdmissionBackoff()
 	}
 	return job, err
 }
 
-func (a *App) claimImportJobAdmission(ctx context.Context) (Job, error) {
+func (a *App) claimImportJobAdmission(ctx context.Context) (Job, bool, error) {
 	if a.importClaimProbe != nil {
 		a.importClaimProbe()
 	}
 	if a.paused() {
-		return Job{}, sql.ErrNoRows
+		return Job{}, false, sql.ErrNoRows
 	}
 	at := time.Now()
 	blocked := false
@@ -92,14 +92,14 @@ func (a *App) claimImportJobAdmission(ctx context.Context) (Job, error) {
  AND (created_at>? OR (created_at=? AND id>?))
  ORDER BY created_at,id LIMIT ?`, lastCreated, lastCreated, lastID, importClaimBatch)
 		if err != nil {
-			return Job{}, err
+			return Job{}, false, err
 		}
 		if len(jobs) == 0 {
 			break
 		}
 		for _, job := range jobs {
 			if err := ctx.Err(); err != nil {
-				return Job{}, err
+				return Job{}, false, err
 			}
 			run := a.importJobScope(ctx, job, native)
 			if job.RunAt > at.Unix() {
@@ -130,7 +130,7 @@ func (a *App) claimImportJobAdmission(ctx context.Context) (Job, error) {
 				a.importAdmissionsMu.Unlock()
 				if run.exclusive {
 					a.noteImportAdmissionBlocked(at)
-					return Job{}, sql.ErrNoRows // Let active work drain before an exclusive operation.
+					return Job{}, true, sql.ErrNoRows // Let active work drain before an exclusive operation.
 				}
 				waiting = append(waiting, run)
 				blocked = true
@@ -143,12 +143,12 @@ func (a *App) claimImportJobAdmission(ctx context.Context) (Job, error) {
 				job.UpdatedAt, job.ID, job.Generation, job.State, at.Unix())
 			if err != nil {
 				a.importAdmissionsMu.Unlock()
-				return Job{}, err
+				return Job{}, false, err
 			}
 			changed, err := result.RowsAffected()
 			if err != nil {
 				a.importAdmissionsMu.Unlock()
-				return Job{}, err
+				return Job{}, false, err
 			}
 			if changed == 0 {
 				a.importAdmissionsMu.Unlock()
@@ -161,7 +161,7 @@ func (a *App) claimImportJobAdmission(ctx context.Context) (Job, error) {
 			a.importAdmissions[job.ID] = run
 			job.importRun = run
 			a.importAdmissionsMu.Unlock()
-			return job, nil
+			return job, false, nil
 		}
 		last := jobs[len(jobs)-1]
 		lastCreated, lastID = last.CreatedAt, last.ID
@@ -175,7 +175,7 @@ func (a *App) claimImportJobAdmission(ctx context.Context) (Job, error) {
 		// admission release and backoff expiry clear or re-check this state.
 		a.noteImportAdmissionBlocked(at)
 	}
-	return Job{}, sql.ErrNoRows
+	return Job{}, blocked, sql.ErrNoRows
 }
 
 func (a *App) importJobScope(ctx context.Context, job Job, native bool) *importAdmission {

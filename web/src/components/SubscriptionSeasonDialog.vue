@@ -6,16 +6,25 @@ import { VCard, VCardItem, VCardTitle, VCardSubtitle, VCardText } from 'vuetify/
 import { VDivider } from 'vuetify/components/VDivider';
 import { VBtn } from 'vuetify/components/VBtn';
 import { VIcon } from 'vuetify/components/VIcon';
-import { action, api } from '../api';
+import { api, errorText } from '../api';
 
 const props = defineProps<{ subid: string; title?: string }>();
 const emit = defineEmits<{ close: []; files: [season: number] }>();
 const data = ref<any>(null);
 const loading = ref(true);
-onMounted(async () => {
-  data.value = await action(() => api('/subscriptions/' + props.subid + '/seasons'));
-  loading.value = false;
-});
+const error = ref('');
+async function load() {
+  loading.value = true;
+  error.value = '';
+  try {
+    data.value = await api('/subscriptions/' + props.subid + '/seasons');
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    loading.value = false;
+  }
+}
+onMounted(load);
 </script>
 
 <template>
@@ -41,6 +50,9 @@ onMounted(async () => {
         <VDivider />
         <VCardText>
           <p v-if="loading" class="season-loading">正在读取季信息…</p>
+          <div v-else-if="error" class="error-box" role="alert">
+            {{ error }} <button type="button" class="small" @click="load">重试</button>
+          </div>
           <table v-else-if="data" class="season-table">
             <thead>
               <tr>

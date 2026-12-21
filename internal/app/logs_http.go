@@ -211,6 +211,11 @@ func (a *App) streamLogs(w http.ResponseWriter, r *http.Request) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
+		// Logout or session expiry must end an open live-log stream too; the
+		// initial route check only covers the moment the stream was opened.
+		if !a.authenticated(r) {
+			return
+		}
 		started := time.Now()
 		for count := 0; count < 512; count++ {
 			entry, seq, gap, ok := a.logs.nextAfter(after)
@@ -370,7 +375,7 @@ func (a *App) frontendErrorAPI(w http.ResponseWriter, r *http.Request) (any, err
 		return nil, bad("INVALID_FRONTEND_ERROR", "前端诊断必须为一个JSON对象")
 	}
 	pages := map[string]bool{}
-	for _, p := range strings.Fields("home discover detail search subscriptions downloads import assets jobs settings logs calendar person workflows sites downloaders files history resource-search") {
+	for _, p := range strings.Fields("home discover explore explore-detail detail search subscriptions downloads import assets jobs settings logs calendar person workflows sites downloaders files history resource-search") {
 		pages[p] = true
 	}
 	codes := map[string]string{"VUE_RENDER_ERROR": "页面渲染发生异常", "UNHANDLED_REJECTION": "页面异步操作发生异常", "SCRIPT_ERROR": "页面脚本发生异常"}

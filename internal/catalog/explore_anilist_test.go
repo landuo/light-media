@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,6 +21,7 @@ func resetAniListTestCache(t *testing.T) {
 		aniListCache.Translations = nil
 		aniListCache.Expires = time.Time{}
 		aniListCache.ProxyDisabledTill = time.Time{}
+		aniListCache.refreshDone = nil
 		aniListCache.Unlock()
 	}
 	reset()
@@ -154,6 +156,72 @@ func TestAniListTranslationUnavailablePreservesNativeTitle(t *testing.T) {
 	media, err := explorer.Detail(context.Background(), "anilist", "tv", "1")
 	if err != nil || media.Title != "原始标题" {
 		t.Fatalf("translation failure discarded valid detail: %+v, %v", media, err)
+	}
+}
+
+func TestAniListTranslationRefreshDoesNotBlockOtherRequests(t *testing.T) {
+	resetAniListTestCache(t)
+	aniListCache.Lock()
+	aniListCache.ProxyDisabledTill = time.Now().Add(time.Hour)
+	aniListCache.Unlock()
+
+	translationsStarted := make(chan struct{})
+	releaseTranslations := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseTranslations) }) }
+	defer release()
+	graphqlCalls := make(chan struct{}, 2)
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Host {
+		case "raw.githubusercontent.com":
+			close(translationsStarted)
+			<-releaseTranslations
+			return aniListTestResponse(200, `[{"id":1,"title":"中文标题","synonyms":["别名"]}]`), nil
+		case "graphql.anilist.co":
+			graphqlCalls <- struct{}{}
+			return aniListTestResponse(200, `{"data":{"Media":{"id":1,"title":{"native":"Original"},"format":"TV"}}}`), nil
+		default:
+			return aniListTestResponse(500, `{}`), nil
+		}
+	})
+	explorer := NewExplorer(nil, transport)
+	type result struct {
+		media ExploreMedia
+		err   error
+	}
+	first := make(chan result, 1)
+	go func() {
+		media, err := explorer.Detail(context.Background(), "anilist", "tv", "1")
+		first <- result{media, err}
+	}()
+	select {
+	case <-translationsStarted:
+	case <-time.After(2 * time.Second):
+		release()
+		t.Fatal("translation refresh did not start")
+	}
+	<-graphqlCalls // the first request's GraphQL call happened before its refresh
+	second := make(chan result, 1)
+	go func() {
+		media, err := NewExplorer(nil, transport).Detail(context.Background(), "anilist", "tv", "1")
+		second <- result{media, err}
+	}()
+	select {
+	case <-graphqlCalls:
+	case <-time.After(2 * time.Second):
+		release()
+		t.Fatal("second AniList request was blocked by the translation refresh")
+	}
+	release()
+	for _, ch := range []chan result{first, second} {
+		select {
+		case got := <-ch:
+			if got.err != nil || got.media.Title != "中文标题" {
+				t.Fatalf("detail after refresh = %+v, %v", got.media, got.err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("AniList request did not finish after translation refresh")
+		}
 	}
 }
 

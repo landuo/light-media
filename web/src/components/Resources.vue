@@ -174,6 +174,17 @@ async function loadDownloads() {
   }
 }
 async function search() {
+  if (!selectedSites.value.length) {
+    error.value = (ui.settings?.sites || []).some((site: any) => site.enabled)
+      ? '请至少选择一个资源站点'
+      : '请先在站点管理中添加并启用资源站点';
+    return;
+  }
+  if (mappingsLoading.value) {
+    error.value = '正在加载已有季集映射，请稍候';
+    return;
+  }
+  if (mappingsError.value) return;
   searchController?.abort();
   const controller = new AbortController();
   searchController = controller;

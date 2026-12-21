@@ -37,14 +37,19 @@ func (a *App) catalogExploreAPI(r *http.Request, action string) (any, error) {
 	case "explore":
 		var p catalog.ExplorePage
 		method, kwargs := originalCatalogExploreModule(query, r.URL.Query())
+		// A fresh provider response is cached now; a cache hit or stale fallback
+		// must report the time that entry was stored, not the request time.
+		cachedAt := time.Now().UTC()
 		// Source discovery calls its module boundary on each request. Native
 		// provider caching remains inside this fallback and cannot hide plugins.
 		p, err = a.originalCatalogFeed(ctx, method, kwargs, query.Page, func() (catalog.ExplorePage, error) {
 			var core catalog.ExplorePage
-			_, e := a.cached(ctx, query.CacheKey(), time.Hour, &core, func() (any, error) { return explorer.Explore(ctx, query) })
+			at, e := a.cached(ctx, query.CacheKey(), time.Hour, &core, func() (any, error) { return explorer.Explore(ctx, query) })
+			if e == nil {
+				cachedAt = at
+			}
 			return core, e
 		})
-		cachedAt := time.Now().UTC()
 		if err != nil {
 			return nil, catalogExploreError(err)
 		}

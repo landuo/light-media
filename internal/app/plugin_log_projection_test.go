@@ -310,6 +310,7 @@ func TestPluginLogsProjectionFIFOFailureNeverBecomesSuccessfulLiveLine(t *testin
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest("GET", "/api/logs/stream?plugin_instance_id=one", nil)
+	request.AddCookie(cookie)
 	request.Header.Set("Last-Event-ID", fmt.Sprintf("%s:%d", a.logs.boot, after))
 	w := httptest.NewRecorder()
 	a.streamLogs(w, request)

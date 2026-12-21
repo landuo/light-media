@@ -377,6 +377,52 @@ func (a *App) importDueCount(at time.Time) int {
 	return count
 }
 
+// pruneStaleImportIndex drops due import heap entries whose authoritative row
+// is gone or is no longer the same queued generation. It runs only after the
+// SQL admission found no runnable queued import at all, so it never masks a
+// blocked admission or a real claim race.
+func (a *App) pruneStaleImportIndex(ctx context.Context) {
+	due := a.indexDue(importJobs, time.Now(), importClaimBatch)
+	if len(due) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(due))
+	for _, job := range due {
+		ids = append(ids, job.ID)
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return
+	}
+	rows, err := a.Store.reader().QueryContext(ctx, `SELECT id,state,generation FROM jobs WHERE id IN (SELECT value FROM json_each(?))`, string(raw))
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	type rowState struct {
+		state      string
+		generation int
+	}
+	found := make(map[string]rowState, len(due))
+	for rows.Next() {
+		var id string
+		var current rowState
+		if err := rows.Scan(&id, &current.state, &current.generation); err != nil {
+			return
+		}
+		found[id] = current
+	}
+	if rows.Err() != nil {
+		return
+	}
+	for _, job := range due {
+		current, ok := found[job.ID]
+		if !ok || current.state != "queued" || current.generation != job.Generation {
+			a.indexRemove(job.ID)
+		}
+	}
+}
+
 // laneAllows mirrors the kind filter the SQL claim applied per lane.
 func laneAllows(lane jobLane, kind string) bool {
 	switch kind {

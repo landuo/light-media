@@ -218,6 +218,9 @@ func (a *App) saveManagedSiteWithResponse(ctx context.Context, in SiteConfig, co
 	}
 	defer a.settingsMu.Unlock()
 	c := a.Settings()
+	// Settings() shares the cached site slice; detach before staging an edit so
+	// a failed save cannot leave the runtime snapshot changed.
+	c.Sites = slices.Clone(c.Sites)
 	if in.ID == "" {
 		in.ID = id("site")
 	}
@@ -271,6 +274,8 @@ func (a *App) saveSitePriorities(ctx context.Context, priorities []sitePriority)
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	config := a.Settings()
+	// Validate and stage on a detached slice; Settings() shares its cache.
+	config.Sites = slices.Clone(config.Sites)
 	seen := map[string]bool{}
 	for _, entry := range priorities {
 		if entry.Priority < 0 || entry.Priority > 10000 || seen[entry.ID] {
@@ -676,6 +681,8 @@ func (a *App) saveManagedDownloader(ctx context.Context, in ManagedDownloaderReq
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	c := a.Settings()
+	// Settings() shares the cached downloader slice; detach before staging.
+	c.Downloaders = slices.Clone(c.Downloaders)
 	in.SharedPaths = true
 	if in.ID == "" {
 		in.ID = id("downloader")

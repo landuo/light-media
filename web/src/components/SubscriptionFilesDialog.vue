@@ -6,12 +6,13 @@ import { VCard, VCardItem, VCardTitle, VCardSubtitle, VCardText } from 'vuetify/
 import { VDivider } from 'vuetify/components/VDivider';
 import { VBtn } from 'vuetify/components/VBtn';
 import { VIcon } from 'vuetify/components/VIcon';
-import { action, api } from '../api';
+import { api, errorText } from '../api';
 
 const props = defineProps<{ subid: string; season: number; title?: string }>();
 const emit = defineEmits<{ close: [] }>();
 const data = ref<any>(null);
 const loading = ref(true);
+const error = ref('');
 const labels: Record<string, string> = {
   library: '已入库',
   downloading: '下载中',
@@ -30,12 +31,20 @@ function size(value: number) {
   }
   return n.toFixed(n >= 10 || i === 0 ? 0 : 1) + ' ' + units[i];
 }
-onMounted(async () => {
-  data.value = await action(() =>
-    api('/subscriptions/' + props.subid + '/files?season=' + (props.season || 0)),
-  );
-  loading.value = false;
-});
+async function load() {
+  loading.value = true;
+  error.value = '';
+  try {
+    data.value = await api(
+      '/subscriptions/' + props.subid + '/files?season=' + (props.season || 0),
+    );
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    loading.value = false;
+  }
+}
+onMounted(load);
 </script>
 
 <template>
@@ -64,6 +73,9 @@ onMounted(async () => {
         <VDivider />
         <VCardText>
           <p v-if="loading" class="files-loading">正在读取文件信息…</p>
+          <div v-else-if="error" class="error-box" role="alert">
+            {{ error }} <button type="button" class="small" @click="load">重试</button>
+          </div>
           <template v-else-if="data">
             <div class="files-summary">
               <span>共 {{ data.summary.total }} 集</span>

@@ -134,3 +134,41 @@ func TestCatalogExploreImageRejectsOversizedUnknownLengthBody(t *testing.T) {
 		t.Fatal("oversized source image was cached")
 	}
 }
+
+func TestCatalogExploreReportsStoredCacheTimestamp(t *testing.T) {
+	a, _, _ := importTestApp(t)
+	query := url.Values{"source": {"douban"}, "type": {"movies"}, "sort": {"U"}, "page": {"1"}}
+	parsed, err := catalog.ParseExploreQuery(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedAt := time.Now().UTC().Add(-30 * time.Minute).Truncate(time.Second)
+	page := catalog.ExplorePage{
+		Results: []catalog.ExploreMedia{{Media: catalog.Media{Title: "缓存结果", MediaType: "movie"}, Source: "douban", SourceID: "123"}},
+		Page:    1,
+	}
+	if err := a.Store.Put(t.Context(), "cache", parsed.CacheKey(), map[string]any{"at": storedAt, "data": page}); err != nil {
+		t.Fatal(err)
+	}
+	value, err := a.catalogExploreAPI(httptest.NewRequest("GET", "/api/catalog/explore?"+query.Encode(), nil), "explore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		catalog.ExplorePage
+		CachedAt time.Time `json:"cached_at"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Results) != 1 || response.Results[0].Title != "缓存结果" {
+		t.Fatalf("unexpected cached result: %s", data)
+	}
+	if !response.CachedAt.Equal(storedAt) {
+		t.Fatalf("cached_at = %s, want stored cache time %s", response.CachedAt, storedAt)
+	}
+}

@@ -6,13 +6,14 @@ import { VCard, VCardItem, VCardTitle, VCardText } from 'vuetify/components/VCar
 import { VDivider } from 'vuetify/components/VDivider';
 import { VBtn } from 'vuetify/components/VBtn';
 import { VIcon } from 'vuetify/components/VIcon';
-import { action, api, image } from '../api';
+import { action, api, errorText, image } from '../api';
 import { exploreImage } from '../features/explore-media';
 
 const props = defineProps<{ type?: string }>();
 const emit = defineEmits<{ close: [] }>();
 const items = ref<any[]>([]);
 const loading = ref(true);
+const error = ref('');
 const deleting = ref('');
 
 function poster(item: any) {
@@ -34,8 +35,15 @@ async function load() {
   const query = props.type
     ? '?type=' + encodeURIComponent(props.type) + '&count=100'
     : '?count=100';
-  items.value = (await action(() => api('/subscriptions/history' + query))) || [];
-  loading.value = false;
+  loading.value = true;
+  error.value = '';
+  try {
+    items.value = (await api('/subscriptions/history' + query)) || [];
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    loading.value = false;
+  }
 }
 
 async function remove(item: any) {
@@ -73,6 +81,9 @@ onMounted(load);
         <VDivider />
         <VCardText>
           <p v-if="loading" class="history-loading">正在读取订阅历史…</p>
+          <div v-else-if="error" class="error-box" role="alert">
+            {{ error }} <button type="button" @click="load">重试</button>
+          </div>
           <p v-else-if="!items.length" class="history-empty">暂无订阅历史。</p>
           <div v-else class="history-list">
             <article v-for="row in rows" :key="row.item.id" class="history-item">

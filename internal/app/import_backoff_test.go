@@ -306,7 +306,7 @@ func BenchmarkImportBlockedAdmission(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if job, err := a.claimImportJobAdmission(ctx); !errors.Is(err, sql.ErrNoRows) {
+		if job, _, err := a.claimImportJobAdmission(ctx); !errors.Is(err, sql.ErrNoRows) {
 			b.Fatalf("blocked admission = %+v, %v", job, err)
 		}
 	}

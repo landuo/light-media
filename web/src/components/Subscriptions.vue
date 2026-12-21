@@ -17,6 +17,7 @@ import {
   label,
   go,
   clone,
+  errorText,
 } from '../api';
 import {
   subscriptionTarget,
@@ -82,6 +83,8 @@ const props = defineProps<{
   loading = ref(false);
 const calendarView = ref<CalendarView>('month'),
   calendarAnchor = ref(calendarDay(new Date()));
+const subscriptionsError = ref(''),
+  calendarError = ref('');
 const historyType = computed(() =>
   filterKind.value === 'movie' || filterKind.value === 'tv' ? filterKind.value : '',
 );
@@ -277,24 +280,40 @@ let subscriptionGeneration = 0,
   calendarGeneration = 0,
   loadingGeneration = 0;
 function readSubscriptions(generation: number) {
-  return api('/subscriptions').then((response) => {
-    if (generation !== subscriptionGeneration) return;
-    subs.value = Array.isArray(response) ? response : response?.items || [];
-    if (!props.editorOnly) emit('loaded', subs.value);
-  });
+  return api('/subscriptions').then(
+    (response) => {
+      if (generation !== subscriptionGeneration) return;
+      subscriptionsError.value = '';
+      subs.value = Array.isArray(response) ? response : response?.items || [];
+      if (!props.editorOnly) emit('loaded', subs.value);
+    },
+    (error) => {
+      if (generation === subscriptionGeneration) subscriptionsError.value = errorText(error);
+    },
+  );
 }
 function readCalendar(generation: number) {
   const visible = days.value.filter(Boolean);
   if (!visible.length) return Promise.resolve();
-  return api('/calendar?from=' + visible[0] + '&to=' + visible[visible.length - 1]).then((r) => {
-    if (generation === calendarGeneration) entries.value = r.entries || [];
-  });
+  return api('/calendar?from=' + visible[0] + '&to=' + visible[visible.length - 1]).then(
+    (r) => {
+      if (generation === calendarGeneration) {
+        calendarError.value = '';
+        entries.value = r.entries || [];
+      }
+    },
+    (error) => {
+      if (generation === calendarGeneration) calendarError.value = errorText(error);
+    },
+  );
 }
 async function load() {
   const subscriptions = ++subscriptionGeneration;
   const calendar = ++calendarGeneration;
   const loadingToken = ++loadingGeneration;
   loading.value = true;
+  subscriptionsError.value = '';
+  calendarError.value = '';
   try {
     await Promise.all([
       readSubscriptions(subscriptions),
@@ -312,6 +331,7 @@ async function loadCalendar() {
   const calendar = ++calendarGeneration;
   const loadingToken = ++loadingGeneration;
   loading.value = true;
+  calendarError.value = '';
   try {
     await readCalendar(calendar);
   } catch (e) {
@@ -578,6 +598,14 @@ watch(() => props.view, applyView);
       <AppIcon name="plus" />
     </button>
   </div>
+  <p v-if="!editorOnly && subscriptionsError" class="error-box" role="alert">
+    订阅列表读取失败：{{ subscriptionsError }}
+    <button class="small" :disabled="loading" @click="load">重试</button>
+  </p>
+  <p v-if="isCalendar && calendarError" class="error-box" role="alert">
+    日历读取失败：{{ calendarError }}
+    <button class="small" :disabled="loading" @click="loadCalendar">重试</button>
+  </p>
   <template v-if="isCalendar">
     <div class="calendar-toolbar">
       <div class="button-row">
@@ -668,7 +696,7 @@ watch(() => props.view, applyView);
           ><span>{{ eventComplete(entry) ? '已入库' : eventState(entry.entries[0]) }}</span>
         </button>
       </section>
-      <p v-if="!agendaDays.length && !loading" class="notice">没有更新安排。</p>
+      <p v-if="!agendaDays.length && !loading && !calendarError" class="notice">没有更新安排。</p>
     </div>
   </template>
   <template v-else-if="!editorOnly">
@@ -865,7 +893,7 @@ watch(() => props.view, applyView);
       <span>第 {{ listPage }} / {{ listPageCount }} 页 · 每页 {{ listPageSize }} 个</span>
       <button :disabled="listPage === listPageCount" @click="listPage++">下一页</button>
     </nav>
-    <div v-if="!subs.length && !loading" class="empty-state">
+    <div v-if="!subs.length && !loading && !subscriptionsError" class="empty-state">
       <span>◉</span>
       <h3>把下一部想看的作品加入这里</h3>
       <p>可以从发现页选择作品，或在此创建订阅。</p>

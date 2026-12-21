@@ -350,9 +350,27 @@ func TestLoggingFrontendWhitelistRateAndDiagnosticExport(t *testing.T) {
 		t.Fatal("logs unauthenticated")
 	}
 }
+func TestLoggingFrontendErrorsAcceptExplorePages(t *testing.T) {
+	a := newTestApp(t)
+	cookie := setupTestAdmin(t, a)
+	h := a.Handler()
+	for _, page := range []string{"explore", "explore-detail"} {
+		body := fmt.Sprintf(`{"page":%q,"code":"SCRIPT_ERROR","build":"0.1.0","message":"frontend error"}`, page)
+		if w := callTest(t, h, "POST", "/api/frontend-errors", body, cookie, ""); w.Code != 200 {
+			t.Fatalf("frontend error for %s rejected: %d %s", page, w.Code, w.Body)
+		}
+	}
+	flushTestLogs(t, a)
+	page, err := a.queryLogs(context.Background(), map[string]string{"module": "frontend"})
+	if err != nil || len(page.Entries) != 2 {
+		t.Fatalf("stored frontend errors = %d, %v", len(page.Entries), err)
+	}
+}
 func TestLoggingStreamRestartGapAndResumeEviction(t *testing.T) {
 	a := newTestApp(t)
+	cookie := setupTestAdmin(t, a)
 	r := httptest.NewRequest("GET", "/api/logs/stream", nil)
+	r.AddCookie(cookie)
 	r.Header.Set("Last-Event-ID", "instance_other:12")
 	w := httptest.NewRecorder()
 	a.streamLogs(w, r)
@@ -365,11 +383,34 @@ func TestLoggingStreamRestartGapAndResumeEviction(t *testing.T) {
 	a.logs.ringBytes = len(a.logs.ring[0].Data)
 	a.logs.mu.Unlock()
 	r = httptest.NewRequest("GET", "/api/logs/stream", nil)
+	r.AddCookie(cookie)
 	r.Header.Set("Last-Event-ID", a.logs.boot+":1")
 	w = httptest.NewRecorder()
 	a.streamLogs(w, r)
 	if !strings.Contains(w.Body.String(), "history_evicted") {
 		t.Fatal("resume eviction silent", w.Body)
+	}
+}
+
+func TestLoggingStreamClosesWhenSessionRevoked(t *testing.T) {
+	a := newTestApp(t)
+	cookie := setupTestAdmin(t, a)
+	if _, err := a.Store.DB.Exec(`DELETE FROM sessions`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r := httptest.NewRequest("GET", "/api/logs/stream", nil).WithContext(ctx)
+	r.AddCookie(cookie)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.streamLogs(httptest.NewRecorder(), r)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("revoked session kept the live log stream open")
 	}
 }
 func TestLoggingHistoricalCleanupPreservesPendingAndRecovery(t *testing.T) {

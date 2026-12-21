@@ -198,6 +198,10 @@ var aniListCache = struct {
 	Translations      map[int64]aniListTranslation
 	Expires           time.Time
 	ProxyDisabledTill time.Time
+	// refreshDone is non-nil while one caller refreshes the translation table;
+	// waiters block on it with their own context instead of the cache mutex, so
+	// an AniList refresh cannot block proxy-state reads or GraphQL requests.
+	refreshDone chan struct{}
 }{}
 
 func (e *Explorer) aniListRequest(ctx context.Context, query string, variables map[string]any) (aniListResponse, error) {
@@ -245,16 +249,51 @@ func (e *Explorer) aniListRequest(ctx context.Context, query string, variables m
 }
 
 func (e *Explorer) aniListTranslations(ctx context.Context) map[int64]aniListTranslation {
-	aniListCache.Lock()
-	defer aniListCache.Unlock()
-	if time.Now().Before(aniListCache.Expires) {
-		return aniListCache.Translations
+	for {
+		aniListCache.Lock()
+		if done := aniListCache.refreshDone; done != nil {
+			aniListCache.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				aniListCache.Lock()
+				translations := aniListCache.Translations
+				aniListCache.Unlock()
+				return translations
+			}
+		}
+		if time.Now().Before(aniListCache.Expires) {
+			translations := aniListCache.Translations
+			aniListCache.Unlock()
+			return translations
+		}
+		done := make(chan struct{})
+		aniListCache.refreshDone = done
+		// A failed refresh preserves the previous public dataset and retries later.
+		aniListCache.Expires = time.Now().Add(5 * time.Minute)
+		aniListCache.Unlock()
+
+		translations := e.refreshAniListTranslations(ctx)
+
+		aniListCache.Lock()
+		if translations != nil {
+			aniListCache.Translations = translations
+			aniListCache.Expires = time.Now().Add(24 * time.Hour)
+		} else {
+			translations = aniListCache.Translations
+		}
+		aniListCache.refreshDone = nil
+		close(done)
+		aniListCache.Unlock()
+		return translations
 	}
+}
+
+func (e *Explorer) refreshAniListTranslations(ctx context.Context) map[int64]aniListTranslation {
 	var raw []aniListTranslation
-	// A failed refresh preserves the previous public dataset and retries later.
-	aniListCache.Expires = time.Now().Add(5 * time.Minute)
 	if err := e.request(ctx, "anilist_translations", http.MethodGet, "/soruly/anilist-chinese/master/anilist-chinese.json", nil, nil, &raw); err != nil || len(raw) == 0 || len(raw) > 50_000 {
-		return aniListCache.Translations
+		return nil
 	}
 	translations := make(map[int64]aniListTranslation, len(raw))
 	clean := (&Client{}).text
@@ -271,8 +310,6 @@ func (e *Explorer) aniListTranslations(ctx context.Context) map[int64]aniListTra
 		}
 		translations[entry.ID] = entry
 	}
-	aniListCache.Translations = translations
-	aniListCache.Expires = time.Now().Add(24 * time.Hour)
 	return translations
 }
 

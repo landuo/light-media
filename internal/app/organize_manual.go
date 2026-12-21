@@ -784,6 +784,10 @@ func (a *App) recordManualOrganizeFailurePlan(ctx context.Context, path, wf stri
 	if e = tx.Commit(); e != nil {
 		return Job{}, e
 	}
+	// enqueueTx registered the import in the index before this transaction
+	// marked it failed; drop that queued copy or the poller would wake the
+	// import lane for a row SQL can never claim.
+	a.syncIndexFromRow(context.WithoutCancel(ctx), job.ID)
 	job.State, job.ErrorCode, job.ErrorMessage = "failed", code, a.clean(cause.Error())
 	a.broadcastOriginalScrapeBatch(ctx, events)
 	meta := a.jobLogMeta(ctx, job)
@@ -1267,6 +1271,7 @@ func (a *App) cancelOrganizeQueueFile(ctx context.Context, key string) (any, err
 	if e = tx.Commit(); e != nil {
 		return nil, e
 	}
+	a.syncIndexFromRow(ctx, item.JobID)
 	job, e := scanJob(a.Store.DB.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE id=?`, item.JobID))
 	if e != nil {
 		return nil, e

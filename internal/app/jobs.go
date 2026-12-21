@@ -328,10 +328,17 @@ func (a *App) claimImportJobFromIndex(ctx context.Context) (Job, error) {
 // this the import heap would keep treating the now-running job as queued and
 // wake the lane every second for the whole import.
 func (a *App) claimImportJobTracked(ctx context.Context) (Job, error) {
-	job, err := a.claimImportJobAdmission(ctx)
+	job, blocked, err := a.claimImportJobAdmission(ctx)
 	if err == nil {
 		a.clearImportAdmissionBackoff()
 		a.indexRefresh(job)
+		return job, nil
+	}
+	if errors.Is(err, sql.ErrNoRows) && !blocked {
+		// SQL is authoritative for queued imports. A due heap entry for a row
+		// cancelled/failed without an index update would otherwise wake this
+		// lane every poll forever because admission has nothing to claim.
+		a.pruneStaleImportIndex(ctx)
 	}
 	return job, err
 }

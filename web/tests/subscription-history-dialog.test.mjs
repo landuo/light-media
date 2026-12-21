@@ -41,11 +41,12 @@ function collect(root) {
   return nodes;
 }
 
-async function mount(t, initial = []) {
+async function mount(t, initial = [], failures = 0) {
   const items = initial.slice();
   const requests = [];
   const mounted = [];
   const module = { exports: {} };
+  let remainingFailures = failures;
   new Function('require', 'exports', compiled)((name) => {
     if (name === 'vue')
       return {
@@ -58,6 +59,10 @@ async function mount(t, initial = []) {
       return {
         api: async (path, body, method) => {
           requests.push({ path, method });
+          if (method !== 'DELETE' && remainingFailures > 0) {
+            remainingFailures--;
+            throw new Error('订阅历史读取失败');
+          }
           if (method === 'DELETE') {
             const id = decodeURIComponent(path.split('/').at(-1));
             const index = items.findIndex((item) => item.id === id);
@@ -67,6 +72,7 @@ async function mount(t, initial = []) {
           return items.map((item) => ({ ...item }));
         },
         action: async (fn) => fn(),
+        errorText: (error) => error.message,
         image: (path) => (path ? 'tmdb:' + path : ''),
       };
     if (name === '../features/explore-media')
@@ -162,4 +168,23 @@ test('deleting a history row still targets the row id and rerenders remaining la
       .map((node) => text(node)),
     ['Series Two (2025) 第 2 季', 'No Poster'],
   );
+});
+
+test('a failed history read shows an error with retry instead of the empty state', async (t) => {
+  const h = await mount(t, [], 1);
+  let alerts = h.nodes().filter((node) => node.props?.role === 'alert');
+  assert.equal(alerts.length, 1);
+  assert.match(text(alerts[0]), /订阅历史读取失败/);
+  assert.equal(
+    h.nodes().some((node) => node.props?.class === 'history-empty'),
+    false,
+    'a failed read must not claim there is no history',
+  );
+  const retry = h.nodes().find((node) => node.type === 'button' && text(node).trim() === '重试');
+  assert.ok(retry, 'the error offers a retry control');
+  await retry.props.onClick();
+  await h.flush();
+  alerts = h.nodes().filter((node) => node.props?.role === 'alert');
+  assert.equal(alerts.length, 0);
+  assert.ok(h.nodes().some((node) => node.props?.class === 'history-empty'));
 });

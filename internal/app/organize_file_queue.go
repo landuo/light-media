@@ -176,6 +176,7 @@ func (a *App) cancelOrganizeFile(ctx context.Context, job Job) (any, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	a.syncIndexFromRow(ctx, job.ID)
 	a.broadcastOriginalScrapeBatch(ctx, events)
 	return map[string]bool{"cancelled": true}, nil
 }
