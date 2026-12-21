@@ -1,0 +1,76 @@
+{
+  "date": "2026-12-21",
+  "feature": "逐功能 ponytail 审计（round 1–20）生产部署与验收检查",
+  "authorization": "用户要求将上述修改的功能推送到远程 main，并使用远程 main 最新代码部署到 NAS 进行生产测试。",
+  "remote": {
+    "repository": "https://github.com/landuo/light-media.git",
+    "branch": "main",
+    "pushed_commit": "2b985008d76dfb4af64b77a534a8518686c0da30",
+    "push": "bf94e2d2..2b985008 main -> main"
+  },
+  "build": {
+    "version": "0.58.169",
+    "build": "nas-manual-2b985008",
+    "arch": "linux/arm64",
+    "command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.169 -X light-media/internal/app.buildID=nas-manual-2b985008\" ./cmd/server",
+    "sha256": "32c5d59c9ec9d61d8687e50313e0be197f63b7540e4063c94e58d1e5f8319ef4",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.169"
+  },
+  "deployment": {
+    "nas": "192.168.8.129",
+    "compose_dir": "/vol1/1000/docker/light-media",
+    "previous_version": "0.58.168",
+    "previous_build": "nas-manual-9caa5bc4",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-feature-audit-0.58.169",
+    "compose_change": "仅将 /usr/local/bin/light-media 的 bind source 由 light-media-server-0.58.168 改为 light-media-server-0.58.169；无 schema 或数据迁移。",
+    "container_id": "c5d438be92f7",
+    "container_image": "light-media-nas:0.58.120",
+    "container_started_at": "2026-12-21T15:57:40.199768454Z",
+    "restart_count": 0,
+    "oom_killed": false
+  },
+  "production_health": {
+    "healthz": "status=ok",
+    "version": "0.58.169",
+    "build": "nas-manual-2b985008",
+    "automation": "running",
+    "plugins_loaded": 19,
+    "plugins_enabled": 15,
+    "homepage_http": 200,
+    "startup": "数据库版本 1；启动恢复 0 个未完成任务；自动化运行中"
+  },
+  "production_checks": {
+    "database": {
+      "audit_log_rows": 2863,
+      "plugin_record_audit_rows": 0,
+      "site_cooldown_rows": 5,
+      "note": "/api/audit 改读 audit_log；旧 plugin_record audit 表为空，生产 audit_log 有真实记录。"
+    },
+    "api": {
+      "/api/settings": "200；响应不含 github_token / repo_github_token 键；secret_state.github_token=false、repo_github_token=false。",
+      "/api/plugins/markets": "200；只含 github_token_set/repo_github_token_set 标志（当前 false），无凭据值。",
+      "/api/audit": "200；返回真实审计字段 actor/http_status/operation/request_id/time；limit=5 时仍返回 100（既有接口固定 100 行为，本次未改）。",
+      "/api/sites/export": "200；导出含站点凭据（预期）；随后 /api/audit 出现 1 条 GET.sites.export 记录，审计记录字段仅 actor/http_status/operation/request_id/time，无 cookie 字段。"
+    },
+    "browser": {
+      "environment": "现有已登录本地 Chrome，通过 browser-use 操作生产 http://192.168.8.129:3120；未在命令行/报告中输出密码或会话 Cookie。",
+      "site_manager_add": "添加站点弹窗打开后焦点在 .site-editor；CDP Escape 关闭；焦点恢复到“添加站点”按钮。",
+      "site_statistics": "站点统计弹窗打开后焦点在 .manager-wide；Escape 关闭；焦点恢复到“站点统计”按钮。",
+      "subscription_editor": "新建订阅弹窗打开后焦点在 .subscription-dialog；Escape 关闭；焦点恢复到“新建订阅”按钮。",
+      "file_manager_rename": "重命名弹窗打开后焦点在 .file-action-dialog；Escape 关闭；触发菜单已移除，焦点落回 BODY（未恢复到原菜单按钮）。",
+      "reorganize": "手动整理弹窗打开后焦点在 .reorganize-dialog；Escape 关闭；触发菜单已移除，焦点落回 BODY。"
+    }
+  },
+  "observed_issues": [
+    "MergeMessageNotify 插件日志出现 QQ Bot（腾讯官方）消息发送异常（ERROR）；发生在部署后运行期间，未确认是否部署前已存在，未做修改。",
+    "命令菜单元数据已准备、核心尚无菜单注册提供方（WARN，既有日志）。",
+    "FileManager/ReorganizeDialog 关闭后若原触发菜单已从 DOM 移除，焦点落回 BODY；弹窗本身初始聚焦/Esc 正常，未改共享 helper。",
+    "/api/audit 忽略 limit 参数（始终 100），既有接口行为，本次未改。"
+  ],
+  "scope_limits": [
+    "未在生产执行写操作（站点配置、目录规则、订阅/下载/整理、文件删除等）；仅做健康、只读 API、审计 GET、DB 只读计数和浏览器打开/关闭弹窗检查。",
+    "未做真实下载器/站点/飞牛/NAS 文件写入的端到端验收；未执行完整 internal/app 全量测试。",
+    "生产浏览器只验证了部分弹窗焦点/Esc，未逐页验收所有前端修改。"
+  ],
+  "rollback": "恢复 /vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-feature-audit-0.58.169 为 compose.yaml（bind 指回 light-media-server-0.58.168），在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧二进制保留，无数据库变更。"
+}
