@@ -175,6 +175,7 @@ func TestOriginalHostStorageActualSDKPinnedSourceFilesCloneAndColdRecovery(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	cold.pluginBuiltinDisabled = true
 	defer cold.Close()
 	cold.Start(context.Background())
 	loaded, ok := cold.pluginRunningInstances.Load("OwnedHostServicescopy")

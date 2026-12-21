@@ -49,6 +49,7 @@ func TestOriginalHostBusinessMediaExtensionsActualSDKFixedSource(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				a.pluginBuiltinDisabled = true
 				t.Cleanup(func() { _ = a.Close() })
 			}
 			cookie, worker := hostBusinessFixture(t, a)
@@ -122,6 +123,7 @@ func TestOriginalHostBusinessMediaExtensionsActualSDKColdAndClone(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	cold.pluginBuiltinDisabled = true
 	defer cold.Close()
 	if err := cold.initializeOriginalPlugins(context.Background()); err != nil {
 		t.Fatal(err)
@@ -189,6 +191,7 @@ func TestOriginalHostBusinessMediaExtensionsStartupSnapshotAndLiveAPI(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	cold.pluginBuiltinDisabled = true
 	defer cold.Close()
 	if err := cold.initializeOriginalPlugins(context.Background()); err != nil {
 		t.Fatal(err)

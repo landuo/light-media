@@ -182,6 +182,7 @@ func TestOriginalHostBusinessSettingsActualSDKLiveParserAndColdPersistence(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	cold.pluginBuiltinDisabled = true
 	defer cold.Close()
 	if err = cold.initializeOriginalPlugins(context.Background()); err != nil {
 		t.Fatal(err)
