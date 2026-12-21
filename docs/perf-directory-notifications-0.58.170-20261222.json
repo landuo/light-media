@@ -1,0 +1,65 @@
+{
+  "date": "2026-12-22",
+  "feature": "设置→目录页加载优化与通知中心后台任务加载优化",
+  "authorization": "用户报告：从其他页面点击设置并选中目录 tab 时目录列表加载很慢，要求 1 秒内展示；通知中心点击后台任务有时也加载很慢。",
+  "source_commit": "3d595c7f8c47e6f19187bbeb93529b222b1b1558",
+  "changes": {
+    "directory_manager": "DirectoryManager 每次 load 只发起一次 /api/directories/transfer-types，所有目录卡共享同一 Promise；原实现对每个目录卡调用两次（固定 DirectoryCard 契约），5 个目录最多 10 次请求。",
+    "notifications": "状态接口报告未读后台任务时预取 /api/notifications；loadNotifications 复用在途 Promise，避免打开面板时重复请求；刷新期间保留已加载通知；标记全部/单条已读后先等待在途读取再刷新，避免旧响应覆盖。",
+    "tests": "新增 directory-manager-load 共享请求测试、app-loading 预取/复用测试；前端 npm test 732 通过。"
+  },
+  "measurements": {
+    "environment": "本地已登录 Chrome 通过 browser-use 访问 http://192.168.8.129:3120（0.58.170，bundle index-BkhREldy.js）；时间为客户端从点击到目标内容出现的耗时。",
+    "directory_before": {
+      "bundle": "0.58.169 旧页面（未刷新）",
+      "click_to_content_ms": 460.4,
+      "requests": [
+        "/api/directories/manage 346ms",
+        "/api/directories/transfer-types 4 次（13/18/22/26ms）"
+      ],
+      "note": "旧实现每个目录卡两次请求；抓包观察到 4 次，5 个目录最多 10 次。"
+    },
+    "directory_after": {
+      "bundle": "0.58.170 新页面",
+      "click_to_content_ms": 214.4,
+      "requests": [
+        "/api/directories/manage 81ms",
+        "/api/directories/transfer-types 1 次 7ms"
+      ]
+    },
+    "notifications_before": {
+      "panel_ms": 13.7,
+      "tasks_ms": 69.2,
+      "api": "/api/notifications 66ms（打开时冷读）"
+    },
+    "notifications_after": {
+      "prefetch_before_open_ms": 37,
+      "panel_ms": 23.4,
+      "tasks_ms": 9.8,
+      "api_during_open": "未观察到新的 /api/notifications 请求（打开时已有缓存/在途复用）"
+    }
+  },
+  "deployment": {
+    "version": "0.58.170",
+    "build": "nas-manual-3d595c7f",
+    "arch": "linux/arm64",
+    "sha256": "beb2af614b228631f3739fe234e7a30db3f9c51c24a0760faf5e24d969691ee1",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.170",
+    "container_id": "464df0d55898",
+    "container_started_at": "2026-12-21T16:32:47.831038782Z",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-perf-0.58.170",
+    "compose_change": "仅将 /usr/local/bin/light-media bind source 由 0.58.169 改为 0.58.170；无 schema 或数据变更。",
+    "health": "status=ok, version=0.58.170, build=nas-manual-3d595c7f, automation=running, plugins_loaded=19, plugins_enabled=15"
+  },
+  "verification": {
+    "frontend": "npm test 732 pass / 0 fail; npm run check; npm run build（入口 index-BkhREldy.js 337.86 kB / gzip 113.69 kB）",
+    "go": "go test ./... -count=1 退出码 0；go vet ./... 退出码 0",
+    "production": "健康检查通过；目录 tab 214.4ms；通知中心预取 37ms，面板 23.4ms，后台任务 9.8ms；生产容器启动后 restarts=0。"
+  },
+  "rollback": "恢复 /vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-perf-0.58.170 为 compose.yaml（bind 指回 light-media-server-0.58.169），在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧二进制保留。",
+  "limits": [
+    "耗时为本机到 NAS 的实测，未模拟外网/高延迟/并发站点刷新下的最坏情况。",
+    "通知预取仅在状态接口报告未读后台任务时触发；无未读时仍为首次打开冷读。",
+    "本轮未修改后端通知查询或目录查询 SQL；优化集中在前端请求次数与缓存/预取。"
+  ]
+}
