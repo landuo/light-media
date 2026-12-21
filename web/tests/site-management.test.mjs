@@ -131,7 +131,10 @@ async function mount(t, name, options = {}) {
     if (dependency === 'vue3-apexcharts') return { name: 'VueApexCharts' };
     if (dependency === '../features/site-data') return siteData;
     if (dependency === '../features/modal-focus')
-      return { useDialogFocus: () => ({ dialog: vue.ref() }) };
+      return {
+        useDialogFocus: () => ({ dialog: vue.ref() }),
+        useDialogFocusWhen: () => ({ dialog: vue.ref() }),
+      };
     if (dependency === 'vue')
       return {
         ...vue,

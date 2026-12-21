@@ -10,6 +10,7 @@ import CookieCloudSyncDialog from './CookieCloudSyncDialog.vue';
 import SiteResourceDialog from './SiteResourceDialog.vue';
 import AppIcon from './AppIcon.vue';
 import SiteIcon from './SiteIcon.vue';
+import { useDialogFocusWhen } from '../features/modal-focus';
 
 const SiteUserDataDialog = defineAsyncComponent(() => import('./SiteUserDataDialog.vue'));
 
@@ -67,6 +68,27 @@ const working = computed(
     batch.value.running ||
     importVisible.value ||
     cookieCloudVisible.value,
+);
+function closeEditor() {
+  if (!saving.value) editing.value = null;
+}
+function closeDelete() {
+  if (!working.value) deleting.value = null;
+}
+function closeStatistics() {
+  statistics.value = false;
+}
+const { dialog: editorDialog } = useDialogFocusWhen(
+  () => Boolean(editing.value),
+  closeEditor,
+);
+const { dialog: deleteDialog } = useDialogFocusWhen(
+  () => Boolean(deleting.value),
+  closeDelete,
+);
+const { dialog: statisticsDialog } = useDialogFocusWhen(
+  () => statistics.value,
+  closeStatistics,
 );
 const transferBlocked = computed(
   () =>
@@ -787,12 +809,14 @@ onUnmounted(() => {
       @finished="cookieCloudFinished"
     />
     <SiteResourceDialog v-if="resources" :site="resources" @close="resources = null" />
-    <div v-if="editing" class="manager-backdrop" @click.self="!saving && (editing = null)">
+    <div v-if="editing" class="manager-backdrop" @click.self="closeEditor">
       <form
+        ref="editorDialog"
         class="manager-dialog site-editor"
         role="dialog"
         aria-modal="true"
         aria-label="编辑站点配置"
+        tabindex="-1"
         @submit.prevent="save"
       >
         <header>
@@ -808,7 +832,7 @@ onUnmounted(() => {
             class="icon-button"
             aria-label="关闭站点编辑"
             :disabled="saving"
-            @click="editing = null"
+            @click="closeEditor"
           >
             <AppIcon name="close" />
           </button>
@@ -1014,26 +1038,28 @@ onUnmounted(() => {
         </div>
         <p v-if="error" class="error-box site-editor-error" role="alert">{{ error }}</p>
         <footer>
-          <button type="button" :disabled="saving" @click="editing = null">取消</button
+          <button type="button" :disabled="saving" @click="closeEditor">取消</button
           ><button type="submit" class="primary" :disabled="saving">
             {{ saving ? '保存中…' : original ? '保存' : '添加站点' }}
           </button>
         </footer>
       </form>
     </div>
-    <div v-if="deleting" class="manager-backdrop" @click.self="!working && (deleting = null)">
+    <div v-if="deleting" class="manager-backdrop" @click.self="closeDelete">
       <section
+        ref="deleteDialog"
         class="manager-dialog delete-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="删除站点确认"
+        tabindex="-1"
       >
         <h2>删除站点</h2>
         <p>确定删除「{{ deleting.config.name }}」的连接配置和本应用统计记录？</p>
         <p class="manager-note">站点账户及下载器中的任务不会被删除。</p>
         <p v-if="error" class="error-box">{{ error }}</p>
         <footer>
-          <button :disabled="working" @click="deleting = null">取消</button
+          <button :disabled="working" @click="closeDelete">取消</button
           ><button class="danger" :disabled="working" @click="remove">删除</button>
         </footer>
       </section>
@@ -1046,16 +1072,18 @@ onUnmounted(() => {
       @close="history = null"
       @refreshed="data = $event"
     />
-    <div v-if="statistics" class="manager-backdrop" @click.self="statistics = false">
+    <div v-if="statistics" class="manager-backdrop" @click.self="closeStatistics">
       <section
+        ref="statisticsDialog"
         class="manager-dialog manager-wide"
         role="dialog"
         aria-modal="true"
         aria-label="站点统计"
+        tabindex="-1"
       >
         <header>
           <h2>站点统计</h2>
-          <button class="icon-button" aria-label="关闭站点统计" @click="statistics = false">
+          <button class="icon-button" aria-label="关闭站点统计" @click="closeStatistics">
             <AppIcon name="close" />
           </button>
         </header>

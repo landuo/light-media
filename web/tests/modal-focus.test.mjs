@@ -124,6 +124,18 @@ test('custom import and CookieCloud dialogs bind the shared focus containment', 
   assert.equal(importSource.includes('keydown.esc.stop'), false, 'one Escape path only');
 });
 
+test('SiteManager edit, delete, and statistics dialogs use the dynamic focus helper', () => {
+  const source = readFileSync(
+    new URL('../src/components/SiteManager.vue', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /useDialogFocusWhen\(/);
+  assert.match(source, /ref="editorDialog"/);
+  assert.match(source, /ref="deleteDialog"/);
+  assert.match(source, /ref="statisticsDialog"/);
+  assert.match(source, /function closeEditor\(\) \{\s*if \(!saving\.value\) editing\.value = null/);
+});
+
 test('Subscriptions editor and update details use the dynamic focus helper', () => {
   const source = readFileSync(
     new URL('../src/components/Subscriptions.vue', import.meta.url),
