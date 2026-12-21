@@ -124,6 +124,12 @@ test('custom import and CookieCloud dialogs bind the shared focus containment', 
   assert.equal(importSource.includes('keydown.esc.stop'), false, 'one Escape path only');
 });
 
+test('PathPicker uses the dynamic focus helper for its teleported dialog', () => {
+  const source = readFileSync(new URL('../src/components/PathPicker.vue', import.meta.url), 'utf8');
+  assert.match(source, /useDialogFocusWhen\(\(\) => opened\.value, close\)/);
+  assert.match(source, /<section[\s\S]*?ref="dialog"[\s\S]*?role="dialog"[\s\S]*?tabindex="-1"/);
+});
+
 test('download review, add-download, site-resource, and multi-season dialogs share the focus stack', () => {
   for (const [name, root] of [
     ['DownloadReview.vue', '<section'],

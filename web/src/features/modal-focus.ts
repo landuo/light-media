@@ -1,4 +1,4 @@
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -142,5 +142,53 @@ export function useDialogFocus(close: () => void) {
       entry = undefined;
     }
   });
+  return { dialog };
+}
+
+// Dynamic variant for dialogs rendered conditionally inside an always-mounted
+// component (for example a Teleport opened from a path input). The stack entry
+// exists only while `open()` is true, and the container is attached after the
+// first render tick.
+export function useDialogFocusWhen(open: () => boolean, close: () => void) {
+  const dialog = ref<HTMLElement>();
+  let entry: FocusEntry | undefined;
+  let listening = false;
+  function onKeydown(event: KeyboardEvent) {
+    dialogStack.keydown(event);
+  }
+  function leave() {
+    if (listening && typeof document !== 'undefined')
+      document.removeEventListener('keydown', onKeydown);
+    listening = false;
+    if (entry) {
+      dialogStack.close(entry);
+      entry = undefined;
+    }
+  }
+  function enter() {
+    if (entry || typeof document === 'undefined') return;
+    const previous = (document.activeElement as HTMLElement | null) || null;
+    entry = dialogStack.open(dialog.value ?? null, close, previous);
+    document.addEventListener('keydown', onKeydown);
+    listening = true;
+    void nextTick(() => {
+      const container = dialog.value;
+      if (!container || !entry) return;
+      entry.container = container;
+      if (previous && container.contains?.(previous)) return;
+      if (typeof container.focus === 'function') container.focus();
+    });
+  }
+  onMounted(() => {
+    watch(
+      open,
+      (value) => {
+        if (value) enter();
+        else leave();
+      },
+      { immediate: true },
+    );
+  });
+  onBeforeUnmount(leave);
   return { dialog };
 }

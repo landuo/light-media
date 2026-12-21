@@ -2,6 +2,7 @@
 import { computed, ref, useId } from 'vue';
 import { VTextField } from 'vuetify/components/VTextField';
 import { api, errorText } from '../api';
+import { useDialogFocusWhen } from '../features/modal-focus';
 import FileManagerIcon from './FileManagerIcon.vue';
 const props = defineProps<{
   modelValue: string;
@@ -81,6 +82,7 @@ function close() {
   opened.value = false;
   generation++;
 }
+const { dialog } = useDialogFocusWhen(() => opened.value, close);
 function choose() {
   if (listing.value?.path && !loading.value && !error.value) {
     emit('update:modelValue', listing.value.path);
@@ -114,7 +116,14 @@ function choose() {
     </VTextField>
     <Teleport to="body"
       ><div v-if="opened" class="modal-backdrop" @click.self="close">
-        <section class="modal wide" role="dialog" aria-modal="true" :aria-label="'选择 ' + label">
+        <section
+          ref="dialog"
+          class="modal wide"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="'选择 ' + label"
+          tabindex="-1"
+        >
           <header class="section-heading">
             <h2>选择目录</h2>
             <button type="button" class="icon-button" aria-label="关闭目录选择" @click="close">
