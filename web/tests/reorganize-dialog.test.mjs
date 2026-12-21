@@ -51,6 +51,11 @@ function openDialog(t, initial = {}, options = {}) {
   new Function('require', 'exports', compiled)((name) => {
     if (name === '../api') return apiModule;
     if (name === '../features/bounded-read') return { boundedRead: (read, signal) => read(signal) };
+    if (name === '../features/modal-focus')
+      return {
+        useDialogFocus: () => ({ dialog: vue.ref() }),
+        useDialogFocusWhen: () => ({ dialog: vue.ref() }),
+      };
     if (name === './FileManagerIcon.vue') return { default: {} };
     if (name === './DirectoryPathPicker.vue') return { name: 'DirectoryPathPicker' };
     if (/^vuetify\/components\/(VTextField|VSelect|VTextarea|VBtn|VTooltip)$/.test(name)) {

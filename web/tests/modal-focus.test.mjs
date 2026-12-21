@@ -124,6 +124,18 @@ test('custom import and CookieCloud dialogs bind the shared focus containment', 
   assert.equal(importSource.includes('keydown.esc.stop'), false, 'one Escape path only');
 });
 
+test('ReorganizeDialog and its media selector share the focus stack', () => {
+  const source = readFileSync(
+    new URL('../src/components/ReorganizeDialog.vue', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /useDialogFocus\(close\)/);
+  assert.match(source, /useDialogFocusWhen\(\s*\(\) => picker\.value/);
+  assert.match(source, /ref="dialog"/);
+  assert.match(source, /ref="mediaDialog"/);
+  assert.match(source, /tabindex="-1"/);
+});
+
 test('PathPicker uses the dynamic focus helper for its teleported dialog', () => {
   const source = readFileSync(new URL('../src/components/PathPicker.vue', import.meta.url), 'utf8');
   assert.match(source, /useDialogFocusWhen\(\(\) => opened\.value, close\)/);

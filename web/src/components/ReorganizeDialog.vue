@@ -8,6 +8,7 @@ import { api, errorText, image, label, organizeStream, toast, ui } from '../api'
 import { boundedRead } from '../features/bounded-read';
 import FileManagerIcon from './FileManagerIcon.vue';
 import DirectoryPathPicker from './DirectoryPathPicker.vue';
+import { useDialogFocus, useDialogFocusWhen } from '../features/modal-focus';
 
 type OrganizeResultItem = {
   temporary_files?: number;
@@ -287,6 +288,13 @@ let organizeRead: AbortController | undefined;
 function close() {
   emit('close');
 }
+const { dialog } = useDialogFocus(close);
+const { dialog: mediaDialog } = useDialogFocusWhen(
+  () => picker.value,
+  () => {
+    picker.value = false;
+  },
+);
 function resetPreview() {
   result.value = null;
   error.value = '';
@@ -566,7 +574,14 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <div class="organize-backdrop" @click.self="!busy && close()">
-      <section class="reorganize-dialog" role="dialog" aria-modal="true" aria-label="手动整理">
+      <section
+        ref="dialog"
+        class="reorganize-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="手动整理"
+        tabindex="-1"
+      >
         <header class="organize-header">
           <FileManagerIcon name="organize" />
           <div>
@@ -865,10 +880,12 @@ onUnmounted(() => {
     </div>
     <div v-if="picker" class="organize-backdrop media-selector" @click.self="picker = false">
       <section
+        ref="mediaDialog"
         class="media-selector-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="选择媒体信息"
+        tabindex="-1"
       >
         <header>
           <h2>选择媒体信息</h2>
