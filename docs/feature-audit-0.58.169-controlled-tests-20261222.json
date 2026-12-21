@@ -1,0 +1,59 @@
+{
+  "date": "2026-12-22",
+  "feature": "0.58.169 受控测试实例的写入型验收（不触碰生产数据）",
+  "authorization": "用户要求“在受控测试环境执行，不要影响到我现在的生产数据”。",
+  "production": {
+    "container": "light-media",
+    "container_id": "c5d438be92f7",
+    "started_at": "2026-12-21T15:57:40.199768454Z",
+    "version": "0.58.169",
+    "build": "nas-manual-2b985008",
+    "unchanged_after_tests": true,
+    "restarts": 0
+  },
+  "isolated_instance": {
+    "container": "light-media-test-0.58.169",
+    "binary": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.169",
+    "port": 3121,
+    "data_dir": "/vol1/1000/docker/light-media-test-0.58.169/data",
+    "media_dir": "/vol1/1000/docker/light-media-test-0.58.169/media",
+    "network_mode": "host",
+    "fresh_database": true,
+    "production_mounts": false,
+    "test_admin": "isolated test instance admin (not the production account)",
+    "health": "status=ok, version=0.58.169, build=nas-manual-2b985008, plugins_loaded=1, plugins_enabled=0 (fresh builtin deployment)",
+    "cleanup": "docker compose down; container and /vol1/1000/docker/light-media-test-0.58.169 removed"
+  },
+  "tests": {
+    "github_token_write_only": {
+      "put_markets": "200 with synthetic github_token/repo_github_token sentinels",
+      "settings": "GET /api/settings does not contain github_token/repo_github_token keys; secret_state flags true",
+      "markets": "GET /api/plugins/markets reports github_token_set=true and repo_github_token_set=true; no token values",
+      "clear": "PUT clear_github_token/clear_repo_github_token returned 200"
+    },
+    "site_export_audit": {
+      "create_site": "200 (synthetic https://example.com, cookie sentinel)",
+      "export": "GET /api/sites/export 200; export contains the cookie sentinel (expected)",
+      "audit": "GET /api/audit contains GET.sites.export record with fields actor/http_status/operation/request_id/time only; audit record does not contain cookie sentinel",
+      "cleanup": "DELETE site 200"
+    },
+    "directory_rule_failed_save_cache": {
+      "create": "POST /api/directories/manage 200 (source /media/download, library /media/library)",
+      "invalid_edit": "POST existing rule with name=must-not-leak and overlapping library path -> 400 DIRECTORY_OVERLAP",
+      "cache": "GET /api/settings directories still shows original name 'Controlled Rule' (not must-not-leak)",
+      "cleanup": "DELETE rule 200"
+    },
+    "site_cooldown_clear": {
+      "setup": "two synthetic sites created; site_cooldown rows inserted in the isolated DB for both",
+      "update": "changing user_agent via POST /api/sites/manage cleared the updated site's cooldown row (1 -> 0 for that id)",
+      "delete": "deleting the second site cleared its cooldown row (1 -> 0)",
+      "cleanup": "test sites deleted"
+    }
+  },
+  "scope_limits": [
+    "受控实例为全新数据库与独立测试媒体目录；未挂载生产数据/媒体/下载器/飞牛配置。",
+    "未执行真实下载器、真实站点网络搜索、真实飞牛/媒体库文件写入；这些仍需独立隔离资源验证。",
+    "完整 internal/app 全量测试仍未通过（既有 15 分钟超时问题），不作为验收依据。",
+    "生产 0.58.169 容器在测试前后保持同一 container id/启动时间，restarts=0；生产数据未改动。"
+  ]
+}
