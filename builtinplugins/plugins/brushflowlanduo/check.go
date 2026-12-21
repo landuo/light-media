@@ -225,7 +225,7 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 		}
 		r["result"] = "no_managed_torrents"
 		r["active_count"] = 0
-		if _, e = p.recalculate(ctx, t.ID()); e != nil {
+		if _, e = p.recalculateFrom(ctx, t.ID(), ts, nil); e != nil {
 			return e
 		}
 		p.refreshPromotionNext(ctx, t, ts)
@@ -345,7 +345,8 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 			}
 		}
 	}
-	if e = p.archive(ctx, t, ts); e != nil {
+	arch, e := p.archive(ctx, t, ts)
+	if e != nil {
 		return e
 	}
 	cleanupTorrents := torrents
@@ -358,7 +359,7 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 	if e = p.put(ctx, t.ID(), "torrents", ts); e != nil {
 		return e
 	}
-	if _, e = p.recalculate(ctx, t.ID()); e != nil {
+	if _, e = p.recalculateFrom(ctx, t.ID(), ts, arch); e != nil {
 		return e
 	}
 	active := 0
@@ -644,9 +645,9 @@ func (p *Core) taskDynamicDelete(ctx context.Context, t Task, ds []DownloadState
 	}
 	return del, nil
 }
-func (p *Core) archive(ctx context.Context, t Task, rs *RecordSet) error {
+func (p *Core) archive(ctx context.Context, t Task, rs *RecordSet) (*RecordSet, error) {
 	if t.N("auto_archive_days") <= 0 {
-		return nil
+		return nil, nil
 	}
 	now := float64(p.h.Now().UnixNano()) / 1e9
 	moving := []string{}
@@ -666,16 +667,19 @@ func (p *Core) archive(ctx context.Context, t Task, rs *RecordSet) error {
 		}
 	}
 	if len(moving) == 0 {
-		return nil
+		return nil, nil
 	}
 	arch, e := p.records(ctx, t.ID(), "archived")
 	if e != nil {
-		return e
+		return nil, e
 	}
 	for _, h := range moving {
 		arch.Set(h, rs.Del(h))
 	}
-	return p.put(ctx, t.ID(), "archived", arch)
+	if e = p.put(ctx, t.ID(), "archived", arch); e != nil {
+		return nil, e
+	}
+	return arch, nil
 }
 func (p *Core) CleanupTaskTag(ctx context.Context, t Task, ds []DownloadState) error {
 	name := t.S("downloader")

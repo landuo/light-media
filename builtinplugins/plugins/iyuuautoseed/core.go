@@ -121,6 +121,7 @@ type Core struct {
 	attempts       []Attempt
 	prepWarnings   map[string]*seedPreparationWarning
 	prepOrder      []string
+	configDirty    bool
 }
 
 func NewCore(config Config, host Host, api SeedAPI) (*Core, error) {
@@ -235,6 +236,7 @@ func (c *Core) cacheAdd(key string, value any) error {
 	v, e := AppendCache(c.config.values[key].([]any), value)
 	if e == nil {
 		c.config.values[key] = v
+		c.configDirty = true
 	}
 	return e
 }
@@ -420,12 +422,15 @@ func (c *Core) autoSeed(ctx context.Context) error {
 			sourceLog(ctx, 841, "没有需要辅种的种子")
 		}
 	}
-	cfg, e := c.config.Snapshot()
-	if e != nil {
-		return e
-	}
-	if e = c.host.SaveConfig(ctx, cfg); e != nil {
-		return e
+	if c.configDirty {
+		cfg, e := c.config.Snapshot()
+		if e != nil {
+			return e
+		}
+		if e = c.host.SaveConfig(ctx, cfg); e != nil {
+			return e
+		}
+		c.configDirty = false
 	}
 	if truth(c.config.values["notify"]) && (c.counters.Success != 0 || c.counters.Fail != 0) {
 		s := c.counters

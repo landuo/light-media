@@ -20,7 +20,7 @@ import {
 import DownloadReview from './DownloadReview.vue';
 import AppIcon from './AppIcon.vue';
 import { jobQueueInfo } from '../features/job-queue';
-import { appendLiveLogs } from '../features/live-logs';
+import { appendLiveLogs, LIVE_LOG_LIMIT } from '../features/live-logs';
 function logLevelLabel(level: any) {
   return (
     {
@@ -543,6 +543,9 @@ async function jobAction(j: any, name: string) {
   load();
   if (jobDetail.value?.job.id === j.id) inspectJob(j);
 }
+function pageHidden() {
+  return typeof document !== 'undefined' && document.hidden;
+}
 function cancelLiveFlush() {
   if (liveFlushTimer !== undefined) {
     clearTimeout(liveFlushTimer);
@@ -555,7 +558,9 @@ function resetLiveLogs() {
 }
 function flushLiveLogs() {
   cancelLiveFlush();
-  if (!liveLogBuffer.length) return;
+  // The stream stays connected while hidden so no gap detection or message
+  // ordering changes; only the visible list render is deferred until return.
+  if (!liveLogBuffer.length || pageHidden()) return;
   const existing = Array.isArray(data.value?.entries) ? data.value.entries : [];
   const entries = appendLiveLogs(existing, liveLogBuffer.splice(0));
   if (data.value) data.value.entries = entries;
@@ -563,9 +568,20 @@ function flushLiveLogs() {
 }
 function queueLiveLog(entry: any) {
   liveLogBuffer.push(entry);
+  if (pageHidden()) {
+    // Keep the newest window that can ever survive the 2000-row cap. Older
+    // buffered rows are dropped in one splice so a hidden log flood stays bounded.
+    if (liveLogBuffer.length > LIVE_LOG_LIMIT)
+      liveLogBuffer.splice(0, liveLogBuffer.length - LIVE_LOG_LIMIT);
+    return;
+  }
   // A busy server can emit many frames per second. Coalesce one short burst
   // into a single newest-first update instead of re-rendering every frame.
   if (liveFlushTimer === undefined) liveFlushTimer = setTimeout(flushLiveLogs, 80);
+}
+function visibilityChanged() {
+  if (pageHidden()) cancelLiveFlush();
+  else flushLiveLogs();
 }
 function stream() {
   flushLiveLogs();
@@ -598,6 +614,8 @@ function stream() {
   }
 }
 onMounted(() => {
+  if (typeof document !== 'undefined')
+    document.addEventListener('visibilitychange', visibilityChanged);
   root.value = ui.settings?.default_root || ui.settings?.roots?.[0]?.id || '';
   if (props.view === 'logs' && props.initialJob)
     logQuery.value = decodeURIComponent(props.initialJob);
@@ -606,6 +624,8 @@ onMounted(() => {
     inspectJob({ id: decodeURIComponent(props.initialJob) });
 });
 onUnmounted(() => {
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', visibilityChanged);
   resetLiveLogs();
   logRequest?.abort();
   logRequest = undefined;

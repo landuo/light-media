@@ -244,13 +244,25 @@ func (p *Core) statistic(ctx context.Context, id string) (Row, error) {
 	return r, e
 }
 func (p *Core) recalculate(ctx context.Context, id string) (Row, error) {
-	ts, e := p.records(ctx, id, "torrents")
-	if e != nil {
-		return nil, e
+	return p.recalculateFrom(ctx, id, nil, nil)
+}
+
+// recalculateFrom reuses record sets the caller already loaded or persisted.
+// A nil set is still read from the host, so ordinary callers keep the source
+// full-recalculation path.
+func (p *Core) recalculateFrom(ctx context.Context, id string, ts, a *RecordSet) (Row, error) {
+	var e error
+	if ts == nil {
+		ts, e = p.records(ctx, id, "torrents")
+		if e != nil {
+			return nil, e
+		}
 	}
-	a, e := p.records(ctx, id, "archived")
-	if e != nil {
-		return nil, e
+	if a == nil {
+		a, e = p.records(ctx, id, "archived")
+		if e != nil {
+			return nil, e
+		}
 	}
 	combined := Rows{}
 	for k, v := range a.Values {

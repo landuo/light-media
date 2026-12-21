@@ -16,7 +16,11 @@ const configured = ref(false),
   busy = ref(false);
 let timer: ReturnType<typeof setInterval> | undefined,
   polling = false,
-  disposed = false;
+  disposed = false,
+  // True while a non-terminal sync job should keep being polled. The interval
+  // is only armed while the page is visible; hiding pauses network reads and
+  // returning polls immediately before re-arming the 1.2s cadence.
+  watching = false;
 
 const intervalText = computed(
   () =>
@@ -60,21 +64,27 @@ async function load() {
   }
 }
 
+function pageHidden() {
+  return typeof document !== 'undefined' && document.hidden;
+}
+
 async function start() {
   if (busy.value || running.value) return;
   busy.value = true;
   error.value = '';
   job.value = null;
   events.value = [];
+  watching = false;
+  stopPolling();
   try {
     const result = await api('/sites/cookiecloud/sync', {});
     if (!result?.job_id) throw new Error('服务未返回同步任务');
     jobId.value = result.job_id;
     await poll();
-    if (!disposed && running.value)
-      timer = setInterval(() => {
-        void poll();
-      }, 1200);
+    if (!disposed && running.value) {
+      watching = true;
+      armTimer();
+    }
   } catch (e) {
     error.value = errorText(e);
     jobId.value = '';
@@ -92,11 +102,13 @@ async function poll() {
     job.value = detail;
     events.value = Array.isArray(detail.events) ? detail.events.slice(-40) : [];
     if (terminal.value) {
+      watching = false;
       stopPolling();
       if (job.value.job?.state === 'succeeded') emit('finished');
     }
   } catch (e) {
     if (!disposed) error.value = errorText(e);
+    watching = false;
     stopPolling();
   } finally {
     polling = false;
@@ -108,7 +120,32 @@ function stopPolling() {
   timer = undefined;
 }
 
+function armTimer() {
+  stopPolling();
+  if (!watching || disposed || pageHidden()) return;
+  timer = setInterval(() => {
+    void poll();
+  }, 1200);
+}
+
+async function resumePolling() {
+  if (disposed || pageHidden() || !watching) return;
+  stopPolling();
+  await poll();
+  if (watching && !disposed && !pageHidden()) armTimer();
+}
+
+function visibilityChanged() {
+  if (pageHidden()) {
+    // Keep watching the running job; only the network timer is paused.
+    stopPolling();
+    return;
+  }
+  void resumePolling();
+}
+
 function restart() {
+  watching = false;
   stopPolling();
   jobId.value = '';
   job.value = null;
@@ -119,14 +156,22 @@ function restart() {
 
 function close() {
   disposed = true;
+  watching = false;
   stopPolling();
   emit('close');
 }
 
-onMounted(load);
+onMounted(() => {
+  if (typeof document !== 'undefined')
+    document.addEventListener('visibilitychange', visibilityChanged);
+  void load();
+});
 onBeforeUnmount(() => {
   disposed = true;
+  watching = false;
   stopPolling();
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', visibilityChanged);
 });
 </script>
 <template>

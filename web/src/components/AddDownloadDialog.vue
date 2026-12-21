@@ -33,6 +33,9 @@ onBeforeUnmount(() => {
   disposed = true;
   releaseWait?.();
 });
+function pageHidden() {
+  return typeof document !== 'undefined' && document.hidden;
+}
 function waitForUpdate() {
   return new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
@@ -44,6 +47,26 @@ function waitForUpdate() {
       releaseWait = undefined;
       resolve();
     };
+  });
+}
+// Wait without polling while the tab is hidden; the first status check runs
+// immediately after it becomes visible again (and cancellation still releases
+// the wait on unmount).
+function waitUntilVisible() {
+  return new Promise<void>((resolve) => {
+    if (!pageHidden()) return resolve();
+    const visible = () => {
+      if (pageHidden()) return;
+      document.removeEventListener('visibilitychange', visible);
+      releaseWait = undefined;
+      resolve();
+    };
+    releaseWait = () => {
+      document.removeEventListener('visibilitychange', visible);
+      releaseWait = undefined;
+      resolve();
+    };
+    document.addEventListener('visibilitychange', visible);
   });
 }
 async function waitForAcceptance(result: any) {
@@ -58,7 +81,12 @@ async function waitForAcceptance(result: any) {
       return;
     }
     if (!['planned', 'submitting'].includes(current.state)) throw new Error('未能确认下载状态');
-    await waitForUpdate();
+    if (pageHidden()) {
+      await waitUntilVisible();
+    } else {
+      await waitForUpdate();
+      if (!disposed && pageHidden()) await waitUntilVisible();
+    }
     if (disposed) return;
     current = await api('/downloads/native/' + encodeURIComponent(result.id));
   }

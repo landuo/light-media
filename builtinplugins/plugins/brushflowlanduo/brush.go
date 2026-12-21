@@ -354,7 +354,7 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 			return e
 		}
 		p.invalidatePromotionNext(t.ID())
-		_, e = p.recalculate(ctx, t.ID())
+		_, e = p.recalculateFrom(ctx, t.ID(), ts, nil)
 		return e
 	}
 	passed, why, e = p.bandwidthCondition(ctx, t)
@@ -392,7 +392,7 @@ func (p *Core) runBrush(ctx context.Context, t Task, r Row) error {
 	// Record additions, progress updates and resumed promotions all change the
 	// promotion clock; the next tick recomputes it from the persisted records.
 	p.invalidatePromotionNext(t.ID())
-	_, e = p.recalculate(ctx, t.ID())
+	_, e = p.recalculateFrom(ctx, t.ID(), ts, nil)
 	return e
 }
 func (p *Core) brushCandidates(ctx context.Context, t Task, s Site, ts, all *RecordSet, titles []string, r Row, global float64, budget brushDownloadBudget) error {

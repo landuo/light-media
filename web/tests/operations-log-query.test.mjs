@@ -12,16 +12,27 @@ const compiled = ts.transpileModule(compileScript(descriptor, { id: 'logs' }).co
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 function mount(t, options = {}) {
-  const requests = [];
+  const requests = [],
+    mounted = [];
   let unmount;
   const module = { exports: {} },
     scope = vue.effectScope();
-  new Function('require', 'exports', 'EventSource', 'setTimeout', 'clearTimeout', compiled)(
+  new Function(
+    'require',
+    'exports',
+    'EventSource',
+    'setTimeout',
+    'clearTimeout',
+    'document',
+    compiled,
+  )(
     (name) => {
       if (name === 'vue')
         return {
           ...vue,
-          onMounted() {},
+          onMounted(fn) {
+            mounted.push(fn);
+          },
           onUnmounted(fn) {
             unmount = fn;
           },
@@ -41,6 +52,7 @@ function mount(t, options = {}) {
     options.EventSource,
     options.setTimeout ?? ((fn, delay) => setTimeout(fn, delay)),
     options.clearTimeout ?? ((timer) => clearTimeout(timer)),
+    options.document,
   );
   const app = scope.run(() =>
     module.exports.default.setup({ view: 'logs' }, { expose() {}, emit() {} }),
@@ -49,7 +61,13 @@ function mount(t, options = {}) {
     unmount();
     scope.stop();
   });
-  return { app, requests, unmount };
+  return { app, requests, unmount, mounted };
+}
+async function flushMicrotasks() {
+  for (let i = 0; i < 10; i++) {
+    await Promise.resolve();
+    await vue.nextTick();
+  }
 }
 async function initial(h) {
   const p = h.app.load();
@@ -371,4 +389,148 @@ test('buffered live log frames cannot leak into a newly queried snapshot', async
     h.app.data.value.entries.map((entry) => entry.id),
     ['after', 'fresh'],
   );
+});
+
+test('hidden tabs keep the live log stream open and defer applying its rows until visible', async (t) => {
+  const timers = [];
+  let source;
+  const document = {
+    hidden: false,
+    listeners: new Set(),
+    addEventListener(name, handler) {
+      if (name === 'visibilitychange') this.listeners.add(handler);
+    },
+    removeEventListener(name, handler) {
+      if (name === 'visibilitychange') this.listeners.delete(handler);
+    },
+    setHidden(value) {
+      this.hidden = value;
+      for (const handler of [...this.listeners]) handler();
+    },
+  };
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+      this.closed = false;
+      source = this;
+    }
+    addEventListener(name, handler) {
+      this.listeners[name] = handler;
+    }
+    close() {
+      this.closed = true;
+    }
+    emit(payload) {
+      this.onmessage({ data: JSON.stringify(payload) });
+    }
+    trigger(name) {
+      this.listeners[name]?.();
+    }
+  }
+  const h = mount(t, {
+    EventSource: FakeEventSource,
+    document,
+    setTimeout: (fn, delay) => {
+      const timer = { fn, delay, active: true };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => {
+      if (timer) timer.active = false;
+    },
+  });
+  for (const callback of h.mounted) callback();
+  h.requests[0].resolve({
+    entries: [{ id: 'old', time: '2026-01-01T00:00:00Z', message: 'old' }],
+  });
+  await flushMicrotasks();
+  h.app.live.value = true;
+  h.app.stream();
+  source.emit({ id: 'a', time: '2026-01-01T00:00:01Z', message: 'a' });
+  assert.equal(timers.length, 1, 'visible frames keep the 80ms flush window');
+
+  document.setHidden(true);
+  assert.equal(timers[0].active, false, 'hiding cancels the pending render timer');
+  source.emit({ id: 'b', time: '2026-01-01T00:00:02Z', message: 'b' });
+  assert.equal(timers.length, 1, 'no flush timer is armed while hidden');
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['old'],
+    'received rows wait for visibility instead of rendering hidden',
+  );
+  assert.equal(source.closed, false, 'the stream stays connected so gap detection is unchanged');
+
+  document.setHidden(false);
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['b', 'a', 'old'],
+    'returning applies the deferred burst once, newest first',
+  );
+  assert.equal(timers.length, 1);
+
+  // A gap while hidden still records the gap and stops following; rows
+  // received before it appear when the tab returns.
+  document.setHidden(true);
+  source.emit({ id: 'c', time: '2026-01-01T00:00:03Z', message: 'c' });
+  source.trigger('gap');
+  assert.equal(h.app.live.value, false);
+  assert.match(h.app.logGap.value, /缺口/);
+  assert.equal(source.closed, true);
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['b', 'a', 'old'],
+  );
+  document.setHidden(false);
+  assert.deepEqual(
+    h.app.data.value.entries.map((entry) => entry.id),
+    ['c', 'b', 'a', 'old'],
+  );
+});
+
+test('hidden live log buffering retains only the newest 2000-row window', async (t) => {
+  let source;
+  const document = {
+    hidden: false,
+    listeners: new Set(),
+    addEventListener(name, handler) {
+      if (name === 'visibilitychange') this.listeners.add(handler);
+    },
+    removeEventListener(name, handler) {
+      if (name === 'visibilitychange') this.listeners.delete(handler);
+    },
+    setHidden(value) {
+      this.hidden = value;
+      for (const handler of [...this.listeners]) handler();
+    },
+  };
+  class FakeEventSource {
+    constructor() {
+      source = this;
+    }
+    addEventListener() {}
+    close() {}
+    emit(payload) {
+      this.onmessage({ data: JSON.stringify(payload) });
+    }
+  }
+  const h = mount(t, {
+    EventSource: FakeEventSource,
+    document,
+    setTimeout: () => ({ active: false }),
+    clearTimeout() {},
+  });
+  for (const callback of h.mounted) callback();
+  h.requests[0].resolve({ entries: [] });
+  await flushMicrotasks();
+  h.app.live.value = true;
+  h.app.stream();
+  document.setHidden(true);
+  for (let i = 1; i <= 2005; i++)
+    source.emit({ id: 'row-' + i, time: '2026-01-01T00:00:00Z', message: 'row ' + i });
+  document.setHidden(false);
+  const ids = h.app.data.value.entries.map((entry) => entry.id);
+  assert.equal(ids.length, 2000);
+  assert.equal(ids[0], 'row-2005');
+  assert.equal(ids.at(-1), 'row-6');
 });

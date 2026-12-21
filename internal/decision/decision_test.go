@@ -399,6 +399,137 @@ func BenchmarkEvaluateAliasTitleBatch(b *testing.B) {
 	}
 }
 
+func sameSeasonSet(got, want map[int]bool) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for season, ok := range want {
+		if got[season] != ok {
+			return false
+		}
+	}
+	return true
+}
+
+func TestMediaTitleInfoCacheUsesContentAndAliasLimits(t *testing.T) {
+	base := catalog.Media{ID: 42, MediaType: "tv", Title: "Soul Land", OriginalTitle: "Soul Land", Aliases: []string{"Soul Land 2"}}
+	if got := aliasSeasonNumbers(base); !sameSeasonSet(got, map[int]bool{2: true}) {
+		t.Fatalf("base seasons = %v, want {2}", got)
+	}
+	if !matchesTitle("Soul Land", base) {
+		t.Fatal("base title did not match")
+	}
+	changed := catalog.Media{ID: 42, MediaType: "tv", Title: "Other Show", OriginalTitle: "Other Show", Aliases: []string{"Other Show 3"}}
+	if got := aliasSeasonNumbers(changed); !sameSeasonSet(got, map[int]bool{3: true}) {
+		t.Fatalf("same-ID changed media reused stale seasons: %v", got)
+	}
+	if matchesTitle("Soul Land", changed) || !matchesTitle("Other Show", changed) {
+		t.Fatal("title matching did not follow the changed media content")
+	}
+	if mediaTitleKey(catalog.Media{Title: "ab", OriginalTitle: "c", Aliases: []string{"d"}}) ==
+		mediaTitleKey(catalog.Media{Title: "a", OriginalTitle: "bc", Aliases: []string{"d"}}) {
+		t.Fatal("title key collided across field boundaries")
+	}
+	if mediaTitleKey(catalog.Media{Title: "a:b", OriginalTitle: "c"}) ==
+		mediaTitleKey(catalog.Media{Title: "a", OriginalTitle: "b:c"}) {
+		t.Fatal("title key collided at separator characters")
+	}
+
+	long := strings.Repeat("x", 513)
+	normalFirst := catalog.Media{ID: 43, MediaType: "tv", Title: "Base", OriginalTitle: "Base", Aliases: []string{"Base 2", long}}
+	if got := aliasSeasonNumbers(normalFirst); !sameSeasonSet(got, map[int]bool{2: true}) {
+		t.Fatalf("short alias before oversized alias: seasons %v, want {2}", got)
+	}
+	if !matchesTitle("Base 2", normalFirst) {
+		t.Fatal("short alias before oversized alias did not match")
+	}
+	longFirst := catalog.Media{ID: 43, MediaType: "tv", Title: "Base", OriginalTitle: "Base", Aliases: []string{long, "Base 2"}}
+	// matchesTitle skips an oversized alias and continues; aliasSeasonNumbers breaks.
+	if !matchesTitle("Base 2", longFirst) {
+		t.Fatal("matchesTitle stopped at an oversized alias")
+	}
+	if got := aliasSeasonNumbers(longFirst); !sameSeasonSet(got, map[int]bool{}) {
+		t.Fatalf("aliasSeasonNumbers did not break at oversized alias: %v", got)
+	}
+	longTitle := catalog.Media{ID: 44, MediaType: "tv", Title: long, OriginalTitle: "Base", Aliases: []string{"Base 2"}}
+	if got := aliasSeasonNumbers(longTitle); !sameSeasonSet(got, map[int]bool{}) {
+		t.Fatalf("oversized Title did not stop season scan: %v", got)
+	}
+
+	manyAliases := make([]string, 33)
+	for i := range 32 {
+		manyAliases[i] = "Base"
+	}
+	manyAliases[32] = "Base 3"
+	many := catalog.Media{ID: 45, MediaType: "tv", Title: "Base", OriginalTitle: "Base", Aliases: manyAliases}
+	if matchesTitle("Base 3", many) {
+		t.Fatal("alias beyond the first 32 matched")
+	}
+	if got := aliasSeasonNumbers(many); !sameSeasonSet(got, map[int]bool{}) {
+		t.Fatalf("alias beyond the first 32 produced seasons: %v", got)
+	}
+	keyBefore := mediaTitleKey(many)
+	manyAliases[32] = "Base 9"
+	many.Aliases[32] = "Base 9"
+	if mediaTitleKey(many) != keyBefore || matchesTitle("Base 9", many) {
+		t.Fatal("alias beyond the first 32 changed cache identity or matching")
+	}
+}
+
+func TestMediaTitleCacheConcurrentMediaVariants(t *testing.T) {
+	type variant struct {
+		media   catalog.Media
+		seasons map[int]bool
+		title   string
+		match   bool
+	}
+	long := strings.Repeat("y", 513)
+	variants := []variant{
+		{catalog.Media{ID: 7, MediaType: "tv", Title: "Alpha", OriginalTitle: "Alpha", Aliases: []string{"Alpha 2"}}, map[int]bool{2: true}, "Alpha 2", true},
+		{catalog.Media{ID: 7, MediaType: "tv", Title: "Beta", OriginalTitle: "Beta", Aliases: []string{"Beta 3"}}, map[int]bool{3: true}, "Beta 3", true},
+		{catalog.Media{ID: 7, MediaType: "tv", Title: "Alpha", OriginalTitle: "Alpha", Aliases: []string{long, "Alpha 4"}}, map[int]bool{}, "Alpha 4", true},
+		{catalog.Media{ID: 7, MediaType: "tv", Title: "Gamma", OriginalTitle: "Gamma", Aliases: []string{"Gamma 5"}}, map[int]bool{5: true}, "Other", false},
+	}
+	var wg sync.WaitGroup
+	for worker := range 16 {
+		wg.Go(func() {
+			for i := range 100 {
+				v := variants[(worker+i)%len(variants)]
+				if got := aliasSeasonNumbers(v.media); !sameSeasonSet(got, v.seasons) {
+					t.Errorf("worker %d seasons for %q = %v, want %v", worker, v.media.Title, got, v.seasons)
+				}
+				if got := matchesTitle(v.title, v.media); got != v.match {
+					t.Errorf("worker %d matches %q against %q = %t, want %t", worker, v.title, v.media.Title, got, v.match)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func BenchmarkEvaluateLanguagePolicyBatch(b *testing.B) {
+	target := movieTarget(true)
+	policy := Policy{Source: "WEB-DL", Languages: []string{"zh"}, Subtitles: []string{"zh"}}
+	resources := []sites.Resource{
+		resource("夜王 2026 1080p WEB-DL 国语中字 AVC"),
+		resource("夜王 2026 2160p WEB-DL 国配 中字 HEVC"),
+		resource("夜王 2026 1080p WEB-DL 国语中字 AVC"),
+		resource("夜王 2026 1080p WEB-DL 国粤双语 简繁中字 AVC"),
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		accepted := 0
+		for _, r := range resources {
+			if Evaluate(r, target, policy).Accepted {
+				accepted++
+			}
+		}
+		if accepted != 4 {
+			b.Fatalf("accepted = %d, want 4", accepted)
+		}
+	}
+}
+
 func BenchmarkEvaluateLongSeasonFilters(b *testing.B) {
 	target := tvTarget(true)
 	target.KnownEpisodes = nil

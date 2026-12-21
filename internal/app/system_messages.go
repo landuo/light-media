@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -182,6 +183,9 @@ func (a *App) systemMessageHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache, no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	control := http.NewResponseController(w)
+	role := r.URL.Query().Get("role")
+	ticker := time.NewTicker(systemMessageInterval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
@@ -191,24 +195,31 @@ func (a *App) systemMessageHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 		}
 		// Session expiry/logout ends an already-open stream without taking a message.
+		// Keep the per-tick check: it is one indexed session lookup and bounds
+		// revocation latency to one interval.
 		if !a.authenticated(r) {
 			return
 		}
-		raw := a.systemMessages.get(r.URL.Query().Get("role"))
+		raw := a.systemMessages.get(role)
 		_ = control.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if _, err := fmt.Fprintf(w, "data: %s\n\n", raw); err != nil {
+		var err error
+		if len(raw) == 0 {
+			// An SSE comment keeps proxies and EventSource connections open
+			// without delivering an empty data event for the client to parse.
+			_, err = io.WriteString(w, ": heartbeat\n\n")
+		} else {
+			_, err = fmt.Fprintf(w, "data: %s\n\n", raw)
+		}
+		if err != nil {
 			return
 		}
 		f.Flush()
-		timer := time.NewTimer(systemMessageInterval)
 		select {
 		case <-r.Context().Done():
-			timer.Stop()
 			return
 		case <-done:
-			timer.Stop()
 			return
-		case <-timer.C:
+		case <-ticker.C:
 		}
 	}
 }

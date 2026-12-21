@@ -73,10 +73,6 @@ func (p *Plugin) dispatch(ctx context.Context, event map[string]any, send func(c
 	default:
 		message.RawType = v
 	}
-	known := map[string]Channel{}
-	for _, c := range p.Channels() {
-		known[c.Key] = c
-	}
 	for _, value := range values {
 		if config["channel_strategy"] == "ORDER_SUCCESS_ONE" && report.Success > 0 {
 			break
@@ -95,7 +91,7 @@ func (p *Plugin) dispatch(ctx context.Context, event map[string]any, send func(c
 				continue
 			}
 		}
-		registered, exists := known[key]
+		registeredName, exists := p.channelName(key)
 		if !exists {
 			continue
 		}
@@ -110,14 +106,14 @@ func (p *Plugin) dispatch(ctx context.Context, event map[string]any, send func(c
 		if err != nil {
 			a.Error = err.Error()
 			report.Failed++
-			p.log(ctx, "ERROR", "消息发送执行异常: 渠道 = "+registered.Name)
+			p.log(ctx, "ERROR", "消息发送执行异常: 渠道 = "+registeredName)
 		} else {
 			if truth(result) {
 				report.Success++
 			} else {
 				report.Failed++
 			}
-			p.log(ctx, "INFO", "消息发送执行完成: 渠道 = "+registered.Name+" success = "+str(result))
+			p.log(ctx, "INFO", "消息发送执行完成: 渠道 = "+registeredName+" success = "+str(result))
 		}
 		report.Attempts = append(report.Attempts, a)
 	}

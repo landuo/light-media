@@ -3,6 +3,7 @@
 package words
 
 import (
+	"bytes"
 	"container/list"
 	"errors"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
@@ -381,18 +383,114 @@ func replacement(re *regexp2.Regexp, value string) ([]replacementPart, error) {
 	return parts, nil
 }
 
+// literalPattern reports a rule pattern with no regex operators, optionally
+// wrapped in regexp2's leading (?i) flag. Cased non-ASCII letters stay on the
+// regexp2 path; so do titles containing non-ASCII cased runes for folded rules,
+// because Unicode folding (ſ, K, İ, …) is not ASCII folding.
+func literalPattern(pattern string) (literal string, caseFold, ok bool) {
+	if pattern == "" {
+		return "", false, false
+	}
+	if !strings.HasPrefix(pattern, "(?i)") {
+		if strings.ContainsAny(pattern, `\.^$|?*+()[]{}`) {
+			return "", false, false
+		}
+		return pattern, false, true
+	}
+	literal = pattern[4:]
+	if literal == "" || strings.ContainsAny(literal, `\.^$|?*+()[]{}`) {
+		return "", false, false
+	}
+	for _, r := range literal {
+		if r >= utf8.RuneSelf && unicode.SimpleFold(r) != r {
+			return "", false, false
+		}
+		if r < utf8.RuneSelf && (r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') {
+			caseFold = true
+		}
+	}
+	return literal, caseFold, true
+}
+
+func foldSafeTitle(title string) bool {
+	for _, r := range title {
+		if r >= utf8.RuneSelf && unicode.SimpleFold(r) != r {
+			return false
+		}
+	}
+	return true
+}
+
+// foldASCII lowercases ASCII letters only into dst (using stack storage when
+// it fits). Callers have checked that any non-ASCII rune in the string is
+// caseless, so its byte length is unchanged and offsets found in the folded
+// bytes address the same bytes in the original string.
+func foldASCII(dst []byte, value string) []byte {
+	if cap(dst) < len(value) {
+		dst = make([]byte, 0, len(value))
+	} else {
+		dst = dst[:0]
+	}
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		dst = append(dst, c)
+	}
+	return dst
+}
+
+// replaceLiteralFold replaces every non-overlapping ASCII case-insensitive
+// occurrence. The caller has checked that non-ASCII runes in title and literal
+// are caseless, so ASCII folding gives regexp2's IgnoreCase result here.
+func replaceLiteralFold(title string, foldedTitle, foldedLiteral []byte, value string, count int, literalLen int) string {
+	var b strings.Builder
+	b.Grow(len(title) + count*(len(value)-literalLen))
+	last := 0
+	for offset := 0; offset < len(foldedTitle); {
+		index := bytes.Index(foldedTitle[offset:], foldedLiteral)
+		if index < 0 {
+			break
+		}
+		start := offset + index
+		b.WriteString(title[last:start])
+		b.WriteString(value)
+		last = start + literalLen
+		offset = last
+	}
+	b.WriteString(title[last:])
+	return b.String()
+}
+
 func (m *Matcher) replace(title, pattern, value string) (string, bool, error) {
 	// These rules have neither regex operators nor replacement escapes. Avoid
 	// keeping a compiled Unicode search table for every literal in the list.
-	if pattern != "" && !strings.ContainsAny(pattern, `\.^$|?*+()[]{}`) && !strings.Contains(value, `\`) && utf8.ValidString(pattern) && utf8.ValidString(title) && utf8.ValidString(value) {
-		count := strings.Count(title, pattern)
+	if literal, caseFold, ok := literalPattern(pattern); ok && !strings.Contains(value, `\`) && utf8.ValidString(pattern) && utf8.ValidString(title) && utf8.ValidString(value) && (!caseFold || foldSafeTitle(title)) {
+		if !caseFold {
+			count := strings.Count(title, literal)
+			if count == 0 {
+				return title, false, nil
+			}
+			if int64(len(title))+int64(count)*int64(len(value)-len(literal)) > 64<<10 {
+				return title, false, errRecognitionLimit
+			}
+			return strings.ReplaceAll(title, literal, value), true, nil
+		}
+		// Compute the count before building so the 64 KiB bound is checked
+		// without allocating an oversized result.
+		var titleStack [512]byte
+		var literalStack [128]byte
+		foldedLiteral := foldASCII(literalStack[:0], literal)
+		foldedTitle := foldASCII(titleStack[:0], title)
+		count := bytes.Count(foldedTitle, foldedLiteral)
 		if count == 0 {
 			return title, false, nil
 		}
-		if int64(len(title))+int64(count)*int64(len(value)-len(pattern)) > 64<<10 {
+		if int64(len(title))+int64(count)*int64(len(value)-len(literal)) > 64<<10 {
 			return title, false, errRecognitionLimit
 		}
-		return strings.ReplaceAll(title, pattern, value), true, nil
+		return replaceLiteralFold(title, foldedTitle, foldedLiteral, value, count, len(literal)), true, nil
 	}
 	re, err := m.compile(pattern)
 	if err != nil {

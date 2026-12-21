@@ -75,6 +75,20 @@ func (p *Plugin) StoredConfig() map[string]any {
 	defer p.mu.Unlock()
 	return cloneMap(p.stored)
 }
+
+// channelName resolves only the display name for routing/logging. Dispatch
+// does not need a deep clone of every registered channel's form elements.
+func (p *Plugin) channelName(key string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.registered {
+		if c.Key == key {
+			return c.Name, true
+		}
+	}
+	return "", false
+}
+
 func (p *Plugin) Channels() []Channel {
 	p.mu.Lock()
 	defer p.mu.Unlock()

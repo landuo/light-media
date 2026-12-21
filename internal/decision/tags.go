@@ -66,19 +66,40 @@ func languageCode(value string, subtitle bool) string {
 	}
 }
 
-// Strip the identity portion before interpreting release tokens as language tags.
-// The word "English" in the film title "English Teacher" is not audio evidence.
-func releaseTagText(resource sites.Resource) string {
-	title := stripExtension(resource.Title)
+// releaseTagSuffix strips the identity portion before interpreting release
+// tokens as language tags. The word "English" in the film title "English
+// Teacher" is not audio evidence. Audio and subtitle checks share this suffix
+// for one title instead of scanning the markers again.
+func releaseTagSuffix(title string) string {
+	title = stripExtension(title)
 	start := len(title)
 	if m := epMarker.FindStringIndex(title); m != nil {
 		start = m[1]
-	} else if years := yearMarker.FindAllStringIndex(title, -1); len(years) > 0 {
-		start = years[len(years)-1][1]
+	} else if end, ok := lastYearEnd(title); ok {
+		start = end
 	} else if m := qualityMarker.FindStringIndex(title); m != nil {
 		start = m[0]
 	}
-	return title[start:] + " " + resource.Subtitle
+	return title[start:]
+}
+
+// lastYearEnd finds the end of the last non-overlapping release-year match
+// without allocating FindAllStringIndex's slices for every candidate title.
+func lastYearEnd(title string) (int, bool) {
+	offset := 0
+	found := false
+	for {
+		loc := yearMarker.FindStringIndex(title[offset:])
+		if loc == nil {
+			return offset, found
+		}
+		offset += loc[1]
+		found = true
+	}
+}
+
+func releaseTagText(resource sites.Resource) string {
+	return releaseTagSuffix(resource.Title) + " " + resource.Subtitle
 }
 
 type audioTagSpec struct {
@@ -111,7 +132,8 @@ var subtitleSpecs = []audioTagSpec{
 }
 
 func checkTags(resource sites.Resource, policy Policy, reject func(string)) {
-	text := releaseTagText(resource)
+	suffix := releaseTagSuffix(resource.Title)
+	text := suffix + " " + resource.Subtitle
 	if len(policy.Source) > 64 || len(policy.HDR) > 64 {
 		reject("invalid_policy_tags")
 		return
@@ -199,9 +221,8 @@ func checkTags(resource sites.Resource, policy Policy, reject func(string)) {
 		// Provider subtitle text often repeats a film's translated title. Bare
 		// native words there need an audio label; release-suffix tokens remain
 		// valid explicit evidence on their own.
-		audioResource := resource
-		audioResource.Subtitle = nativeLanguageWord.ReplaceAllString(resource.Subtitle, " ") + " " + strings.Join(explicitNativeAudio.FindAllString(resource.Subtitle, -1), " ")
-		audioText := subLanguageContext.ReplaceAllString(audioNegatives.ReplaceAllString(releaseTagText(audioResource), " "), " ")
+		audioSubtitle := nativeLanguageWord.ReplaceAllString(resource.Subtitle, " ") + " " + strings.Join(explicitNativeAudio.FindAllString(resource.Subtitle, -1), " ")
+		audioText := subLanguageContext.ReplaceAllString(audioNegatives.ReplaceAllString(suffix+" "+audioSubtitle, " "), " ")
 		negative := map[string]bool{}
 		for _, tag := range audioNegatives.FindAllString(text, -1) {
 			lower := strings.ToLower(tag)

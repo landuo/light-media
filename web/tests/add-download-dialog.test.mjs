@@ -25,6 +25,27 @@ const compiled = ts.transpileModule(
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
 ).outputText;
 
+function fakeDocument(initialHidden = false) {
+  let hidden = initialHidden;
+  const listeners = new Set();
+  return {
+    get hidden() {
+      return hidden;
+    },
+    addEventListener(name, handler) {
+      if (name === 'visibilitychange') listeners.add(handler);
+    },
+    removeEventListener(name, handler) {
+      if (name === 'visibilitychange') listeners.delete(handler);
+    },
+    setHidden(value) {
+      hidden = value;
+      for (const handler of [...listeners]) handler();
+    },
+    listenerCount: () => listeners.size,
+  };
+}
+
 async function mount(
   t,
   {
@@ -33,13 +54,14 @@ async function mount(
       { id: 'native_owned', state: 'accepted' },
     ],
     networkError = false,
+    document = fakeDocument(false),
   } = {},
 ) {
   const fixture = { requests: [], events: [], toasts: [], timers: new Map(), states, networkError };
   const unmount = [];
   let serial = 0;
   const module = { exports: {} };
-  new Function('require', 'exports', 'setTimeout', 'clearTimeout', compiled)(
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', 'document', compiled)(
     (name) => {
       if (name === 'vue') return { ...vue, onBeforeUnmount: (fn) => unmount.push(fn) };
       if (name.startsWith('vuetify/')) return new Proxy({}, { get: (_, key) => ({ name: key }) });
@@ -69,6 +91,7 @@ async function mount(
       return id;
     },
     (id) => fixture.timers.delete(id),
+    document,
   );
   const scope = vue.effectScope();
   const render = scope.run(() =>
@@ -199,4 +222,62 @@ test('unmount cancels the native completion wait and suppresses late success', a
   assert.equal(app.fixture.timers.size, 0);
   assert.deepEqual(app.fixture.events, []);
   assert.equal(app.fixture.requests.length, 1);
+});
+
+test('hidden tab pauses the 250ms acceptance poll and resumes immediately when visible', async (t) => {
+  const document = fakeDocument(true);
+  const app = await mount(t, {
+    document,
+    states: [
+      { id: 'native_owned', state: 'planned' },
+      { id: 'native_owned', state: 'accepted' },
+    ],
+  });
+  const statusPolls = () =>
+    app.fixture.requests.filter(
+      (request) => !request.body && request.path.startsWith('/downloads/native/'),
+    ).length;
+  const pending = app.submit();
+  await app.flush();
+  assert.equal(app.fixture.requests.length, 1, 'the add request still runs');
+  assert.equal(statusPolls(), 0, 'no status read starts while the tab is hidden');
+  assert.equal(app.fixture.timers.size, 0, 'no 250ms wait is armed while hidden');
+
+  document.setHidden(false);
+  await app.flush();
+  await app.flush();
+  assert.equal(statusPolls(), 1, 'showing the tab reads status immediately');
+  assert.equal(app.fixture.timers.size, 1, 'the ordinary 250ms cadence resumes while visible');
+  assert.equal([...app.fixture.timers.values()][0].delay, 250);
+
+  // Hiding again during a 250ms wait keeps the already scheduled tick inert.
+  document.setHidden(true);
+  const [id, wait] = [...app.fixture.timers][0];
+  app.fixture.timers.delete(id);
+  wait.fn();
+  await app.flush();
+  assert.equal(statusPolls(), 1, 'the waking hidden tick does not read status');
+  assert.equal(app.fixture.timers.size, 0, 'the dialog then waits for visibility without polling');
+
+  document.setHidden(false);
+  await app.flush();
+  await app.flush();
+  await pending;
+  assert.equal(statusPolls(), 2);
+  assert.deepEqual(app.fixture.events, [['done', { id: 'native_owned', state: 'accepted' }]]);
+  assert.equal(document.listenerCount(), 0, 'visibility listener is released after the poll');
+});
+
+test('unmount while waiting for a hidden tab to return suppresses the late poll', async (t) => {
+  const document = fakeDocument(true);
+  const app = await mount(t, { document });
+  const pending = app.submit();
+  await app.flush();
+  assert.equal(app.fixture.requests.length, 1);
+  app.stop();
+  await pending;
+  assert.equal(app.fixture.requests.length, 1, 'no status read after unmount');
+  assert.equal(app.fixture.timers.size, 0);
+  assert.equal(document.listenerCount(), 0, 'visibility listener is released on unmount');
+  assert.deepEqual(app.fixture.events, []);
 });

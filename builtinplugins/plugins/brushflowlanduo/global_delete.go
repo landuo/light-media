@@ -363,7 +363,7 @@ func (p *Core) GlobalDelete(ctx context.Context) (int, error) {
 			if e = p.put(ctx, t.ID(), "torrents", records[t.ID()]); e != nil {
 				return 0, errors.Join(stopped, e)
 			}
-			if _, e = p.recalculate(ctx, t.ID()); e != nil {
+			if _, e = p.recalculateFrom(ctx, t.ID(), records[t.ID()], nil); e != nil {
 				return 0, errors.Join(stopped, e)
 			}
 		}

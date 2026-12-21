@@ -26,6 +26,20 @@ func readSystemFrame(t *testing.T, r *bufio.Reader) string {
 	}
 	return strings.TrimSuffix(strings.TrimPrefix(line, "data: "), "\n")
 }
+
+// An idle tick is an SSE comment so EventSource keeps the stream open without
+// dispatching an empty message event to the client.
+func readSystemHeartbeat(t *testing.T, r *bufio.Reader) {
+	t.Helper()
+	line, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	blank, err := r.ReadString('\n')
+	if err != nil || line != ": heartbeat\n" || blank != "\n" {
+		t.Fatal("invalid SSE heartbeat", line, blank, err)
+	}
+}
 func openSystemStream(t *testing.T, a *App, cookie *http.Cookie, path string) (*http.Response, *bufio.Reader) {
 	t.Helper()
 	server := httptest.NewServer(a.Handler())
@@ -117,11 +131,9 @@ func TestSystemMessageSSERealThreeSecondHeartbeat(t *testing.T) {
 	resp, r := openSystemStream(t, a, cookie, "/api/system/message")
 	defer resp.Body.Close()
 	start := time.Now()
-	if got := readSystemFrame(t, r); got != "" {
-		t.Fatal("initial empty data frame changed", got)
-	}
+	readSystemHeartbeat(t, r)
 	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatal("first frame was not immediate", elapsed)
+		t.Fatal("first heartbeat was not immediate", elapsed)
 	}
 	start = time.Now()
 	a.systemMessages.put("system", systemMessageTitle("owned"), "next", nil, time.Now())
@@ -216,9 +228,7 @@ func TestSystemMessageSSESessionRevocationAndAppStop(t *testing.T) {
 			a := newTestApp(t)
 			cookie := setupTestAdmin(t, a)
 			resp, r := openSystemStream(t, a, cookie, "/api/system/message")
-			if readSystemFrame(t, r) != "" {
-				t.Fatal("initial frame")
-			}
+			readSystemHeartbeat(t, r)
 			if mode == "logout" {
 				if _, err := a.Store.DB.Exec(`DELETE FROM sessions WHERE token_hash=?`, tokenHash(cookie.Value)); err != nil {
 					t.Fatal(err)

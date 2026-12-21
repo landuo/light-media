@@ -485,45 +485,162 @@ func aliasBase(normalized string) string {
 
 var aliasSeasonSuffix = regexp.MustCompile(`(?:s(\d{1,2})|(\d{1,2})|(iii|ii|iv))$`)
 
+// A media's normalized aliases, bases and declared season numbers are derived
+// only from Title, OriginalTitle and the first 32 Aliases entries (the fields
+// matchesTitle and aliasSeasonNumbers read), yet every candidate resource
+// evaluated for the same series needs them. Cache derived values by the content
+// of those fields so no stale entry can match a changed media, and bound the
+// retained bytes.
+const (
+	maxMediaTitleEntries = 512
+	maxMediaTitleBytes   = 2 << 20
+)
+
+type mediaTitleInfo struct {
+	aliases []string
+	bases   []string
+	names   []string
+	seasons map[int]bool
+}
+
+var mediaTitleCache = struct {
+	sync.RWMutex
+	items map[string]*mediaTitleInfo
+	bytes int
+}{}
+
+func mediaTitleInfoFor(m catalog.Media) *mediaTitleInfo {
+	key := mediaTitleKey(m)
+	mediaTitleCache.RLock()
+	info := mediaTitleCache.items[key]
+	mediaTitleCache.RUnlock()
+	if info != nil {
+		return info
+	}
+	info = buildMediaTitleInfo(m)
+	mediaTitleCache.Lock()
+	if existing := mediaTitleCache.items[key]; existing != nil {
+		mediaTitleCache.Unlock()
+		return existing
+	}
+	size := len(key)
+	for _, s := range info.aliases {
+		size += len(s)
+	}
+	for _, s := range info.bases {
+		size += len(s)
+	}
+	if len(mediaTitleCache.items) < maxMediaTitleEntries && mediaTitleCache.bytes+size <= maxMediaTitleBytes {
+		if mediaTitleCache.items == nil {
+			mediaTitleCache.items = map[string]*mediaTitleInfo{}
+		}
+		mediaTitleCache.items[key] = info
+		mediaTitleCache.bytes += size
+	}
+	mediaTitleCache.Unlock()
+	return info
+}
+
+// mediaTitleKey encodes the fields used by matchesTitle and
+// aliasSeasonNumbers. Length prefixes keep arbitrary title text unambiguous.
+func mediaTitleKey(m catalog.Media) string {
+	limit := min(len(m.Aliases), 32)
+	capacity := 24 + len(m.Title) + len(m.OriginalTitle)
+	for i := range limit {
+		capacity += 24 + len(m.Aliases[i])
+	}
+	var stack [384]byte
+	buf := stack[:0]
+	if capacity > len(stack) {
+		buf = make([]byte, 0, capacity)
+	}
+	buf = appendTitleKeyPart(buf, m.Title)
+	buf = appendTitleKeyPart(buf, m.OriginalTitle)
+	for i := range limit {
+		buf = appendTitleKeyPart(buf, m.Aliases[i])
+	}
+	return string(buf)
+}
+
+func appendTitleKeyPart(buf []byte, value string) []byte {
+	buf = strconv.AppendInt(buf, int64(len(value)), 10)
+	buf = append(buf, ':')
+	return append(buf, value...)
+}
+
+func buildMediaTitleInfo(m catalog.Media) *mediaTitleInfo {
+	info := &mediaTitleInfo{
+		aliases: make([]string, 0, 34),
+		seasons: map[int]bool{},
+	}
+	info.aliases = append(info.aliases, normalizeTitle(m.Title), normalizeTitle(m.OriginalTitle))
+	seasonOpen := len(m.Title) <= 512
+	if seasonOpen {
+		addAliasSeason(info.seasons, info.aliases[0])
+		if len(m.OriginalTitle) <= 512 {
+			addAliasSeason(info.seasons, info.aliases[1])
+		} else {
+			seasonOpen = false
+		}
+	}
+	for i, alias := range m.Aliases {
+		if i >= 32 {
+			break
+		}
+		if len(alias) > 512 {
+			seasonOpen = false
+			continue
+		}
+		normalized := normalizeTitle(alias)
+		info.aliases = append(info.aliases, normalized)
+		if seasonOpen {
+			addAliasSeason(info.seasons, normalized)
+		}
+	}
+	for _, alias := range info.aliases {
+		if base := aliasBase(alias); base != "" {
+			info.bases = append(info.bases, base)
+		}
+	}
+	info.names = append(append(make([]string, 0, len(info.aliases)+len(info.bases)), info.aliases...), info.bases...)
+	return info
+}
+
+func addAliasSeason(out map[int]bool, n string) {
+	loc := aliasSeasonSuffix.FindStringSubmatchIndex(n)
+	if loc == nil || loc[1] != len(n) {
+		return
+	}
+	season := 0
+	switch {
+	case loc[2] >= 0:
+		season, _ = strconv.Atoi(n[loc[2]:loc[3]])
+	case loc[4] >= 0:
+		if loc[4] == 0 || n[loc[4]-1] < '0' || n[loc[4]-1] > '9' {
+			season, _ = strconv.Atoi(n[loc[4]:loc[5]])
+		}
+	case loc[6] >= 0:
+		switch n[loc[6]:loc[7]] {
+		case "ii":
+			season = 2
+		case "iii":
+			season = 3
+		case "iv":
+			season = 4
+		}
+	}
+	if season > 0 && season < 100 {
+		out[season] = true
+	}
+}
+
 // aliasSeasonNumbers reports the franchise season numbers the media aliases
 // declare for release naming ("Soul Land 2" -> 2, "Soul Land S02" -> 2). A
 // release using that season number describes this media even when the
-// provider renumbers it as season 1.
+// provider renumbers it as season 1. The returned map is shared cache state
+// and must be read only.
 func aliasSeasonNumbers(m catalog.Media) map[int]bool {
-	out := map[int]bool{}
-	names := append([]string{m.Title, m.OriginalTitle}, m.Aliases...)
-	for i, name := range names {
-		if i > 33 || len(name) > 512 {
-			break
-		}
-		n := normalizeTitle(name)
-		loc := aliasSeasonSuffix.FindStringSubmatchIndex(n)
-		if loc == nil || loc[1] != len(n) {
-			continue
-		}
-		season := 0
-		switch {
-		case loc[2] >= 0:
-			season, _ = strconv.Atoi(n[loc[2]:loc[3]])
-		case loc[4] >= 0:
-			if loc[4] == 0 || n[loc[4]-1] < '0' || n[loc[4]-1] > '9' {
-				season, _ = strconv.Atoi(n[loc[4]:loc[5]])
-			}
-		case loc[6] >= 0:
-			switch n[loc[6]:loc[7]] {
-			case "ii":
-				season = 2
-			case "iii":
-				season = 3
-			case "iv":
-				season = 4
-			}
-		}
-		if season > 0 && season < 100 {
-			out[season] = true
-		}
-	}
-	return out
+	return mediaTitleInfoFor(m).seasons
 }
 
 func startsDigit(value string) bool {
@@ -596,21 +713,8 @@ func singleSeasonSeries(m catalog.Media, targetSeason int) bool {
 }
 
 func matchesTitle(value string, m catalog.Media) bool {
-	aliases := []string{normalizeTitle(m.Title), normalizeTitle(m.OriginalTitle)}
-	for i, alias := range m.Aliases {
-		if i >= 32 {
-			break
-		}
-		if len(alias) <= 512 {
-			aliases = append(aliases, normalizeTitle(alias))
-		}
-	}
-	bases := []string{}
-	for _, a := range aliases {
-		if b := aliasBase(a); b != "" {
-			bases = append(bases, b)
-		}
-	}
+	info := mediaTitleInfoFor(m)
+	aliases, bases := info.aliases, info.bases
 	for n := 0; n < 3; n++ {
 		candidate := normalizeTitle(value)
 		for _, a := range aliases {
@@ -623,7 +727,7 @@ func matchesTitle(value string, m catalog.Media) bool {
 				return true
 			}
 		}
-		if bilingualTitleEvidence(value, candidate, append(append([]string{}, aliases...), bases...)) {
+		if bilingualTitleEvidence(value, candidate, info.names) {
 			return true
 		}
 		if aliases[0] != "" && aliases[1] != "" && (candidate == aliases[0]+aliases[1] || candidate == aliases[1]+aliases[0]) {
