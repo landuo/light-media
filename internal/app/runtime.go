@@ -161,13 +161,21 @@ type App struct {
 	importAdmissions                map[string]*importAdmission
 	importSourceLink                func(int, string, int, string, int) error // Owned syscall-failure seam; nil uses actual Linkat.
 	importAutoCommit                func(*sql.Tx) error                       // Owned lost-ack seam; nil uses actual Commit.
-	subMu                           sync.Mutex
-	downloadMu                      sync.RWMutex
-	downloadLocks                   sync.Map // downloader ID -> *sync.Mutex; readers share downloadMu.
-	downloaderClients               sync.Map // downloader ID -> *cachedDownloaderClient; cleared with settings.
-	materialMu                      sync.Mutex
-	materials                       map[string][]byte
-	siteLocks                       sync.Map
+	importClaimProbe                func()                                    // Owned test seam; counts real SQL admission attempts.
+	// Import admission backoff: a blocked queue keeps due imports in the
+	// index, so the queue poller would otherwise wake the import lane every
+	// second into an SQL/scope pass that cannot claim anything.
+	importBackoffMu    sync.Mutex
+	importBlockedUntil time.Time
+	importBlockedStep  int
+	importBlockedDue   int
+	subMu              sync.Mutex
+	downloadMu         sync.RWMutex
+	downloadLocks      sync.Map // downloader ID -> *sync.Mutex; readers share downloadMu.
+	downloaderClients  sync.Map // downloader ID -> *cachedDownloaderClient; cleared with settings.
+	materialMu         sync.Mutex
+	materials          map[string][]byte
+	siteLocks          sync.Map
 	// cookieCloudProbe is an owned test seam for the CookieCloud synchronizer;
 	// nil uses the real site client. It never affects production behavior.
 	cookieCloudProbe func(context.Context, SiteConfig, bool) error

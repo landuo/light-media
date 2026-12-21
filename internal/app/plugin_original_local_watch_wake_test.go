@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -72,5 +73,61 @@ func TestOriginalLocalRepositoryWakeReachesWatcher(t *testing.T) {
 	case <-wake:
 	case <-time.After(time.Second):
 		t.Fatal("coalesced settings wake was lost")
+	}
+}
+
+type loopCounts struct {
+	scans, created, stopped atomic.Int32
+}
+
+// The ticker is created only after enabling and stopped when disabled; a wake
+// starts an immediate scan and re-arms the ticker when enabled.
+func TestOriginalLocalRepositoryLoopStopsTickerWhileDisabled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var enabled atomic.Bool
+	counts := &loopCounts{}
+	tickCh := make(chan time.Time)
+	wake := make(chan struct{}, 1)
+	done := make(chan struct{})
+	go func() {
+		runOriginalLocalRepositoryLoop(ctx, wake, enabled.Load,
+			func() { counts.scans.Add(1) },
+			func() (<-chan time.Time, func()) {
+				counts.created.Add(1)
+				return tickCh, func() { counts.stopped.Add(1) }
+			})
+		close(done)
+	}()
+	waitFor := func(what string, condition func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for !condition() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timeout waiting for %s", what)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	waitFor("initial scan", func() bool { return counts.scans.Load() >= 1 })
+	if counts.created.Load() != 0 {
+		t.Fatal("disabled watcher created a ticker")
+	}
+	enabled.Store(true)
+	wake <- struct{}{}
+	waitFor("enabled scan and ticker", func() bool { return counts.scans.Load() >= 2 && counts.created.Load() == 1 })
+	tickCh <- time.Now()
+	waitFor("ticker scan", func() bool { return counts.scans.Load() >= 3 })
+	enabled.Store(false)
+	wake <- struct{}{}
+	waitFor("disabled ticker stop", func() bool { return counts.scans.Load() >= 4 && counts.stopped.Load() == 1 })
+	if counts.created.Load() != 1 {
+		t.Fatalf("ticker recreated while toggling disabled: %d", counts.created.Load())
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watcher loop did not stop")
 	}
 }

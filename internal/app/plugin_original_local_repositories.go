@@ -65,23 +65,50 @@ func originalLocalRepositoryWait(ctx context.Context, enabled bool, wake <-chan 
 	}
 }
 
+type originalLocalWatchTicker func() (<-chan time.Time, func())
+
+// runOriginalLocalRepositoryLoop creates the one-second ticker only while
+// watching is enabled and stops it when it becomes disabled, so a parked
+// disabled watcher does not accumulate ticks.
+func runOriginalLocalRepositoryLoop(ctx context.Context, wake <-chan struct{}, enabled func() bool, scan func(), newTicker originalLocalWatchTicker) {
+	var tick <-chan time.Time
+	var stop func()
+	defer func() {
+		if stop != nil {
+			stop()
+		}
+	}()
+	for {
+		scan()
+		if ctx.Err() != nil {
+			return
+		}
+		on := enabled()
+		switch {
+		case on && stop == nil:
+			tick, stop = newTicker()
+		case !on && stop != nil:
+			stop()
+			tick, stop = nil, nil
+		}
+		if !originalLocalRepositoryWait(ctx, on, wake, tick) {
+			return
+		}
+	}
+}
+
 func (a *App) runOriginalLocalRepositoryWatcher(ctx context.Context) {
 	state := &originalLocalWatchState{}
 	wake := make(chan struct{}, 1)
 	originalLocalWatchWakes.Store(a, wake)
 	defer originalLocalWatchWakes.Delete(a)
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		a.scanOriginalLocalRepositories(ctx, state)
-		if ctx.Err() != nil {
-			return
-		}
-		enabled := a.Settings().PluginAutoReload || a.pluginDeveloperMode
-		if !originalLocalRepositoryWait(ctx, enabled, wake, ticker.C) {
-			return
-		}
-	}
+	runOriginalLocalRepositoryLoop(ctx, wake,
+		func() bool { return a.Settings().PluginAutoReload || a.pluginDeveloperMode },
+		func() { a.scanOriginalLocalRepositories(ctx, state) },
+		func() (<-chan time.Time, func()) {
+			ticker := time.NewTicker(time.Second)
+			return ticker.C, ticker.Stop
+		})
 }
 
 func (a *App) scanOriginalLocalRepositories(ctx context.Context, state *originalLocalWatchState) []error {

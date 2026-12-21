@@ -152,12 +152,15 @@ func (a *App) enqueue(ctx context.Context, kind string, payload any, wf string) 
 }
 
 // Signal after commit so an idle worker can see the new row when it wakes.
+// Real import work also clears any admission backoff; the queue poller uses
+// signalImportWake directly so its periodic tick cannot do that.
 func (a *App) wakeQueuedJob(kind string) {
+	if kind == "import" {
+		a.wakeImportQueuedWork()
+		return
+	}
 	wake := a.jobWake
-	switch kind {
-	case "import":
-		wake = a.importWake
-	case "subscription":
+	if kind == "subscription" {
 		wake = a.subscriptionWake
 	}
 	select {
@@ -181,7 +184,9 @@ func (a *App) wakeAllQueues() {
 
 // wakeAllLaneChannels releases every sleeping worker without scheduling an
 // index reconciliation. Callers use it after they refreshed the index already.
+// A real state/work change also clears any import admission backoff.
 func (a *App) wakeAllLaneChannels() {
+	a.clearImportAdmissionBackoff()
 	for _, target := range []struct {
 		wake  chan struct{}
 		count int
@@ -323,8 +328,9 @@ func (a *App) claimImportJobFromIndex(ctx context.Context) (Job, error) {
 // this the import heap would keep treating the now-running job as queued and
 // wake the lane every second for the whole import.
 func (a *App) claimImportJobTracked(ctx context.Context) (Job, error) {
-	job, err := a.claimImportJob(ctx)
+	job, err := a.claimImportJobAdmission(ctx)
 	if err == nil {
+		a.clearImportAdmissionBackoff()
 		a.indexRefresh(job)
 	}
 	return job, err
@@ -555,6 +561,17 @@ func (a *App) wakeDueIndexedJobs(at time.Time) {
 	// Every lane reads its own ready heap, so the import due check is a heap
 	// top probe rather than a scan of all indexed entries.
 	for _, lane := range []jobLane{localJobs, externalJobs, subscriptionJobs, importJobs} {
+		if lane == importJobs {
+			// Blocked admission stays asleep until the bounded backoff expires
+			// or new work becomes due; the poller never clears the backoff.
+			if a.importBackoffHolds(at) {
+				continue
+			}
+			if jobs := a.indexDue(importJobs, at, 1); len(jobs) > 0 {
+				a.signalImportWake()
+			}
+			continue
+		}
 		if jobs := a.indexDue(lane, at, 1); len(jobs) > 0 {
 			a.wakeQueuedJob(jobs[0].Kind)
 		}

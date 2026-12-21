@@ -132,8 +132,6 @@ var subtitleSpecs = []audioTagSpec{
 }
 
 func checkTags(resource sites.Resource, policy Policy, reject func(string)) {
-	suffix := releaseTagSuffix(resource.Title)
-	text := suffix + " " + resource.Subtitle
 	if len(policy.Source) > 64 || len(policy.HDR) > 64 {
 		reject("invalid_policy_tags")
 		return
@@ -152,6 +150,11 @@ func checkTags(resource sites.Resource, policy Policy, reject func(string)) {
 			reject("invalid_policy_preferred_resolution")
 		}
 	}
+	if policy.Source == "" && policy.HDR == "" && len(policy.Languages) == 0 && len(policy.Subtitles) == 0 {
+		return
+	}
+	suffix := releaseTagSuffix(resource.Title)
+	text := suffix + " " + resource.Subtitle
 	if policy.Source != "" {
 		wanted := normalizedSource(policy.Source)
 		if wanted == "" {

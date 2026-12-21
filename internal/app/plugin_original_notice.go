@@ -18,27 +18,53 @@ import (
 // This queue is separate from retired receipt/replay execution. Like the source
 // MessageHelper it retains pending calls in memory and consumes sender failures.
 type originalNoticeRuntime struct {
-	mu    sync.Mutex
-	queue *notice.Queue
+	mu           sync.Mutex
+	queue        *notice.Queue
+	periods      []notice.Period
+	periodsReady bool
+}
+
+func originalNoticePeriodsEqual(left, right []notice.Period) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		for j := range left[i] {
+			a, b := left[i][j], right[i][j]
+			if (a == nil) != (b == nil) || a != nil && a.Cmp(b) != 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (a *App) originalNoticeQueue(ctx context.Context) (*notice.Queue, error) {
-	a.pluginOriginalNotice.mu.Lock()
-	defer a.pluginOriginalNotice.mu.Unlock()
+	rt := &a.pluginOriginalNotice
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
 	periods, err := a.pluginStore.noticePeriods(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if a.pluginOriginalNotice.queue == nil {
-		a.pluginOriginalNotice.queue, err = notice.NewQueue(periods, time.Now, func() bool {
+	if rt.queue == nil {
+		rt.queue, err = notice.NewQueue(periods, time.Now, func() bool {
 			a.pluginOriginalBackground.mu.Lock()
 			defer a.pluginOriginalBackground.mu.Unlock()
 			return a.pluginOriginalBackground.closed
 		}, a.sendOriginalNoticeModules)
-	} else {
-		err = a.pluginOriginalNotice.queue.SetPeriods(periods)
+		if err == nil {
+			rt.periods, rt.periodsReady = periods, true
+		}
+	} else if !rt.periodsReady || !originalNoticePeriodsEqual(rt.periods, periods) {
+		// SetPeriods deep-copies every period. Reuse the cached snapshot when
+		// the configured window did not change.
+		err = rt.queue.SetPeriods(periods)
+		if err == nil {
+			rt.periods, rt.periodsReady = periods, true
+		}
 	}
-	return a.pluginOriginalNotice.queue, err
+	return rt.queue, err
 }
 
 func (a *App) sendOriginalNoticeModules(ctx context.Context, call notice.Call) error {
@@ -85,6 +111,48 @@ func (a *App) sendOriginalNoticeModulesCount(ctx context.Context, call notice.Ca
 	return attempts.Called, nil
 }
 
+// originalNoticeTick drains the original notice queue. When the queue is idle
+// there is nothing to gate, so neither the cached period snapshot nor
+// SetPeriods' deep copy is needed. A queued call still reads the latest periods
+// (including a hot reload) on the next tick before it can send.
+func originalNoticeTick(ctx context.Context, queue *notice.Queue, apply func(context.Context) error, onError func()) {
+	if queue == nil || queue.PendingCount() == 0 {
+		return
+	}
+	if apply != nil {
+		if err := apply(ctx); err != nil {
+			return
+		}
+	}
+	for _, result := range queue.Tick(ctx) {
+		if result.CallbackError != nil && onError != nil {
+			onError()
+		}
+	}
+}
+
+// applyOriginalNoticePeriods reads the current snapshot and updates the queue
+// only when the window changed. It runs under the runtime mutex, as does the
+// lazy queue creation path, so the cached snapshot never describes another
+// queue's periods.
+func (a *App) applyOriginalNoticePeriods(ctx context.Context) error {
+	rt := &a.pluginOriginalNotice
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	current, err := a.pluginStore.noticePeriods(ctx)
+	if err != nil {
+		return err
+	}
+	if rt.periodsReady && originalNoticePeriodsEqual(rt.periods, current) {
+		return nil
+	}
+	if err = rt.queue.SetPeriods(current); err != nil {
+		return err
+	}
+	rt.periods, rt.periodsReady = current, true
+	return nil
+}
+
 func (a *App) runOriginalNoticeQueue(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
@@ -96,21 +164,9 @@ func (a *App) runOriginalNoticeQueue(ctx context.Context) {
 			a.pluginOriginalNotice.mu.Lock()
 			queue := a.pluginOriginalNotice.queue
 			a.pluginOriginalNotice.mu.Unlock()
-			if queue == nil {
-				continue
-			}
-			periods, err := a.pluginStore.noticePeriods(ctx)
-			if err != nil {
-				continue
-			}
-			if err = queue.SetPeriods(periods); err != nil {
-				continue
-			}
-			for _, result := range queue.Tick(ctx) {
-				if result.CallbackError != nil {
-					a.log("ERROR", "plugins", "notification_failed", "插件通知发送失败", "", "")
-				}
-			}
+			originalNoticeTick(ctx, queue, a.applyOriginalNoticePeriods, func() {
+				a.log("ERROR", "plugins", "notification_failed", "插件通知发送失败", "", "")
+			})
 		}
 	}
 }

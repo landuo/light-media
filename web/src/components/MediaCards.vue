@@ -40,7 +40,7 @@ function subscribe(m: any) {
 }
 </script>
 <template>
-  <div class="media-grid">
+  <div class="media-grid" :class="{ 'is-contained': items.length >= 40 }">
     <article
       v-for="(m, index) in items"
       :key="exploreMediaKey(m)"
@@ -152,6 +152,14 @@ function subscribe(m: any) {
 }
 .media-card:hover {
   transform: translateY(-4px);
+}
+/* Large poster grids keep every card in place (keyboard focus, hover/focus
+   overlays and dialogs still work): offscreen cards skip layout/paint. The
+   fixed 2/3 aspect ratio keeps row heights identical; the estimate only covers
+   the first paint before a card is rendered. Small grids keep ordinary layout. */
+.media-grid.is-contained > .media-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
 }
 .poster-action {
   width: 100%;

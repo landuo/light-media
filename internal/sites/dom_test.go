@@ -1,11 +1,56 @@
 package sites
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"golang.org/x/net/html"
 )
+
+// One representative authenticated search page: logout anchor in the header,
+// no password input, 100 torrent rows.
+func BenchmarkPageDOM(b *testing.B) {
+	var body strings.Builder
+	body.WriteString(authHTML)
+	body.WriteString(`<table class="torrents"><tr><th>Title</th></tr>`)
+	for i := 0; i < 100; i++ {
+		body.WriteString(strings.ReplaceAll(nexusRow, "id=101", fmt.Sprintf("id=%d", i+1000)))
+	}
+	body.WriteString(`</table>`)
+	page := []byte(body.String())
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := pageDOM(page); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestPageDOMErrorPrecedenceAndLogoutPaths(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"challenge-before-password", `<input type="password"><div class="cf-turnstile"></div>` + authHTML, "site_login_challenge"},
+		{"password-wins-over-logout", authHTML + `<a href="logout.php">x</a><p>body</p><input type="password">`, "site_authentication_failed"},
+		{"password-case-and-no-logout", `<input type="PASSWORD">`, "site_authentication_failed"},
+		{"relative-logout", `<p>body</p><a href="logout">x</a>`, ""},
+		{"suffix-logout", `<a href="/site/logout.php?x=1">x</a>`, ""},
+		{"bare-slash-logout-not-recognized", `<a href="/logout">x</a>`, "site_authentication_or_template_changed"},
+		{"non-anchor-logout", `<link href="logout.php">`, "site_authentication_or_template_changed"},
+		{"invalid-href-then-valid", `<a href="%">bad</a><a href="logout.php">ok</a>`, ""},
+		{"missing-logout", `<p>authenticated page</p>`, "site_authentication_or_template_changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := pageDOM([]byte(tc.body))
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Fatalf("pageDOM error = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestHasClassMatchesFieldsSeqOnASCIIAndUnicodeWhitespace(t *testing.T) {
 	for _, tc := range []struct {

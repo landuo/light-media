@@ -341,6 +341,42 @@ func (a *App) indexDue(lane jobLane, at time.Time, limit int) []Job {
 	return candidates
 }
 
+// importDueCount counts queued due imports from the in-memory heap without
+// touching SQL. A backoff only suppresses the poller while this count is
+// unchanged, so future RunAt work still wakes the lane when it becomes due.
+func (a *App) importDueCount(at time.Time) int {
+	if a.paused() {
+		return 0
+	}
+	ix := a.index()
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	h := ix.readyHeapLocked(importJobs)
+	popped := make([]Job, 0)
+	count := 0
+	for len(*h) > 0 {
+		top := (*h)[0]
+		current, ok := ix.entries[top.ID]
+		if !ok || current.State != "queued" || current.Generation != top.Generation || current.RunAt != top.RunAt || current.Kind != top.Kind || !laneAllows(importJobs, current.Kind) {
+			heap.Pop(h)
+			continue
+		}
+		if current.RunAt > at.Unix() {
+			break
+		}
+		heap.Pop(h)
+		if privateOrdinarySearchDownloadJob(current) {
+			continue
+		}
+		count++
+		popped = append(popped, current)
+	}
+	for _, j := range popped {
+		heap.Push(h, j)
+	}
+	return count
+}
+
 // laneAllows mirrors the kind filter the SQL claim applied per lane.
 func laneAllows(lane jobLane, kind string) bool {
 	switch kind {

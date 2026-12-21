@@ -49,11 +49,17 @@ func parallelImport(ctx context.Context) *importAdmission {
 }
 
 func (run *importAdmission) release() {
+	if run.app == nil {
+		return
+	}
 	run.app.importAdmissionsMu.Lock()
-	defer run.app.importAdmissionsMu.Unlock()
 	if run.app.importAdmissions[run.job] == run {
 		delete(run.app.importAdmissions, run.job)
 	}
+	run.app.importAdmissionsMu.Unlock()
+	// Capacity changed: blocked candidates can now proceed without waiting for
+	// the bounded backoff or a periodic sweep.
+	run.app.wakeImportQueuedWork()
 }
 
 // Claim in queue order, but skip jobs whose scope is busy. A younger job
@@ -61,10 +67,22 @@ func (run *importAdmission) release() {
 const importClaimBatch = 64
 
 func (a *App) claimImportJob(ctx context.Context) (Job, error) {
+	job, err := a.claimImportJobAdmission(ctx)
+	if err == nil {
+		a.clearImportAdmissionBackoff()
+	}
+	return job, err
+}
+
+func (a *App) claimImportJobAdmission(ctx context.Context) (Job, error) {
+	if a.importClaimProbe != nil {
+		a.importClaimProbe()
+	}
 	if a.paused() {
 		return Job{}, sql.ErrNoRows
 	}
 	at := time.Now()
+	blocked := false
 	native := a.canFreezeNativeImport()
 	var waiting []*importAdmission
 	lastCreated, lastID := "", ""
@@ -111,9 +129,11 @@ func (a *App) claimImportJob(ctx context.Context) (Job, error) {
 			if busy {
 				a.importAdmissionsMu.Unlock()
 				if run.exclusive {
+					a.noteImportAdmissionBlocked(at)
 					return Job{}, sql.ErrNoRows // Let active work drain before an exclusive operation.
 				}
 				waiting = append(waiting, run)
+				blocked = true
 				continue
 			}
 			job.UpdatedAt = now()
@@ -148,6 +168,12 @@ func (a *App) claimImportJob(ctx context.Context) (Job, error) {
 		if len(jobs) < importClaimBatch {
 			break
 		}
+	}
+	if blocked {
+		// Due imports exist but active/waiting admissions or the exclusive
+		// barrier prevent a claim. Back off the periodic poller; real work,
+		// admission release and backoff expiry clear or re-check this state.
+		a.noteImportAdmissionBlocked(at)
 	}
 	return Job{}, sql.ErrNoRows
 }

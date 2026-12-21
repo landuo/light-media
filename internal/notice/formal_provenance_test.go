@@ -26,6 +26,10 @@ var reviewedTemplateSources = map[string]string{
 // pin the adapter as well. Plugin rating Pydantic oracles exercise this boundary.
 var pluginHostAdapterSources = map[string]string{
 	"internal/notice/source_integer.go": "5139fbe2ebcc901a417b14c25c17721f02a691a268f5e11bdd0bb942f880cad3",
+	// Read-only queue length accessor used by the plugin host's idle notice
+	// check, plus the behavior test that pins its count/drain semantics.
+	"internal/notice/queue_pending.go":      "207fd60564f4f851d9ac63e7c9bb8e87bde37205668588a242a933a7c130971c",
+	"internal/notice/pending_count_test.go": "078f308ebc67e6fbbaa393c9732095034fbe6844ae6387283973f8f6e5e66ea8",
 }
 
 // These receipts pin a pure behavior core. They do not assert App registration,
