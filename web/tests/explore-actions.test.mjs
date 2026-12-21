@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   cancelExploreSubscriptions,
   enabledExploreSites,
+  exploreActionSites,
   exploreMovieIntent,
   exploreResolvePath,
   exploreResourceRoute,
@@ -187,4 +188,19 @@ test('seasons exclude specials and existing subscriptions while failed batches r
   );
   assert.deepEqual(retried, [3]);
   assert.deepEqual(changed, ['two', 'three']);
+});
+
+test('search action reuses settings sites and only treats a missing list as unavailable', () => {
+  assert.deepEqual(
+    exploreActionSites({
+      sites: [
+        { id: 'one', name: 'One', enabled: true },
+        { id: 'off', name: 'Off', enabled: false },
+      ],
+    }),
+    [{ id: 'one', name: 'One' }],
+  );
+  assert.deepEqual(exploreActionSites({ sites: [] }), []);
+  assert.equal(exploreActionSites({}), null);
+  assert.equal(exploreActionSites(null), null);
 });

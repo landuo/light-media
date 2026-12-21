@@ -3,6 +3,8 @@ package brushflowlanduo
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 )
 
 // RecordSet retains Python dict insertion order across source KV round trips.
@@ -108,8 +110,16 @@ func (r *RecordSet) unmarshalJSON(b []byte, keepNonRows bool) error {
 		}
 		r.Set(key, v)
 	}
-	_, e = d.Token()
-	return e
+	if _, e = d.Token(); e != nil {
+		return e
+	}
+	// Host data is one JSON object. Object bytes now reach RecordSet without a
+	// separate json.Valid scan, so trailing content must still be rejected
+	// exactly where the old host-level check rejected it.
+	if _, e = d.Token(); !errors.Is(e, io.EOF) {
+		return errors.New("invalid BrushFlow Base data")
+	}
+	return nil
 }
 func recordSet(v any) (*RecordSet, error) {
 	return decodeRecordSet(v, false)

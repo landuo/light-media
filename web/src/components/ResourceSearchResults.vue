@@ -38,7 +38,11 @@ defineEmits<{
 </script>
 
 <template>
-  <div v-if="results.length && view === 'card'" class="release-grid">
+  <div
+    v-if="results.length && view === 'card'"
+    class="release-grid"
+    :class="{ 'is-contained': results.length >= 40 }"
+  >
     <ResourceCard
       v-for="group in groups"
       :key="candidateKey(group[0]!)"
@@ -51,7 +55,12 @@ defineEmits<{
       @select="$emit('select', $event)"
     />
   </div>
-  <VCard v-else-if="results.length" class="resource-list" variant="flat">
+  <VCard
+    v-else-if="results.length"
+    class="resource-list"
+    :class="{ 'is-contained': results.length >= 40 }"
+    variant="flat"
+  >
     <ResourceCard
       v-for="candidate in results"
       :key="candidateKey(candidate)"
@@ -109,6 +118,18 @@ defineEmits<{
 }
 .resource-list > :deep(.release-card + .release-card) {
   border-top: 1px solid var(--line);
+}
+/* Large result grids keep every card in the DOM (selection, keyboard focus,
+   dialogs and copy/search stay intact); the browser skips layout/paint for
+   offscreen cards and remembers each card's rendered height after first paint.
+   Small result sets keep ordinary layout. */
+.release-grid.is-contained :deep(.release-card) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}
+.resource-list.is-contained :deep(.release-card) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 .resource-empty {
   display: grid;

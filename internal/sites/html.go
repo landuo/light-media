@@ -26,12 +26,44 @@ func attribute(n *html.Node, key string) string {
 }
 
 func hasClass(n *html.Node, class string) bool {
-	for v := range strings.FieldsSeq(attribute(n, "class")) {
-		if v == class {
-			return true
+	for _, a := range n.Attr {
+		if a.Key != "class" {
+			continue
 		}
+		value := a.Val
+		for i := 0; i < len(value); i++ {
+			if value[i] >= utf8.RuneSelf {
+				// Preserve strings.FieldsSeq's Unicode whitespace handling.
+				for v := range strings.FieldsSeq(value) {
+					if v == class {
+						return true
+					}
+				}
+				return false
+			}
+		}
+		for i := 0; i < len(value); {
+			for i < len(value) && isClassSpace(value[i]) {
+				i++
+			}
+			if i == len(value) {
+				break
+			}
+			start := i
+			for i < len(value) && !isClassSpace(value[i]) {
+				i++
+			}
+			if value[start:i] == class {
+				return true
+			}
+		}
+		return false
 	}
 	return false
+}
+
+func isClassSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
 }
 
 func walk(n *html.Node, fn func(*html.Node)) {
@@ -41,13 +73,29 @@ func walk(n *html.Node, fn func(*html.Node)) {
 	}
 }
 
+func walkElements(n *html.Node, fn func(*html.Node)) {
+	if n.Type == html.ElementNode {
+		fn(n)
+	}
+	for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
+		walkElements(ch, fn)
+	}
+}
+
 func find(n *html.Node, fn func(*html.Node) bool) []*html.Node {
 	var out []*html.Node
-	walk(n, func(ch *html.Node) {
+	var visit func(*html.Node)
+	visit = func(ch *html.Node) {
 		if ch.Type == html.ElementNode && fn(ch) {
 			out = append(out, ch)
 		}
-	})
+		// Text and comment nodes have no children in practice, but keep the
+		// traversal identical for any node shape.
+		for c := ch.FirstChild; c != nil; c = c.NextSibling {
+			visit(c)
+		}
+	}
+	visit(n)
 	return out
 }
 
@@ -395,54 +443,57 @@ func (c *Client) parseRow(row *html.Node, pageURL *url.URL, columns *nexusColumn
 			r.PublishedAt = dateValue(text(dateNode))
 		}
 	}
-	for _, n := range find(row, func(n *html.Node) bool { return n.Data == "img" || n.Data == "span" }) {
-		if strings.EqualFold(attribute(n, "alt"), "Hit and Run") || strings.EqualFold(attribute(n, "title"), "Hit and Run") || strings.EqualFold(attribute(n, "alt"), "H&R") || strings.Contains(strings.ToLower(attribute(n, "src")), "hitandrun") || hasClass(n, "hitandrun") {
-			r.HitAndRun = true
-		}
-		for _, class := range strings.Fields(attribute(n, "class")) {
-			promo := strings.TrimPrefix(strings.TrimPrefix(class, "pro_"), "promotion-tag-")
-			switch promo {
-			case "free", "free2up":
-				r.DownloadFactor = 0
-			case "50pctdown", "50pctdown2up":
-				if r.DownloadFactor != 0 {
-					r.DownloadFactor = math.Min(r.DownloadFactor, .5)
-				}
-			case "30pctdown":
-				if r.DownloadFactor != 0 {
-					r.DownloadFactor = math.Min(r.DownloadFactor, .3)
-				}
-			}
-			switch promo {
-			case "free2up", "50pctdown2up", "2up":
-				r.UploadFactor = 2
-			}
-		}
-	}
-	// Promotion expiration is distinct from the upload date. Only accept an
-	// actual titled date outside the date column under a promotion wrapper.
-	for _, n := range find(row, func(n *html.Node) bool { return n.Data == "span" && attribute(n, "title") != "" }) {
-		for p := n.Parent; p != nil && p != row; p = p.Parent {
-			if p == dateNode {
-				break
-			}
-			if p.Data == "font" && attribute(p, "color") != "" || c.config.Kind == "hhanclub" && p.Data == "span" && hasClass(p, "flex") {
-				if date := dateValue(attribute(n, "title")); date != "" {
-					r.PromotionEnd = date
-				}
-				break
-			}
-		}
-	}
-	r.Free = r.DownloadFactor == 0
+	// Promotions, promotion expiry and labels are independent and were three
+	// separate full-row walks; one pre-order pass observes the same nodes in
+	// the same order.
 	var labels []string
-	for _, n := range find(row, func(n *html.Node) bool {
-		return hasClass(n, "tags") || hasClass(n, "tag") || hasClass(n, "torrents-tag")
-	}) {
-		if label := text(n); label != "" && len(label) <= 128 && len(labels) < 32 {
-			labels = append(labels, label)
+	walkElements(row, func(n *html.Node) {
+		if n.Data == "img" || n.Data == "span" {
+			if strings.EqualFold(attribute(n, "alt"), "Hit and Run") || strings.EqualFold(attribute(n, "title"), "Hit and Run") || strings.EqualFold(attribute(n, "alt"), "H&R") || strings.Contains(strings.ToLower(attribute(n, "src")), "hitandrun") || hasClass(n, "hitandrun") {
+				r.HitAndRun = true
+			}
+			for _, class := range strings.Fields(attribute(n, "class")) {
+				promo := strings.TrimPrefix(strings.TrimPrefix(class, "pro_"), "promotion-tag-")
+				switch promo {
+				case "free", "free2up":
+					r.DownloadFactor = 0
+				case "50pctdown", "50pctdown2up":
+					if r.DownloadFactor != 0 {
+						r.DownloadFactor = math.Min(r.DownloadFactor, .5)
+					}
+				case "30pctdown":
+					if r.DownloadFactor != 0 {
+						r.DownloadFactor = math.Min(r.DownloadFactor, .3)
+					}
+				}
+				switch promo {
+				case "free2up", "50pctdown2up", "2up":
+					r.UploadFactor = 2
+				}
+			}
 		}
-	}
+		// Promotion expiration is distinct from the upload date. Only accept an
+		// actual titled date outside the date column under a promotion wrapper.
+		if n.Data == "span" && attribute(n, "title") != "" {
+			for p := n.Parent; p != nil && p != row; p = p.Parent {
+				if p == dateNode {
+					break
+				}
+				if p.Data == "font" && attribute(p, "color") != "" || c.config.Kind == "hhanclub" && p.Data == "span" && hasClass(p, "flex") {
+					if date := dateValue(attribute(n, "title")); date != "" {
+						r.PromotionEnd = date
+					}
+					break
+				}
+			}
+		}
+		if hasClass(n, "tags") || hasClass(n, "tag") || hasClass(n, "torrents-tag") {
+			if label := text(n); label != "" && len(label) <= 128 && len(labels) < 32 {
+				labels = append(labels, label)
+			}
+		}
+	})
+	r.Free = r.DownloadFactor == 0
 	sourceSubtitle := r.Subtitle
 	r.SourceSubtitle = &sourceSubtitle
 	r.Labels = append([]string{}, labels...)

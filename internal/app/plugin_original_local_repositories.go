@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	"light-media/internal/plugins/artifacts"
@@ -20,16 +21,65 @@ type originalLocalWatchState struct {
 // reload mode. Go artifacts are immutable publications: watch the bounded
 // index/package identity, then verify and acquire a fresh owned runtime copy.
 // Source edits must be rebuilt before publishing the updated index and package.
+// The wake is sent only when the auto-reload or local-root settings change.
+// Disabled watchers therefore block instead of waking every second just to
+// return early after reading the cached settings snapshot.
+var originalLocalWatchWakes sync.Map // map[*App]chan struct{}
+
+func (a *App) originalLocalWatchWake() chan struct{} {
+	if value, ok := originalLocalWatchWakes.Load(a); ok {
+		return value.(chan struct{})
+	}
+	wake := make(chan struct{}, 1)
+	actual, _ := originalLocalWatchWakes.LoadOrStore(a, wake)
+	return actual.(chan struct{})
+}
+
+func (a *App) wakeOriginalLocalRepositoryWatcher() {
+	if value, ok := originalLocalWatchWakes.Load(a); ok {
+		select {
+		case value.(chan struct{}) <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// originalLocalRepositoryWait reports whether the watcher should scan next.
+// A disabled watcher ignores ticker ticks and only stops or wakes on request.
+func originalLocalRepositoryWait(ctx context.Context, enabled bool, wake <-chan struct{}, tick <-chan time.Time) bool {
+	if enabled {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wake:
+			return true
+		case <-tick:
+			return true
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+		return true
+	}
+}
+
 func (a *App) runOriginalLocalRepositoryWatcher(ctx context.Context) {
 	state := &originalLocalWatchState{}
+	wake := make(chan struct{}, 1)
+	originalLocalWatchWakes.Store(a, wake)
+	defer originalLocalWatchWakes.Delete(a)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		a.scanOriginalLocalRepositories(ctx, state)
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			return
-		case <-ticker.C:
+		}
+		enabled := a.Settings().PluginAutoReload || a.pluginDeveloperMode
+		if !originalLocalRepositoryWait(ctx, enabled, wake, ticker.C) {
+			return
 		}
 	}
 }

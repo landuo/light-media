@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -312,8 +313,36 @@ func (a *App) searchStatus(ctx context.Context, key string, count int, err error
 	return status
 }
 
+const searchResourceBatchRows = 128
+
+type cachedSearchResource struct {
+	Resource  sites.Resource `json:"resource"`
+	Query     string         `json:"query"`
+	Page      int            `json:"page"`
+	FetchedAt string         `json:"fetched_at"`
+	MediaKey  string         `json:"media_key"`
+}
+
+// cache_entry has only the expires_at projection; the resource batch supplies
+// it explicitly and keeps the same upsert columns/trigger projections as the
+// single-row store path.
+func searchResourceBatchSQL(rows int) string {
+	var b strings.Builder
+	b.Grow(180 + rows*52)
+	b.WriteString(`INSERT INTO cache_entry(id,payload,updated_at,record_kind,expires_at) VALUES `)
+	for i := 0; i < rows; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`(?,?,?,'resource',json_extract(?,'$.expires_at'))`)
+	}
+	b.WriteString(` ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at,record_kind=excluded.record_kind,expires_at=excluded.expires_at`)
+	return b.String()
+}
+
 // A listing may contain hundreds of rows. Persist its preview lookup hints in
-// one transaction instead of a synchronous SQLite commit for every resource.
+// one transaction and chunked multi-row inserts instead of a synchronous
+// SQLite commit or statement per resource.
 func (a *App) cacheSearchResources(ctx context.Context, resources []sites.Resource, queries map[string]string, page int, identity string) error {
 	if len(resources) == 0 {
 		return nil
@@ -337,32 +366,31 @@ func (a *App) cacheSearchResources(ctx context.Context, resources []sites.Resour
 		return err
 	}
 	defer tx.Rollback()
-	// Every result shares the same cache table and has no child rows. Preparing
-	// once per page removes the per-result SQL parse that dominated this path.
-	table, ok := recordTableFor("resource")
-	if !ok {
-		return bad("STORE_CONFIG", "resource 缓存表未配置")
-	}
-	insert, err := tx.PrepareContext(ctx, recordInsertSQL("resource", table))
-	if err != nil {
-		return err
-	}
-	defer insert.Close()
 	fetchedAt := now()
+	for start := 0; start < len(resources); start += searchResourceBatchRows {
+		end := min(start+searchResourceBatchRows, len(resources))
+		args := make([]any, 0, (end-start)*4)
+		for _, resource := range resources[start:end] {
+			payload, e := json.Marshal(cachedSearchResource{
+				Resource: resource, Query: queries[resource.ID], Page: page,
+				FetchedAt: fetchedAt, MediaKey: identity,
+			})
+			if e != nil {
+				return e
+			}
+			key := resource.SiteID + ":" + resource.ID
+			args = append(args, key, payload, fetchedAt, payload)
+		}
+		if _, e := tx.ExecContext(ctx, searchResourceBatchSQL(end-start), args...); e != nil {
+			return e
+		}
+	}
 	var staleContexts []string
 	for _, resource := range resources {
-		value := map[string]any{"resource": resource, "query": queries[resource.ID], "page": page, "fetched_at": fetchedAt, "media_key": identity}
-		payload, e := json.Marshal(value)
-		if e != nil {
-			return e
-		}
 		key := resource.SiteID + ":" + resource.ID
-		if _, e = insert.ExecContext(ctx, key, payload, fetchedAt); e != nil {
-			return e
-		}
 		if snapshot, ok := private[key]; ok {
-			if e = a.saveDownloadContextTx(ctx, tx, snapshot); e != nil {
-				return e
+			if err = a.saveDownloadContextTx(ctx, tx, snapshot); err != nil {
+				return err
 			}
 		} else {
 			// A new native response supersedes a stale plugin-only context.

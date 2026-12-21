@@ -74,6 +74,14 @@ export function enabledExploreSites(response: any): ExploreSite[] {
   });
 }
 
+// `/settings` already carries the saved site configs (including enabled state),
+// the same list the resource page uses. Read it directly and only fall back to
+// `/sites/manage` when a settings response predates that field.
+export function exploreActionSites(settings: any): ExploreSite[] | null {
+  if (!Array.isArray(settings?.sites)) return null;
+  return enabledExploreSites({ sites: settings.sites });
+}
+
 export function exploreResourceRoute(
   media: ExploreActionMedia,
   selected: string[],

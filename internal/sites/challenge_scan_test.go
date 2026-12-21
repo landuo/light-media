@@ -32,6 +32,10 @@ func TestLoginChallengeScan(t *testing.T) {
 		{p[:len(p)-1], true}, // Partial path still contains the interactive marker.
 		{p + "cf-" + p + p + "CHL-", true},
 		{p[:3] + p + p[3:], true}, // Removing the inner path must not remove the newly joined outer path.
+		// The captcha markers share a suffix; bare/prefix-only occurrences stay false.
+		{"captcha", false}, {"xcaptcha", false}, {"hg-captcha", false}, {"g-recapture", false},
+		{"xh-captcha", true}, {"gg-recaptcha", true}, {"CAPTCHA H-CAPTCHA", true},
+		{"captcha" + p + "h-captcha", true}, {"captcha" + p + p, false},
 	} {
 		if got := hasLoginChallenge([]byte(tc.input)); got != tc.want || got != baselineLoginChallenge([]byte(tc.input)) {
 			t.Errorf("detector(%q) = %t, want %t", tc.input, got, tc.want)
@@ -80,6 +84,7 @@ func BenchmarkLoginChallengeScan(b *testing.B) {
 		{"UnicodePassive", `<tr><td><a href="details.php?id=1">电影 Sample Épisode</a></td></tr>`, "", passiveJSD, false},
 		{"UnicodeLate", `<tr><td><a href="details.php?id=1">电影 Sample Épisode</a></td></tr>`, "", "turn" + passiveChallengePath + "stİle", true},
 		{"UnicodeEarly", `<tr><td><a href="details.php?id=1">电影 Sample Épisode</a></td></tr>`, "JUST A MOMENT...", "", true},
+		{"HTMLMixed", `<tr class="x"><td><a href="/details.php?id=1">电影 Sample Episode İ</a></td></tr>`, "", passiveJSD, false},
 	} {
 		page := []byte(tc.prefix)
 		page = append(page, bytes.Repeat([]byte(tc.row), size/len(tc.row))...)

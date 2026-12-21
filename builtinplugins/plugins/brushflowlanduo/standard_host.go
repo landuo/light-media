@@ -96,7 +96,10 @@ func (*standardHost) Get(ctx context.Context, key string) (any, error) {
 	// The source record store orders dictionaries by insertion, so object
 	// bytes must reach RecordSet before ordinary map decoding.
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed) {
+	// Record decoding re-validates the object and rejects trailing input;
+	// scanning the whole payload here only to discard the result was a
+	// duplicate pass over every large record set.
+	if len(trimmed) > 0 && trimmed[0] == '{' {
 		return append(json.RawMessage(nil), trimmed...), nil
 	}
 	var value any

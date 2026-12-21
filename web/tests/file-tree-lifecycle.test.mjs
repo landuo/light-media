@@ -213,11 +213,32 @@ test('actual FileManager cancels listings and distinguishes navigation from expl
   assert.deepEqual(h.app.listing.value, []);
 });
 
-test('a hidden tab stops scrape job polling and resumes on the next visible tick', async (t) => {
+function visibilityDocument(initialHidden) {
+  let hidden = initialHidden;
+  const listeners = new Set();
+  return {
+    get hidden() {
+      return hidden;
+    },
+    addEventListener(name, handler) {
+      if (name === 'visibilitychange') listeners.add(handler);
+    },
+    removeEventListener(name, handler) {
+      if (name === 'visibilitychange') listeners.delete(handler);
+    },
+    setHidden(value) {
+      hidden = value;
+      for (const handler of [...listeners]) handler();
+    },
+    listenerCount: () => listeners.size,
+  };
+}
+
+test('a hidden tab waits for visibility without timers or job reads and resumes immediately', async (t) => {
   const timers = new Map();
   let nextTimer = 0,
     jobPolls = 0;
-  const document = { hidden: true };
+  const document = visibilityDocument(true);
   const h = mount(
     t,
     'FileManager.vue',
@@ -242,24 +263,59 @@ test('a hidden tab stops scrape job polling and resumes on the next visible tick
       },
     },
   );
-  const runNextTimer = async () => {
-    const entry = timers.entries().next();
-    assert.equal(entry.done, false, 'scrape progress sleep is pending');
-    timers.delete(entry.value[0]);
-    entry.value[1].fn();
-    await flush();
-  };
   h.app.scrapePaths.value = ['/data/one.mkv'];
   const scraping = h.app.scrape();
   await flush();
   assert.equal(h.requests[0].url, '/files/scrape');
   assert.equal(jobPolls, 0, 'a hidden tab reads no job status');
-  await runNextTimer();
-  assert.equal(jobPolls, 0, 'repeated hidden ticks still read no job status');
-  document.hidden = false;
-  await runNextTimer();
+  assert.equal(timers.size, 0, 'no 1s progress timer is left running while hidden');
+  assert.equal(document.listenerCount(), 1, 'a single visibility wait replaces the hidden timer');
+  document.setHidden(false);
+  await flush();
   await scraping;
-  assert.equal(jobPolls, 1, 'the next visible tick resumes job status reads');
+  assert.equal(jobPolls, 1, 'showing the tab resumes job status reads immediately');
+  assert.equal(timers.size, 0, 'a finished scrape leaves no timer behind');
+  assert.equal(document.listenerCount(), 0);
   assert.equal(h.app.scrapeOpen.value, false);
   assert.equal(h.app.scrapeBusy.value, false);
+});
+
+test('unmounting while a scrape waits for visibility releases the wait without polling', async (t) => {
+  const timers = new Map();
+  let jobPolls = 0;
+  const document = visibilityDocument(true);
+  const h = mount(
+    t,
+    'FileManager.vue',
+    {},
+    async (row) => {
+      if (row.url === '/files/scrape') return { jobs: [{ id: 'job-one' }] };
+      if (row.url.startsWith('/jobs/')) {
+        jobPolls++;
+        return { job: { state: 'succeeded' } };
+      }
+      throw new Error('Unexpected file manager request ' + row.url);
+    },
+    {
+      document,
+      setTimeout(fn, delay) {
+        timers.set(timers.size + 1, { fn, delay });
+        return timers.size;
+      },
+      clearTimeout(id) {
+        timers.delete(id);
+      },
+    },
+  );
+  h.app.scrapePaths.value = ['/data/one.mkv'];
+  const scraping = h.app.scrape();
+  await flush();
+  assert.equal(document.listenerCount(), 1);
+  assert.equal(timers.size, 0);
+  h.unmount();
+  await scraping;
+  await flush();
+  assert.equal(jobPolls, 0, 'unmount suppresses the late job read');
+  assert.equal(timers.size, 0);
+  assert.equal(document.listenerCount(), 0, 'the visibility listener is removed on unmount');
 });

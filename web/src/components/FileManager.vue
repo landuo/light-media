@@ -91,6 +91,41 @@ const detailImage = computed(() =>
 let generation = 0;
 let alive = true;
 let listingRequest: AbortController | undefined;
+let stopScrapeWait: (() => void) | undefined;
+function pageHidden() {
+  return typeof document !== 'undefined' && document.hidden;
+}
+// Resolve after the normal 1s progress interval while visible, or as soon as
+// the tab returns while hidden. Unmount releases either wait, leaving no timer
+// or visibility listener behind.
+function waitForScrapePoll() {
+  return new Promise<void>((resolve) => {
+    if (!pageHidden()) {
+      const timer = setTimeout(() => {
+        stopScrapeWait = undefined;
+        resolve();
+      }, 1000);
+      stopScrapeWait = () => {
+        clearTimeout(timer);
+        stopScrapeWait = undefined;
+        resolve();
+      };
+      return;
+    }
+    const visible = () => {
+      if (pageHidden()) return;
+      document.removeEventListener('visibilitychange', visible);
+      stopScrapeWait = undefined;
+      resolve();
+    };
+    document.addEventListener('visibilitychange', visible);
+    stopScrapeWait = () => {
+      document.removeEventListener('visibilitychange', visible);
+      stopScrapeWait = undefined;
+      resolve();
+    };
+  });
+}
 const initialRequest = new AbortController();
 async function load(path?: string) {
   if (!alive) return;
@@ -251,7 +286,7 @@ async function scrape() {
       // A hidden tab does not need job progress. Re-check on the next tick
       // after the tab is visible instead of reading up to 200 job records
       // every second in the background.
-      if (!document.hidden) {
+      if (!pageHidden()) {
         for (const id of [...pending]) {
           const detail = await api('/jobs/' + encodeURIComponent(id)),
             job = detail.job || detail;
@@ -259,10 +294,10 @@ async function scrape() {
           if (['failed', 'cancelled', 'needs_review'].includes(job.state))
             throw new Error(job.error_message || '刮削失败');
           if (job.state === 'succeeded') pending.delete(id);
-          if (document.hidden) break;
+          if (pageHidden()) break;
         }
       }
-      if (alive && pending.size) await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (alive && pending.size) await waitForScrapePoll();
     }
     if (!alive) return;
     toast('刮削完成');
@@ -337,6 +372,7 @@ onMounted(async () => {
 });
 onUnmounted(() => {
   alive = false;
+  stopScrapeWait?.();
   generation++;
   listingRequest?.abort();
   initialRequest.abort();

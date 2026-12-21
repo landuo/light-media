@@ -105,3 +105,72 @@ test('list-view resource cards also receive boolean membership', () => {
   );
   assert.ok(cards(view()).every((node) => typeof node.props.selected === 'boolean'));
 });
+
+function allNodes(root) {
+  const out = [];
+  const visit = (node) => {
+    if (node == null || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(visit);
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach(visit);
+    else if (node.children && typeof node.children === 'object') {
+      for (const [key, slot] of Object.entries(node.children))
+        if (!key.startsWith('_') && typeof slot === 'function') visit(slot());
+    } else if (node.children) visit(node.children);
+  };
+  visit(root);
+  return out;
+}
+
+test('large result sets opt into containment without dropping or changing cards', () => {
+  const make = (count) => Array.from({ length: count }, (_, index) => [candidate('c' + index)]);
+  const props = (count, view) => {
+    const groups = make(count);
+    return {
+      groups,
+      results: groups.flat(),
+      names: {},
+      downloads: {},
+      selected: [],
+      view,
+      hasCandidates: true,
+      loading: false,
+    };
+  };
+  const rootOf = (root, base) =>
+    allNodes(root).find((node) =>
+      String(node.props?.class || '')
+        .split(' ')
+        .includes(base),
+    );
+
+  const small = render(props(39, 'card'));
+  assert.equal(
+    String(rootOf(small.render(), 'release-grid').props.class).includes('is-contained'),
+    false,
+  );
+  assert.equal(cards(small.render()).length, 39);
+
+  const large = render(props(40, 'card'));
+  assert.match(String(rootOf(large.render(), 'release-grid').props.class), /\bis-contained\b/);
+  assert.equal(cards(large.render()).length, 40, 'every result card stays in the DOM');
+
+  const list = render(props(40, 'list'));
+  assert.match(String(rootOf(list.render(), 'resource-list').props.class), /\bis-contained\b/);
+  assert.equal(cards(list.render()).length, 40);
+
+  const source = readFileSync(
+    new URL('../src/components/ResourceSearchResults.vue', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    source,
+    /\.release-grid\.is-contained :deep\(\.release-card\) \{[^}]*content-visibility: auto;/,
+  );
+  assert.match(source, /contain-intrinsic-size: auto 280px;/);
+  assert.match(
+    source,
+    /\.resource-list\.is-contained :deep\(\.release-card\) \{[^}]*content-visibility: auto;/,
+  );
+  assert.match(source, /contain-intrinsic-size: auto 120px;/);
+});

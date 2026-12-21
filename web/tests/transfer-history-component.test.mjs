@@ -881,11 +881,19 @@ test('history polling stays idle while the tab is hidden and catches up when vis
   const h = mount(t);
   await initial(h);
   h.app.queueOpen.value = true;
+  assert.equal(h.timers.get(1).delay, 3000);
   h.document.hidden = true;
+  h.fire('visibilitychange');
+  assert.equal(
+    h.timers.has(1),
+    false,
+    'hiding clears the 3s interval instead of keeping a no-op timer',
+  );
   h.tick();
   assert.equal(h.requests.length, 1, 'a hidden tab does not read the open queue');
   h.document.hidden = false;
   h.fire('visibilitychange');
+  assert.equal(h.timers.get(1).delay, 3000, 'returning re-arms the ordinary cadence');
   assert.equal(h.requests.length, 2);
   assert.equal(h.requests[1].path, '/history/transfers/queue');
   h.requests[1].resolve(queue('pending'));

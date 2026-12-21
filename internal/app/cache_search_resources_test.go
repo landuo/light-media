@@ -55,9 +55,36 @@ func TestCacheSearchResourcesWritesEveryPublicRow(t *testing.T) {
 	}
 }
 
+// Batches preserve one row per key and the sequential "last write wins"
+// result when a listing repeats an ID across chunk boundaries.
+func TestCacheSearchResourcesChunksAndDuplicateLastWins(t *testing.T) {
+	a := newTestApp(t)
+	ctx := t.Context()
+	resources, queries := searchCacheResourcesFixture(130)
+	dup := resources[5]
+	dup.Title = "最后写入"
+	resources = append(resources, dup)
+	if err := a.cacheSearchResources(ctx, resources, queries, 3, "tv:9"); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := a.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM cache_entry WHERE record_kind='resource'`).Scan(&rows); err != nil || rows != 130 {
+		t.Fatalf("cached rows = %d, want 130, err=%v", rows, err)
+	}
+	var raw []byte
+	if err := a.Store.DB.QueryRowContext(ctx, `SELECT payload FROM cache_entry WHERE id=?`, "site-a:"+dup.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeCachedResource(raw)
+	if err != nil || got.Resource.Title != "最后写入" || got.Page != 3 || got.MediaKey != "tv:9" {
+		t.Fatalf("duplicate key final row = %+v, err=%v", got, err)
+	}
+}
+
 type cachedResourceRow struct {
 	Resource struct {
-		ID string `json:"id"`
+		ID    string `json:"id"`
+		Title string `json:"title"`
 	} `json:"resource"`
 	Query    string `json:"query"`
 	Page     int    `json:"page"`

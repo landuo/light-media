@@ -20,6 +20,9 @@ func (a *App) saveOriginalPluginSettings(ctx context.Context, settings Settings)
 // carry their committed plugin-setting values. Both run after publication;
 // credential changes publish names only, never their saved values.
 func (a *App) emitStandardPluginSettingsChanged(ctx context.Context, before, after Settings) {
+	if before.PluginAutoReload != after.PluginAutoReload || !slices.Equal(before.PluginLocalRepoPaths, after.PluginLocalRepoPaths) {
+		a.wakeOriginalLocalRepositoryWatcher()
+	}
 	keys := []string{}
 	if !slices.Equal(before.PluginMarkets, after.PluginMarkets) {
 		keys = append(keys, "PLUGIN_MARKET")

@@ -527,13 +527,29 @@ function pollTick() {
   if (refreshAfterPreparation || items.value.some((item) => item.status === 'pending'))
     void load(true);
 }
+function stopPolling() {
+  if (pollTimer !== undefined) window.clearInterval(pollTimer);
+  pollTimer = undefined;
+}
+function startPolling() {
+  stopPolling();
+  if (stopped || document.hidden) return;
+  pollTimer = window.setInterval(pollTick, 3000);
+}
 function resumeVisiblePolling() {
-  if (document.hidden) return;
+  if (stopped) return;
+  // No 3s timer is left armed in a hidden tab; returning runs the same tick
+  // immediately and re-arms the ordinary cadence.
+  if (document.hidden) {
+    stopPolling();
+    return;
+  }
   pollTick();
+  startPolling();
 }
 onMounted(() => {
   void load();
-  pollTimer = window.setInterval(pollTick, 3000);
+  startPolling();
   document.addEventListener('visibilitychange', resumeVisiblePolling);
   window.addEventListener('hashchange', restoreURL);
   document.addEventListener('click', dismissMenu);
@@ -541,7 +557,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   stopped = true;
-  window.clearInterval(pollTimer);
+  stopPolling();
   historyRequest?.abort();
   preparationRequest?.abort();
   queueRequest?.abort();

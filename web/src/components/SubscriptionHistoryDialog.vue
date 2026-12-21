@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { VThemeProvider } from 'vuetify/components/VThemeProvider';
 import { VDialog } from 'vuetify/components/VDialog';
 import { VCard, VCardItem, VCardTitle, VCardText } from 'vuetify/components/VCard';
@@ -17,15 +17,23 @@ const deleting = ref('');
 
 function poster(item: any) {
   const source = item.media_source || 'themoviedb';
-  return source === 'themoviedb' ? image(item.poster, 'w185') : exploreImage({ source }, item.poster, 'w185');
+  return source === 'themoviedb'
+    ? image(item.poster, 'w185')
+    : exploreImage({ source }, item.poster, 'w185');
 }
 
 function title(item: any) {
   return `${item.name || ''}${item.year ? ' (' + item.year + ')' : ''}${item.type === '电视剧' ? ' 第 ' + (item.season ?? 0) + ' 季' : ''}`;
 }
+// Build poster URLs and labels once per loaded row instead of on every render.
+const rows = computed(() =>
+  items.value.map((item) => ({ item, posterURL: poster(item), label: title(item) })),
+);
 
 async function load() {
-  const query = props.type ? '?type=' + encodeURIComponent(props.type) + '&count=100' : '?count=100';
+  const query = props.type
+    ? '?type=' + encodeURIComponent(props.type) + '&count=100'
+    : '?count=100';
   items.value = (await action(() => api('/subscriptions/history' + query))) || [];
   loading.value = false;
 }
@@ -46,7 +54,12 @@ onMounted(load);
 
 <template>
   <VThemeProvider theme="light">
-    <VDialog :model-value="true" scrollable max-width="50rem" @update:model-value="!$event && emit('close')">
+    <VDialog
+      :model-value="true"
+      scrollable
+      max-width="50rem"
+      @update:model-value="!$event && emit('close')"
+    >
       <VCard>
         <VCardItem>
           <template #prepend><VIcon icon="mdi-history" /></template>
@@ -62,14 +75,28 @@ onMounted(load);
           <p v-if="loading" class="history-loading">正在读取订阅历史…</p>
           <p v-else-if="!items.length" class="history-empty">暂无订阅历史。</p>
           <div v-else class="history-list">
-            <article v-for="item in items" :key="item.id" class="history-item">
-              <img v-if="poster(item)" :src="poster(item)" alt="" class="history-poster" />
+            <article v-for="row in rows" :key="row.item.id" class="history-item">
+              <img
+                v-if="row.posterURL"
+                :src="row.posterURL"
+                alt=""
+                loading="lazy"
+                decoding="async"
+                class="history-poster"
+              />
               <div class="history-body">
-                <strong>{{ title(item) }}</strong>
-                <span v-if="item.date" class="history-sub">{{ item.date }}</span>
-                <span v-if="item.description" class="history-desc">{{ item.description }}</span>
+                <strong>{{ row.label }}</strong>
+                <span v-if="row.item.date" class="history-sub">{{ row.item.date }}</span>
+                <span v-if="row.item.description" class="history-desc">{{
+                  row.item.description
+                }}</span>
               </div>
-              <button type="button" class="history-delete" :disabled="deleting === item.id" @click="remove(item)">
+              <button
+                type="button"
+                class="history-delete"
+                :disabled="deleting === row.item.id"
+                @click="remove(row.item)"
+              >
                 删除
               </button>
             </article>

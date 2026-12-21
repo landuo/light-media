@@ -19,6 +19,7 @@ import { startSearch } from '../features/search-session';
 import {
   cancelExploreSubscriptions,
   enabledExploreSites,
+  exploreActionSites,
   exploreMovieIntent,
   exploreResolvePath,
   exploreResourceRoute,
@@ -175,23 +176,25 @@ async function prepare(media: ExploreActionMedia, token: number) {
       ));
     if (token !== generation) return;
     if (!settings) throw new Error('无法读取站点设置，请重试');
-    const response = await api('/sites/manage');
-    if (token !== generation) return;
-    sites.value = enabledExploreSites(response);
+    let listed = exploreActionSites(settings);
+    if (!listed) {
+      listed = enabledExploreSites(await api('/sites/manage'));
+      if (token !== generation) return;
+    }
+    sites.value = listed;
     selectedSites.value = selectedExploreSites(sites.value, settings.indexer_sites);
     phase.value = 'sites';
     return;
   }
-  const matching = '/subscriptions/matching?' + new URLSearchParams({
-    media_type: media.media_type,
-    tmdb_id: String(media.id),
-  });
+  const matching =
+    '/subscriptions/matching?' +
+    new URLSearchParams({
+      media_type: media.media_type,
+      tmdb_id: String(media.id),
+    });
   const seasonPath = '/catalog/seasons?' + new URLSearchParams({ id: String(media.id) });
   if (action.value === 'add-seasons') {
-    const [response, rows] = await Promise.all([
-      api(matching),
-      api(seasonPath),
-    ]);
+    const [response, rows] = await Promise.all([api(matching), api(seasonPath)]);
     if (token !== generation) return;
     existing = exploreSubscriptions(media, response);
     seasons.value = exploreSeasonRows({ ...media, seasons: rows }, existing);

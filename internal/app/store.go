@@ -164,7 +164,7 @@ func OpenStore(dir string) (*Store, error) {
 		db.Close()
 		return fail(fmt.Errorf("migration pragmas: %w", err))
 	}
-	if _, err = db.Exec(schema + recordDDL() + nativeSiteIdentitySchema + sourceAccountSchema + originalSubscriptionAliasSchema + originalTransferAliasSchema + transferHistoryMPSchema() + `DROP INDEX IF EXISTS library_asset_path; DROP INDEX IF EXISTS ix_message_read; DROP INDEX IF EXISTS notification_unread; DROP INDEX IF EXISTS library_asset_media; DROP INDEX IF EXISTS ix_subscribe_state; DROP INDEX IF EXISTS ix_subscribe_media_source; DROP INDEX IF EXISTS ix_downloadhistory_media_source; DROP INDEX IF EXISTS cache_entry_namespace;`); err != nil {
+	if _, err = db.Exec(schema + recordDDL() + nativeSiteIdentitySchema + sourceAccountSchema + originalSubscriptionAliasSchema + originalTransferAliasSchema + transferHistoryMPSchema() + subscriptionClockSchema() + `DROP INDEX IF EXISTS library_asset_path; DROP INDEX IF EXISTS ix_message_read; DROP INDEX IF EXISTS notification_unread; DROP INDEX IF EXISTS library_asset_media; DROP INDEX IF EXISTS ix_subscribe_state; DROP INDEX IF EXISTS ix_subscribe_media_source; DROP INDEX IF EXISTS ix_downloadhistory_media_source; DROP INDEX IF EXISTS cache_entry_namespace;`); err != nil {
 		db.Close()
 		return fail(fmt.Errorf("schema: %w", err))
 	}
@@ -234,6 +234,13 @@ func OpenStore(dir string) (*Store, error) {
 	if _, err = db.Exec(fileReferenceVersionSchema() + subscriptionWordsSchema + subscriptionDisplayVersionSchema() + navigationListVersionSchema()); err != nil {
 		db.Close()
 		return fail(err)
+	}
+	// Reconcile the scheduler clock after every migration and before readers
+	// open, so old databases, restored backups and interrupted writes all start
+	// from the canonical subscribe rows.
+	if err = rebuildSubscriptionClock(context.Background(), db); err != nil {
+		db.Close()
+		return fail(fmt.Errorf("subscription clock: %w", err))
 	}
 	recovery, err := db.Exec(`UPDATE jobs SET state='queued',run_at=unixepoch(),generation=generation+1 WHERE state='running'`)
 	if err != nil {

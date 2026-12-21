@@ -990,19 +990,29 @@ type subscriptionPollJob struct {
 }
 
 func (a *App) dueSubscriptionChecks(ctx context.Context, at time.Time) ([]subscriptionPollJob, error) {
-	rows, err := a.Store.reader().QueryContext(ctx, `SELECT payload FROM subscribe WHERE record_kind='subscription' ORDER BY updated_at DESC,uid LIMIT 500`)
+	// One read snapshot covers the materialized clock and the candidate
+	// payload validation, so a concurrent edit cannot make a row due under one
+	// payload and queue another.
+	tx, err := a.Store.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var due []subscriptionPollJob
-	var payload sql.RawBytes
+	defer tx.Rollback()
+	// subscription_clock is maintained by triggers on subscribe and rebuilt on
+	// open. The covering index returns the newest 500 rows in the same order as
+	// the old full-payload query without decoding subscription bodies.
+	rows, err := tx.QueryContext(ctx, `SELECT uid,clock FROM subscription_clock ORDER BY updated_at DESC,uid LIMIT 500`)
+	if err != nil {
+		return nil, err
+	}
+	type candidate struct{ uid string }
+	var candidates []candidate
 	for rows.Next() {
-		if err := rows.Scan(&payload); err != nil {
+		var uid, clockJSON string
+		if err = rows.Scan(&uid, &clockJSON); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		// Borrow this row only until Next. A normal idle tick needs none of
-		// the episode maps, media or policy data in the full subscription.
 		var clock struct {
 			State      string `json:"state"`
 			NextCheck  string `json:"next_check"`
@@ -1011,7 +1021,7 @@ func (a *App) dueSubscriptionChecks(ctx context.Context, at time.Time) ([]subscr
 				Mode string `json:"mode"`
 			} `json:"schedule"`
 		}
-		if json.Unmarshal(payload, &clock) != nil || clock.State != "active" || clock.Schedule.Mode == "manual" {
+		if json.Unmarshal([]byte(clockJSON), &clock) != nil || clock.State != "active" || clock.Schedule.Mode == "manual" {
 			continue
 		}
 		t, err := time.Parse(time.RFC3339Nano, clock.NextCheck)
@@ -1022,14 +1032,53 @@ func (a *App) dueSubscriptionChecks(ctx context.Context, at time.Time) ([]subscr
 		if !oldBudgetDelay && err == nil && t.After(at) {
 			continue
 		}
-		// Preserve the full record validation for candidates. A malformed
-		// episode map, for example, must not result in a queued check.
+		candidates = append(candidates, candidate{uid: uid})
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	// Preserve the full record validation for candidates. A malformed episode
+	// map, for example, must not result in a queued check. Usually only a few
+	// subscriptions are due in one tick.
+	uids := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		uids = append(uids, c.uid)
+	}
+	rawIDs, _ := json.Marshal(uids)
+	payloadRows, err := tx.QueryContext(ctx, `SELECT uid,payload FROM subscribe WHERE record_kind='subscription' AND uid IN (SELECT value FROM json_each(?))`, string(rawIDs))
+	if err != nil {
+		return nil, err
+	}
+	payloads := make(map[string][]byte, len(candidates))
+	for payloadRows.Next() {
+		var uid string
+		var payload []byte
+		if err = payloadRows.Scan(&uid, &payload); err != nil {
+			payloadRows.Close()
+			return nil, err
+		}
+		payloads[uid] = payload
+	}
+	err = payloadRows.Err()
+	payloadRows.Close()
+	if err != nil {
+		return nil, err
+	}
+	var due []subscriptionPollJob
+	for _, c := range candidates {
+		// The full record is authoritative for the queued identity and revision,
+		// exactly as the previous full-payload decode was.
 		var s Subscription
-		if json.Unmarshal(payload, &s) == nil {
+		if json.Unmarshal(payloads[c.uid], &s) == nil {
 			due = append(due, subscriptionPollJob{ID: s.ID, Revision: s.Revision})
 		}
 	}
-	return due, rows.Err()
+	return due, nil
 }
 
 func jobErr(code string, e error) error { return bad(code, fmt.Sprint(e)) }
