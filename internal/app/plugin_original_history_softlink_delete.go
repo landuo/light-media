@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 
 	"light-media/internal/plugins"
@@ -35,7 +36,11 @@ func (a *App) assetSoftlinkDeleteItem(ctx context.Context, assetID, path string)
 	// execution (not only the visible current-history row), then check its asset.
 	history, err := a.scanTransferHistoryMP(a.Store.reader().QueryRowContext(ctx, `SELECT `+transferHistoryMPColumns+` FROM transferhistory WHERE dest=? AND json_extract(src_fileitem,'$.asset_id')=? ORDER BY id DESC LIMIT 1`, path, assetID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		// A record-only history deletion can remove the visible row while the
+		// asset and its publication receipt still exist. Resolve the frozen
+		// provider FileItem from the receipt/plan so the provider receives the
+		// original metadata instead of a freshly reconstructed fallback.
+		return a.assetSoftlinkDeleteItemFromPlan(ctx, assetID, path)
 	}
 	if err != nil {
 		return nil, err
@@ -49,6 +54,33 @@ func (a *App) assetSoftlinkDeleteItem(ctx context.Context, assetID, path string)
 		return nil, bad("REVIEW_HISTORY_DELETE", "原文件项与资产执行归属不同")
 	}
 	return a.originalHistoryFrozenItem(ctx, history, false)
+}
+
+func (a *App) assetSoftlinkDeleteItemFromPlan(ctx context.Context, assetID, path string) (*plugins.ModuleFileItem, error) {
+	var receiptID string
+	err := a.Store.reader().QueryRowContext(ctx, `SELECT id FROM import_receipt WHERE target=? AND state='published' ORDER BY id DESC LIMIT 1`, path).Scan(&receiptID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	planID, _, ok := strings.Cut(receiptID, "/")
+	if !ok || planID == "" {
+		return nil, nil
+	}
+	var plan ImportPlan
+	if err = a.Store.Get(ctx, "import_plan", planID, &plan); err != nil {
+		return nil, err
+	}
+	for _, file := range plan.Files {
+		if file.AssetID != assetID || file.Target != path {
+			continue
+		}
+		history := transferHistoryItem{PlanID: plan.ID, Source: file.Source, Target: path, FileID: file.ID}
+		return a.originalHistoryFrozenItem(ctx, history, false)
+	}
+	return nil, nil
 }
 
 func historySoftlinkManifest(file assetRemovalFile) ([]browserStamp, error) {
