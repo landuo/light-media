@@ -727,8 +727,10 @@ func (a *App) persistSettingsWithEffect(ctx context.Context, c Settings, effect 
 	for _, site := range c.Sites {
 		for _, old := range previous.Sites {
 			if old.ID == site.ID && a.managedSiteKey(old) != a.managedSiteKey(site) {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM site_state WHERE id=?`, site.ID); err != nil {
-					return err
+				for _, query := range []string{`DELETE FROM site_state WHERE id=?`, `DELETE FROM site_cooldown WHERE id=?`} {
+					if _, err := tx.ExecContext(ctx, query, site.ID); err != nil {
+						return err
+					}
 				}
 			}
 		}

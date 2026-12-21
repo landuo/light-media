@@ -227,6 +227,7 @@ func (a *App) reconcileNativeSiteIdentitiesTx(ctx context.Context, tx *sql.Tx, p
 		}
 		for _, query := range []string{
 			`DELETE FROM site_state WHERE id=?`,
+			`DELETE FROM site_cooldown WHERE id=?`,
 			`DELETE FROM sitestatistic WHERE uid=?`,
 			`DELETE FROM siteicon WHERE uid=?`,
 			`DELETE FROM site_statistic_event WHERE substr(id,1,?)=?`,

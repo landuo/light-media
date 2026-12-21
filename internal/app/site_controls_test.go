@@ -129,6 +129,28 @@ func TestSiteUserAgentChangeClearsAuthenticationCooldown(t *testing.T) {
 	}
 }
 
+func TestManagedSiteDeletionClearsAuthenticationCooldown(t *testing.T) {
+	a := newTestApp(t)
+	ctx := context.Background()
+	config := a.Settings()
+	config.Sites = []SiteConfig{{Config: sites.Config{ID: "delete-fixture", Kind: "nexusphp", Name: "Synthetic", BaseURL: "https://fixture.example.org", Cookie: "synthetic-cookie"}, Enabled: true}}
+	if err := a.saveSettings(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.Put(ctx, "site_cooldown", "delete-fixture", map[string]int64{"until": time.Now().Add(time.Hour).Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	config = a.Settings()
+	config.Sites = nil
+	if err := a.saveSettings(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	var cooldown any
+	if err := a.Store.Get(ctx, "site_cooldown", "delete-fixture", &cooldown); err == nil {
+		t.Fatal("deleted site retained stale cooldown")
+	}
+}
+
 func TestManagedSiteResourceBrowseEmptyQueryAndFailure(t *testing.T) {
 	a := newTestApp(t)
 	fixture, err := os.ReadFile("../sites/testdata/ubits-search.sanitized.html")
