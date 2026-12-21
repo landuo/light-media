@@ -28,9 +28,13 @@ func (a *App) originalMarketCards(locals []pluginCard, sources []artifacts.Disco
 			if local.DisplayVersion != "" {
 				version = local.DisplayVersion
 			}
-			// Only an installable declaration can be an update target; Python
-			// metadata entries stay view-only and never raise the badge.
-			card.HasUpdate = source.UnavailableReason == "" && compareOriginalPluginVersion(source.CurrentVersion, version) > 0
+			// Repository declarations (including incompatible Go artifacts)
+			// retain the source's version-based update badge so the installed
+			// card can expose the blocked update and its reason. Upstream-only
+			// Python metadata has no repository declaration annotation and stays
+			// view-only without an update badge.
+			updateVersion := compareOriginalPluginVersion(source.CurrentVersion, version) > 0
+			card.HasUpdate = updateVersion && (source.UnavailableReason == "" || source.SystemVersionCompatible != nil)
 			card.SourceInstanceID = local.SourceInstanceID
 			card.UpdateBlockedReason = source.UnavailableReason
 		}

@@ -130,6 +130,8 @@ async function mount(t, name, options = {}) {
     if (dependency === 'vuetify') return { useDisplay: () => ({ mdAndUp: vue.ref(true) }) };
     if (dependency === 'vue3-apexcharts') return { name: 'VueApexCharts' };
     if (dependency === '../features/site-data') return siteData;
+    if (dependency === '../features/modal-focus')
+      return { useDialogFocus: () => ({ dialog: vue.ref() }) };
     if (dependency === 'vue')
       return {
         ...vue,

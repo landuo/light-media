@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  candidateKey,
   emptyResourceFilters,
   filterResources,
   groupResources,
@@ -22,7 +21,7 @@ const item = (id, extra = {}) => ({
   episodes: [3],
   accepted: true,
 });
-test('resource filters include all candidates by default and keep unknown distinct from zero', () => {
+test('resource filters include all candidates by default and sort unknown seeders last', () => {
   const rows = [
     item('unknown', { seeders: -1, download_factor: undefined }),
     item('zero', { seeders: 0 }),
@@ -30,24 +29,12 @@ test('resource filters include all candidates by default and keep unknown distin
   ];
   assert.equal(filterResources(rows, emptyResourceFilters(), 'default', true).length, 3);
   assert.deepEqual(
-    filterResources(rows, { ...emptyResourceFilters(), seeders: 'unknown' }, 'default', true).map(
-      (x) => x.resource.id,
-    ),
-    ['unknown'],
-  );
-  assert.deepEqual(
-    filterResources(rows, { ...emptyResourceFilters(), seeders: 'zero' }, 'default', true).map(
-      (x) => x.resource.id,
-    ),
-    ['zero'],
-  );
-  assert.deepEqual(
     filterResources(rows, emptyResourceFilters(), 'seeders', false).map((x) => x.resource.id),
     ['zero', 'alive', 'unknown'],
   );
   assert.equal(promotionKind(rows[0].resource), 'unknown');
 });
-test('cross-site groups require exact release identity and downloads use actual site-resource references', () => {
+test('cross-site groups require exact release identity and keep unknown sizes independent', () => {
   const a = item('1'),
     b = item('2', { site_id: 'site-b' }),
     other = item('3', { size: 2048 }),
@@ -55,21 +42,6 @@ test('cross-site groups require exact release identity and downloads use actual 
   assert.deepEqual(
     groupResources([a, b, other, noSize]).map((x) => x.length),
     [2, 1, 1],
-  );
-  const state = { [candidateKey(a)]: 'downloading' };
-  assert.deepEqual(
-    filterResources(
-      [a, b],
-      { ...emptyResourceFilters(), state: 'downloaded' },
-      'default',
-      true,
-      state,
-    ),
-    [a],
-  );
-  assert.deepEqual(
-    filterResources([a, b], { ...emptyResourceFilters(), state: 'new' }, 'default', true, state),
-    [b],
   );
 });
 test('promotion remaining is derived only from supplied expiry', () => {

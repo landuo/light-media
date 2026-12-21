@@ -378,6 +378,18 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 		if !directoryRuleOwnsFileCached(settings, rule, file, identity, ownershipPaths) {
 			key := directoryFileID(rule.ID, file.Path)
 			existing, seen := allObserved[file.Path]
+			if !seen {
+				// Event-mode inspection skips directoryObservations when no
+				// downloaders are configured; read the row before replacing a
+				// non-pending observation with a baseline.
+				var stored DirectoryObservedFile
+				readErr := a.Store.Get(ctx, "directory_file", key, &stored)
+				if readErr == nil {
+					existing, seen = stored, true
+				} else if !errors.Is(readErr, sql.ErrNoRows) {
+					return readErr
+				}
+			}
 			if !seen || existing.State == directoryInspectionPending {
 				stamp, ok := reusableScanSnapshot(file)
 				if !ok {

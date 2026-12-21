@@ -65,13 +65,7 @@ const names = computed<Record<string, string>>(() =>
   ),
   candidates = computed<Candidate[]>(() => output.value?.candidates || []),
   filtered = computed(() =>
-    filterResources(
-      candidates.value,
-      filters.value,
-      sort.value,
-      descending.value,
-      downloaded.value,
-    ),
+    filterResources(candidates.value, filters.value, sort.value, descending.value),
   ),
   groups = computed(() => groupResources(filtered.value));
 const eligible = computed(() =>

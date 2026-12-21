@@ -15,8 +15,6 @@ export type ResourceFilters = {
   codec: string | string[];
   source: string | string[];
   promotion: string | string[];
-  seeders: string;
-  state: string;
   season: string | string[];
   group: string | string[];
 };
@@ -34,8 +32,6 @@ export const emptyResourceFilters = (): ResourceFilters => ({
   codec: '',
   source: '',
   promotion: '',
-  seeders: '',
-  state: '',
   season: '',
   group: '',
 });
@@ -61,7 +57,6 @@ export function filterResources(
   f: ResourceFilters,
   sort: string,
   descending: boolean,
-  downloads: Record<string, string> = {},
 ) {
   const result = items.filter((c) => {
     const r = c.resource;
@@ -79,20 +74,6 @@ export function filterResources(
       if (!matchesFilter(f[k], value)) return false;
     }
     if (!matchesFilter(f.promotion, promotionKind(r))) return false;
-    const seeders = typeof r.seeders === 'number' ? r.seeders : -1;
-    if (
-      (f.seeders === 'unknown' && seeders >= 0) ||
-      (f.seeders === 'alive' && seeders <= 0) ||
-      (f.seeders === 'zero' && seeders !== 0)
-    )
-      return false;
-    if (
-      (f.state === 'downloaded' && !downloads[candidateKey(c)]) ||
-      (f.state === 'new' && downloads[candidateKey(c)]) ||
-      (f.state === 'matched' && !c.accepted) ||
-      (f.state === 'review' && !c.needs_confirmation)
-    )
-      return false;
     return true;
   });
   if (sort !== 'default')

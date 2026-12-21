@@ -282,6 +282,25 @@ func (a *App) previewDownloadReview(ctx context.Context, key string, request Dow
 	return out, a.Store.Put(ctx, "download_review", plan.ID, record)
 }
 
+// cancelJobsReturningIDs returns only the job IDs the statement actually
+// cancelled, so the caller can remove exactly those entries after commit.
+func cancelJobsReturningIDs(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query+` RETURNING id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func (a *App) confirmDownloadReview(ctx context.Context, key, planID string, confirmTargetChange bool) (Job, error) {
 	a.downloadMu.Lock()
 	defer a.downloadMu.Unlock()
@@ -364,6 +383,7 @@ func (a *App) confirmDownloadReview(ctx context.Context, key, planID string, con
 		return Job{}, err
 	}
 	defer tx.Rollback()
+	var cancelledJobs []string
 	var raw []byte
 	if err = tx.QueryRowContext(ctx, `SELECT payload FROM downloadhistory WHERE uid=?`, key).Scan(&raw); err != nil {
 		return Job{}, err
@@ -406,9 +426,11 @@ func (a *App) confirmDownloadReview(ctx context.Context, key, planID string, con
 					return Job{}, err
 				}
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE jobs SET state='cancelled',generation=generation+1,updated_at=? WHERE kind='subscription' AND json_extract(payload,'$.id')=? AND state IN ('queued','running')`, now(), sub.ID); err != nil {
-				return Job{}, err
+			ids, e := cancelJobsReturningIDs(ctx, tx, `UPDATE jobs SET state='cancelled',generation=generation+1,updated_at=? WHERE kind='subscription' AND json_extract(payload,'$.id')=? AND state IN ('queued','running')`, now(), sub.ID)
+			if e != nil {
+				return Job{}, e
 			}
+			cancelledJobs = append(cancelledJobs, ids...)
 		}
 		in.Media = plan.Media
 		in.Season = review.Season
@@ -436,9 +458,11 @@ func (a *App) confirmDownloadReview(ctx context.Context, key, planID string, con
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return Job{}, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE jobs SET state='cancelled',generation=generation+1,updated_at=? WHERE kind='import' AND json_extract(payload,'$.id')=? AND state IN ('queued','running')`, now(), in.ImportPlanID); err != nil {
-			return Job{}, err
+		ids, e := cancelJobsReturningIDs(ctx, tx, `UPDATE jobs SET state='cancelled',generation=generation+1,updated_at=? WHERE kind='import' AND json_extract(payload,'$.id')=? AND state IN ('queued','running')`, now(), in.ImportPlanID)
+		if e != nil {
+			return Job{}, e
 		}
+		cancelledJobs = append(cancelledJobs, ids...)
 	}
 	for _, index := range selected {
 		file := plan.Files[index]
@@ -475,6 +499,11 @@ func (a *App) confirmDownloadReview(ctx context.Context, key, planID string, con
 	}
 	if err = tx.Commit(); err != nil {
 		return Job{}, err
+	}
+	// Only jobs this confirmation actually cancelled lose their index entry;
+	// committed state is already terminal, so no extra claim/wake is needed.
+	for _, id := range cancelledJobs {
+		a.indexRemove(id)
 	}
 	a.log("INFO", "imports", "download_review_confirmed", "已确认关联下载的人工纠错；源文件及下载器任务保留", in.WorkflowID, job.ID)
 	a.wakeQueuedJob(job.Kind)

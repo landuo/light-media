@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { api, errorText } from '../api';
+import { useDialogFocus } from '../features/modal-focus';
 import AppIcon from './AppIcon.vue';
 import {
   importSiteDocument,
@@ -65,6 +66,7 @@ function reset() {
 function close() {
   if (!importing.value && !reading.value) emit('close');
 }
+const { dialog } = useDialogFocus(close);
 async function start() {
   if (!document.value || importing.value) return;
   importing.value = true;
@@ -97,11 +99,12 @@ async function start() {
 <template>
   <div class="site-import-backdrop" @click.self="close">
     <section
+      ref="dialog"
       class="site-import-dialog"
       role="dialog"
       aria-modal="true"
       aria-label="导入站点"
-      @keydown.esc.stop="close"
+      tabindex="-1"
     >
       <header>
         <div class="site-import-heading">

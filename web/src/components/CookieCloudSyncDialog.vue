@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api, errorText, go, refreshSettings } from '../api';
+import { useDialogFocus } from '../features/modal-focus';
 import AppIcon from './AppIcon.vue';
 
 const emit = defineEmits<{ close: []; finished: [] }>();
@@ -160,6 +161,7 @@ function close() {
   stopPolling();
   emit('close');
 }
+const { dialog } = useDialogFocus(close);
 
 onMounted(() => {
   if (typeof document !== 'undefined')
@@ -176,7 +178,14 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="cc-backdrop" @click.self="close">
-    <section class="cc-dialog" role="dialog" aria-modal="true" aria-label="从 CookieCloud 同步站点">
+    <section
+      ref="dialog"
+      class="cc-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-label="从 CookieCloud 同步站点"
+      tabindex="-1"
+    >
       <header>
         <div class="cc-heading">
           <AppIcon name="cloud" />

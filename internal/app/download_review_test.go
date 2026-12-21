@@ -135,6 +135,12 @@ func TestDownloadIdentityCorrectionRequiresConfirmationAndPausesOriginalSubscrip
 	in.Auto = true
 	a.Store.Put(ctx, "intent", in.ID, in)
 	a.Store.Put(ctx, "subscription", in.SubscriptionID, Subscription{ID: in.SubscriptionID, Media: in.Media, State: "active", Revision: 4, NextCheck: now()})
+	if _, err := a.enqueue(ctx, "subscription", map[string]string{"id": in.SubscriptionID}, "wf-sub"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.subjectBusy("subscription", in.SubscriptionID) {
+		t.Fatal("queued subscription job was not tracked by the index")
+	}
 	correct := catalog.Media{ID: 124, MediaType: "movie", Title: "已人工确认的正确影片", Year: 2024}
 	importCache(t, a, "media:movie:124", correct)
 	preview, err := a.previewDownloadReview(ctx, in.ID, DownloadReviewRequest{MediaType: "movie", TMDBID: 124, Files: []ImportFileRequest{{Path: path}}})
@@ -152,6 +158,20 @@ func TestDownloadIdentityCorrectionRequiresConfirmationAndPausesOriginalSubscrip
 	job, err := a.confirmDownloadReview(ctx, in.ID, preview.Plan.ID, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if a.subjectBusy("subscription", "original-sub") {
+		t.Fatal("cancelled subscription job stayed in the job index")
+	}
+	var cancelledState string
+	if err = a.Store.DB.QueryRowContext(ctx, `SELECT state FROM jobs WHERE kind='subscription' AND json_extract(payload,'$.id')=?`, in.SubscriptionID).Scan(&cancelledState); err != nil || cancelledState != "cancelled" {
+		t.Fatalf("subscription job state = %q, %v", cancelledState, err)
+	}
+	repeat, err := a.confirmDownloadReview(ctx, in.ID, preview.Plan.ID, true)
+	if err != nil || repeat.ID != job.ID {
+		t.Fatalf("repeated confirmation = %+v, %v", repeat, err)
+	}
+	if a.subjectBusy("subscription", "original-sub") {
+		t.Fatal("repeated confirmation reintroduced the cancelled subscription job")
 	}
 	var subscription Subscription
 	a.Store.Get(ctx, "subscription", "original-sub", &subscription)

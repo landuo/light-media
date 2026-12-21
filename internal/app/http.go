@@ -1050,6 +1050,10 @@ func (a *App) publicSettingsContext(ctx context.Context) (map[string]any, error)
 		delete(fn, "library_guid")
 	}
 	m["secret_state"] = secretState
+	// Plugin network tokens are write-only and edited only through
+	// /api/plugins/markets; secret_state reports their presence without values.
+	delete(m, "github_token")
+	delete(m, "repo_github_token")
 	m["proxy_endpoint"] = proxyEndpoint
 	m["effective_recognition_source"] = a.effectiveRecognitionSource()
 	// Keep the stored nullable preference distinct from the effective value.

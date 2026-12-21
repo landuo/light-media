@@ -41,6 +41,18 @@ func TestPluginMarketSettingsReadKeepsGitHubTokensWriteOnly(t *testing.T) {
 			t.Fatalf("market settings read omitted %s: %s", name, raw)
 		}
 	}
+	public := a.publicSettings()
+	publicRaw, err := json.Marshal(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(publicRaw), global) || strings.Contains(string(publicRaw), "OWNED_REPO_GITHUB_TOKEN") {
+		t.Fatalf("public settings read exposed GitHub tokens: %s", publicRaw)
+	}
+	state, _ := public["secret_state"].(map[string]any)
+	if state["github_token"] != true || state["repo_github_token"] != true {
+		t.Fatalf("public settings secret state missing GitHub token flags: %#v", state)
+	}
 	// A blank token field keeps the stored credential (not overwritten blank).
 	put(`{"github_token":"","repo_github_token":""}`)
 	if got := a.Settings(); got.GitHubToken != global || got.RepoGitHubToken != repo {

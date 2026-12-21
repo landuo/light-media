@@ -79,7 +79,9 @@ func (a *App) searchSites(ctx context.Context, in SearchRequest, out SearchOutpu
 	if err != nil {
 		return out, err
 	}
-	additional := snapshotAdditionalFilter(in.Policy.FilterParams)
+	// search() snapshots Policy.FilterParams before any in-flight work; reuse
+	// that isolated copy instead of marshaling the same filter a second time.
+	additional := additionalFilter{params: in.Policy.FilterParams}
 	configs := selectedSearchSites(in.SiteIDs, settings)
 	status := "searching"
 	var slots chan struct{}

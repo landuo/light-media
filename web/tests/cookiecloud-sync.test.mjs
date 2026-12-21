@@ -84,6 +84,8 @@ async function mount(t, { states = [], hidden = false } = {}) {
             cookiecloud_interval: 60,
           }),
         };
+      if (name === '../features/modal-focus')
+        return { useDialogFocus: () => ({ dialog: vue.ref() }) };
       if (name === './AppIcon.vue') return { __esModule: true, default: { name: 'AppIcon' } };
       throw new Error('unexpected dependency ' + name);
     },
