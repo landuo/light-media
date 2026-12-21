@@ -27,7 +27,7 @@ function nodeText(node) {
   if (Array.isArray(node)) return node.map(nodeText).join(' ');
   return nodeText(node.children);
 }
-async function mount(t, initial = {}) {
+async function mount(t, initial = {}, options = {}) {
   let settings = {
     tmdb: { api_key: '', access_token: '' },
     fnos: { host: '', username: '', password: '', enabled: false },
@@ -40,7 +40,15 @@ async function mount(t, initial = {}) {
     effective_read_site_messages: false,
     ...copy(initial),
   };
-  const fixture = { requests: [], toasts: [], failSave: false, holdSave: null, response: null };
+  const fixture = {
+    requests: [],
+    toasts: [],
+    failSave: false,
+    holdSave: null,
+    response: null,
+    failSettings: !!options.failSettings,
+    failLogging: !!options.failLogging,
+  };
   const mounted = [],
     unmounted = [],
     pending = [];
@@ -60,7 +68,10 @@ async function mount(t, initial = {}) {
   };
   const api = async (path, body, method) => {
     fixture.requests.push({ path, body: body === undefined ? undefined : copy(body), method });
-    if (path === '/settings/logging') return { level: 'INFO', debug_overrides: [] };
+    if (path === '/settings/logging') {
+      if (fixture.failLogging) throw new Error('读取日志策略失败');
+      return { level: 'INFO', debug_overrides: [] };
+    }
     assert.equal(path, '/settings', 'no unmocked network API');
     assert.equal(method, 'PUT');
     if (fixture.holdSave) await fixture.holdSave;
@@ -85,7 +96,10 @@ async function mount(t, initial = {}) {
           action,
           toast,
           ui,
-          refreshSettings: async () => copy(settings),
+          refreshSettings: async () => {
+            if (fixture.failSettings) throw new Error('读取设置失败');
+            return copy(settings);
+          },
           errorText: (error) => error.message,
           date: String,
           bytes: String,
@@ -120,6 +134,15 @@ async function mount(t, initial = {}) {
   return {
     fixture,
     ui,
+    nodes,
+    panel,
+    async click(title) {
+      const button = nodes().find((n) => n.type === 'button' && nodeText(n).trim() === title);
+      assert.ok(button, title);
+      await button.props.onClick();
+      await Promise.all(pending);
+      await vue.nextTick();
+    },
     field,
     saveButton,
     sourceField: () =>
@@ -271,4 +294,30 @@ test('saved form uses the server response, including an omitted optional domain'
   await app.edit('');
   await app.save();
   assert.equal(app.value(), '');
+});
+
+test('a failed settings read shows an error with retry instead of a blank page', async (t) => {
+  const app = await mount(t, {}, { failSettings: true });
+  const alerts = () => app.nodes().filter((n) => n.props?.role === 'alert');
+  assert.equal(alerts().length, 1);
+  assert.match(nodeText(alerts()[0]), /读取设置失败：读取设置失败/);
+  assert.equal(app.panel('应用地址'), undefined, 'no editable empty form is shown');
+  app.fixture.failSettings = false;
+  await app.click('重试');
+  assert.equal(alerts().length, 0);
+  assert.ok(app.panel('应用地址'), 'retry loads the settings form');
+});
+
+test('a failed logging-policy read shows an inline retry inside the maintenance tab', async (t) => {
+  const app = await mount(t, {}, { failLogging: true });
+  await app.tab('维护');
+  let alerts = app.nodes().filter((n) => n.props?.role === 'alert');
+  assert.equal(alerts.length, 1);
+  assert.match(nodeText(alerts[0]), /读取日志策略失败：读取日志策略失败/);
+  assert.equal(app.panel('日志与保留策略'), undefined);
+  app.fixture.failLogging = false;
+  await app.click('重试');
+  alerts = app.nodes().filter((n) => n.props?.role === 'alert');
+  assert.equal(alerts.length, 0);
+  assert.ok(app.panel('日志与保留策略'), 'retry restores the logging policy panel');
 });

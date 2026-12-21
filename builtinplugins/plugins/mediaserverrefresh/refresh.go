@@ -151,13 +151,15 @@ func wallSeconds() float64 {
 }
 
 func (p *Plugin) debounce(ctx context.Context, delay any, item sdk.MediaRefreshItem) ([]sdk.MediaRefreshItem, error) {
-	p.mu.Lock()
-	p.pending = append(p.pending, item)
+	// Validate the delay before touching the pending batch: an invalid
+	// configured delay must not retain this item (or unbounded earlier items)
+	// to be flushed by a later valid event.
 	seconds, err := delaySeconds(delay)
 	if err != nil {
-		p.mu.Unlock()
 		return nil, err
 	}
+	p.mu.Lock()
+	p.pending = append(p.pending, item)
 	p.deadline = wallSeconds() + seconds
 	if p.inDelay {
 		p.mu.Unlock()
@@ -171,6 +173,10 @@ func (p *Plugin) debounce(ctx context.Context, delay any, item sdk.MediaRefreshI
 		select {
 		case <-ctx.Done():
 			p.mu.Lock()
+			// The waiting event was canceled before its delay elapsed. Never
+			// leave its batch behind for an unrelated later event to flush.
+			p.pending = nil
+			p.deadline = 0
 			p.inDelay = false
 			p.mu.Unlock()
 			return nil, ctx.Err()

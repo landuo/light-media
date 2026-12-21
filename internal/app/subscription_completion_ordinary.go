@@ -397,7 +397,10 @@ func (a *App) enqueueSubscriptionCompletionPreparationForTx(ctx context.Context,
 		return nil
 	}
 	payload := subscriptionCompletionPreparationPayload{ID: s.ID, Revision: s.Revision, PausedSearchJob: originalChatPausedSearchJob(ctx, s)}
-	_, e := a.enqueueTx(ctx, tx, "subscription_completion_prepare", payload, workflow)
+	// The obsolete row was cancelled above, but the in-memory job index may still
+	// count it as busy until reconciliation. No current-revision preparation
+	// exists (checked above), so admit its replacement directly.
+	_, e := a.enqueueAcceptedTxMode(ctx, tx, "subscription_completion_prepare", payload, workflow, nil, true)
 	return e
 }
 

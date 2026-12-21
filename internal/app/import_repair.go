@@ -97,7 +97,7 @@ func (a *App) repairStrandedSource(ctx context.Context, rawPath string) (repairO
 func (a *App) releaseFinishedReservations(ctx context.Context) (released int, err error) {
 	rows, err := a.Store.DB.QueryContext(ctx, `SELECT intent_id FROM reservations`)
 	if err != nil {
-		return 0, nil
+		return 0, err
 	}
 	owners := []string{}
 	for rows.Next() {
@@ -105,6 +105,10 @@ func (a *App) releaseFinishedReservations(ctx context.Context) (released int, er
 		if rows.Scan(&owner) == nil && owner != "" {
 			owners = append(owners, owner)
 		}
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
 	}
 	rows.Close()
 	for _, owner := range owners {

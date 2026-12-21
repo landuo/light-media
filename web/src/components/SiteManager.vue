@@ -24,7 +24,8 @@ const importing = ref(false),
   exporting = ref(false),
   importVisible = ref(false),
   cookieCloudVisible = ref(false),
-  error = ref('');
+  error = ref(''),
+  loadError = ref('');
 const menu = ref(''),
   deleting = ref<any>(null),
   history = ref<any>(null),
@@ -148,12 +149,13 @@ async function load() {
   )
     return;
   loading.value = true;
+  loadError.value = '';
   error.value = '';
   try {
     data.value = await api('/sites/manage');
     if (!ui.settings) await refreshSettings();
   } catch (e) {
-    error.value = errorText(e);
+    loadError.value = errorText(e);
   } finally {
     loading.value = false;
   }
@@ -562,12 +564,16 @@ onUnmounted(() => {
         aria-label="批量测试完成进度"
       ></progress>
     </div>
+    <p v-if="loadError" class="error-box" role="alert">
+      读取站点失败：{{ loadError }}
+      <button class="small" type="button" :disabled="loading" @click="load">重试</button>
+    </p>
     <p v-if="error" class="error-box" role="alert">{{ error }}</p>
     <p v-if="sortMode" class="sort-notice">
       拖动站点卡片调整优先级，松开后自动保存。<button @click="sortMode = false">退出</button>
     </p>
     <p v-if="loading && !data.sites.length" class="empty">正在加载站点…</p>
-    <p v-else-if="!allSites.length" class="empty">
+    <p v-else-if="!allSites.length && !loadError" class="empty">
       {{ data.sites.length ? '暂无站点' : '暂无站点，点击右下角添加站点，或从 MoviePilot 导入。' }}
     </p>
     <div class="site-grid">

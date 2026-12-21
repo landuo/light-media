@@ -984,10 +984,20 @@ func (a *App) auth(w http.ResponseWriter, r *http.Request) (bool, error) {
 		if e != nil {
 			return false, e
 		}
-		if _, e = a.Store.DB.ExecContext(r.Context(), `INSERT INTO admin(id,username,password_hash) VALUES(1,?,?)`, in.Username, hash); e != nil {
+		// Create the credential authority and its MoviePilot projection in one
+		// transaction: a failed projection must not leave a half-configured admin.
+		tx, e := a.Store.DB.BeginTx(r.Context(), nil)
+		if e != nil {
+			return false, e
+		}
+		defer tx.Rollback()
+		if _, e = tx.ExecContext(r.Context(), `INSERT INTO admin(id,username,password_hash) VALUES(1,?,?)`, in.Username, hash); e != nil {
 			return false, &APIError{"ALREADY_CONFIGURED", "管理员已创建，请登录", 409}
 		}
-		if e = syncAdminUser(r.Context(), a.Store.DB, in.Username, hash); e != nil {
+		if e = syncAdminUser(r.Context(), tx, in.Username, hash); e != nil {
+			return false, e
+		}
+		if e = tx.Commit(); e != nil {
 			return false, e
 		}
 	} else {

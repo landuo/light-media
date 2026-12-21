@@ -243,7 +243,9 @@ func (a *App) scanLibrary(ctx context.Context, job Job, rootID string) (returnEr
 		}
 		nfoName := strings.TrimSuffix(name, filepath.Ext(name)) + ".nfo"
 		nfo, sourceID, e := readAssetNFO(nfoName)
-		if os.IsNotExist(e) {
+		// A plain-text scene release-notes file is not identity evidence; keep
+		// the same movie.nfo fallback as import preview (import_nfo.go).
+		if os.IsNotExist(e) || errors.Is(e, errNFOReleaseNotes) {
 			nfo, sourceID, e = readAssetNFO(filepath.Join(filepath.Dir(name), "movie.nfo"))
 		}
 		if e != nil {

@@ -897,3 +897,26 @@ test('site save timeout retains the editor and reports unknown outcome instead o
   assert.match(view.text(), /结果尚未确认/);
   assert.equal(view.fixture.toasts.length, 0);
 });
+
+test('a failed site list read shows an inline retry instead of an empty site page', async (t) => {
+  let failLoad = true;
+  const view = await mount(t, 'SiteManager', {
+    api: async (path) => {
+      if (path === '/sites/manage' && failLoad) {
+        failLoad = false;
+        throw new Error('站点读取失败');
+      }
+      return undefined;
+    },
+  });
+  assert.match(view.text(), /读取站点失败：站点读取失败/);
+  assert.doesNotMatch(view.text(), /暂无站点/);
+  const retry = view.button('重试');
+  assert.ok(retry, 'the error offers a retry button');
+  failLoad = false;
+  await retry.props.onClick({ stopPropagation() {}, preventDefault() {} });
+  await vue.nextTick();
+  await vue.nextTick();
+  assert.doesNotMatch(view.text(), /读取站点失败/);
+  assert.doesNotMatch(view.text(), /暂无站点/);
+});

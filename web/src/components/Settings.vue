@@ -26,6 +26,8 @@ const form = ref<any>(null),
   testing = ref(false),
   saving = ref(false),
   logging = ref<any>(null),
+  settingsError = ref(''),
+  loggingError = ref(''),
   debugScope = ref('module'),
   debugID = ref('download');
 const recognitionSourceItems = computed(() => {
@@ -60,8 +62,22 @@ function selectTab(value: string) {
   visitedTabs.value.add(value);
   location.hash = 'settings?tab=' + value;
 }
+async function loadLogging() {
+  loggingError.value = '';
+  try {
+    logging.value = await api('/settings/logging');
+  } catch (e) {
+    loggingError.value = errorText(e);
+  }
+}
 async function load() {
-  form.value = JSON.parse(JSON.stringify(await refreshSettings()));
+  settingsError.value = '';
+  try {
+    form.value = JSON.parse(JSON.stringify(await refreshSettings()));
+  } catch (e) {
+    settingsError.value = errorText(e);
+    return;
+  }
   form.value.tmdb ||= { api_key: '', access_token: '' };
   form.value.fnos ||= { host: '', username: '', password: '', enabled: false };
   form.value.app_domain ??= '';
@@ -73,7 +89,7 @@ async function load() {
   form.value.cookiecloud_interval ??= 1440;
   form.value.cookiecloud_blacklist ??= '';
   form.value.read_site_messages = displayedReadMessages(form.value);
-  logging.value = await api('/settings/logging');
+  await loadLogging();
 }
 function displayedReadMessages(settings: any) {
   if (settings.read_site_messages_error) return settings.read_site_messages;
@@ -219,6 +235,10 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', syncTab));
       {{ item[1] }}
     </button>
   </div>
+  <p v-if="settingsError" class="error-box" role="alert">
+    读取设置失败：{{ settingsError }}
+    <button type="button" class="small" @click="load">重试</button>
+  </p>
   <template v-if="form">
     <div v-if="visitedTabs.has('system')" v-show="tab === 'system'" class="settings-page">
       <ApiTokenSettings
@@ -431,6 +451,11 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', syncTab));
       <ResourceMetadataSettings />
     </div>
     <div v-if="visitedTabs.has('maintenance')" v-show="tab === 'maintenance'" class="settings-page">
+      <p v-if="loggingError" class="error-box" role="alert">
+        读取日志策略失败：{{ loggingError }}
+        <button type="button" class="small" @click="loadLogging">重试</button>
+      </p>
+      <p v-else-if="!logging" class="hint" role="status">正在读取日志策略…</p>
       <section v-if="logging" class="panel">
         <h2>日志与保留策略</h2>
         <div class="form-grid">

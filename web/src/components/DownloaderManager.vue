@@ -8,12 +8,25 @@ const data = ref<any>({ downloaders: [], default_downloader: '' }),
   original = ref<any>(null),
   saving = ref(false),
   adding = ref(false),
-  dragging = ref('');
+  dragging = ref(''),
+  loading = ref(true),
+  loaded = ref(false),
+  loadError = ref('');
 async function load() {
-  const result = await action(() => api('/downloaders/manage'));
-  if (result) data.value = result;
+  loading.value = true;
+  loadError.value = '';
+  try {
+    data.value = await api('/downloaders/manage');
+    loaded.value = true;
+  } catch (e) {
+    loaded.value = false;
+    loadError.value = errorText(e);
+  } finally {
+    loading.value = false;
+  }
 }
 function create(kind: string) {
+  if (!loaded.value || loadError.value) return;
   adding.value = false;
   let n = data.value.downloaders.length + 1;
   while (data.value.downloaders.some((row: any) => row.config.name === '下载器' + n)) n++;
@@ -86,6 +99,7 @@ function drop(id: string) {
   dragging.value = '';
 }
 async function save() {
+  if (saving.value || !loaded.value || loadError.value) return;
   saving.value = true;
   try {
     const current = clone(await refreshSettings());
@@ -116,6 +130,11 @@ onMounted(load);
         <h2>下载器</h2>
       </div>
     </header>
+    <p v-if="loadError" class="error-box" role="alert">
+      读取下载器失败：{{ loadError }}
+      <button class="small" type="button" :disabled="loading" @click="load">重试</button>
+    </p>
+    <p v-else-if="loading && !loaded" class="notice" role="status">正在读取下载器…</p>
     <div class="downloader-grid">
       <article
         v-for="row in data.downloaders"
@@ -174,13 +193,18 @@ onMounted(load);
         </div>
       </article>
     </div>
-    <p v-if="!data.downloaders.length" class="notice">尚未添加下载器。</p>
+    <p v-if="loaded && !loadError && !data.downloaders.length" class="notice">尚未添加下载器。</p>
     <footer class="button-row">
-      <button class="primary" :disabled="saving" @click="save">
+      <button class="primary" :disabled="saving || loading || !loaded || !!loadError" @click="save">
         {{ saving ? '保存中…' : '保存' }}
       </button>
       <div class="add-menu">
-        <button aria-label="添加下载器" :aria-expanded="adding" @click="adding = !adding">
+        <button
+          aria-label="添加下载器"
+          :aria-expanded="adding"
+          :disabled="loading || !loaded || !!loadError"
+          @click="adding = !adding"
+        >
           <AppIcon name="plus" />
         </button>
         <div v-if="adding" class="add-menu-options">

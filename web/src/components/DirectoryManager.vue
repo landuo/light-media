@@ -11,6 +11,7 @@ const directories = ref<any[]>([]),
   expanded = ref<string[]>([]),
   saving = ref(false),
   loading = ref(false),
+  loaded = ref(false),
   loadError = ref(''),
   dragging = ref('');
 let serial = 0;
@@ -39,13 +40,16 @@ async function load() {
   loadError.value = '';
   try {
     rows(await api('/directories/manage'));
+    loaded.value = true;
   } catch (e) {
+    loaded.value = false;
     loadError.value = errorText(e);
   } finally {
     loading.value = false;
   }
 }
 function add() {
+  if (!loaded.value || loadError.value) return;
   let n = directories.value.length + 1;
   while (directories.value.some((directory) => directory.name === '目录' + n)) n++;
   const key = String(++serial);
@@ -86,6 +90,7 @@ function remove(key: string) {
   directories.value = directories.value.filter((directory) => directory._key !== key);
 }
 async function save() {
+  if (saving.value || !loaded.value || loadError.value) return;
   const invalid = directories.value.find(
     (directory) =>
       !directory.name?.trim() ||
@@ -146,7 +151,10 @@ onMounted(load);
         <h2>目录</h2>
       </div>
     </header>
-    <p v-if="loadError" class="error-box">{{ loadError }}</p>
+    <p v-if="loadError" class="error-box" role="alert">
+      读取目录失败：{{ loadError }}
+      <button class="small" type="button" :disabled="loading" @click="load">重试</button>
+    </p>
     <form novalidate @submit.prevent="save">
       <div class="directory-grid">
         <article
@@ -271,10 +279,16 @@ onMounted(load);
       </div>
       <p v-if="!loading && !loadError && !directories.length" class="notice">尚未添加目录。</p>
       <footer class="button-row">
-        <button class="primary" type="submit" :disabled="saving || loading">
+        <button
+          class="primary"
+          type="submit"
+          :disabled="saving || loading || !loaded || !!loadError"
+        >
           {{ saving ? '保存中…' : '保存' }}
         </button>
-        <button type="button" @click="add"><AppIcon name="plus" />添加</button>
+        <button type="button" :disabled="!loaded || !!loadError" @click="add">
+          <AppIcon name="plus" />添加
+        </button>
       </footer>
     </form>
   </section>

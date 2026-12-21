@@ -22,7 +22,7 @@ function nodeText(node) {
   return nodeText(node.children);
 }
 
-async function mount(t, initial = {}) {
+async function mount(t, initial = {}, options = {}) {
   let settings = {
     downloaders: [],
     default_downloader: '',
@@ -32,7 +32,7 @@ async function mount(t, initial = {}) {
     secret_state: { downloaders: { existing: { password: true } } },
     ...copy(initial),
   };
-  const fixture = { requests: [], toasts: [], randomCalls: 0 },
+  const fixture = { requests: [], toasts: [], randomCalls: 0, failManage: !!options.failManage },
     mounted = [];
   // LAN HTTP exposes getRandomValues but does not expose secure-context randomUUID.
   const lanCrypto = {
@@ -53,7 +53,10 @@ async function mount(t, initial = {}) {
   });
   const api = async (path, body, method) => {
     fixture.requests.push({ path, body: body === undefined ? undefined : copy(body), method });
-    if (path === '/downloaders/manage') return managed();
+    if (path === '/downloaders/manage') {
+      if (fixture.failManage) throw new Error('读取下载器失败');
+      return managed();
+    }
     if (path === '/settings' && method === 'PUT') {
       settings = copy(body);
       return copy(settings);
@@ -227,4 +230,33 @@ test('section save preserves existing downloader identity and unrelated settings
   assert.deepEqual(saved.tmdb, { api_key: '', access_token: '' });
   assert.equal('secret_state' in saved, false);
   assert.equal(app.cards().length, 3);
+});
+
+test('a failed downloader read shows an error and blocks saving an empty list', async (t) => {
+  const app = await mount(t, {}, { failManage: true });
+  const alerts = () => app.nodes().filter((node) => node.props?.role === 'alert');
+  assert.equal(alerts().length, 1);
+  assert.match(nodeText(alerts()[0]), /读取下载器失败：读取下载器失败/);
+  assert.equal(
+    app
+      .nodes()
+      .some((node) => node.props?.class === 'notice' && nodeText(node).includes('尚未添加下载器')),
+    false,
+    'a failed read must not look like an empty downloader list',
+  );
+  assert.equal(
+    app.button('保存').props.disabled,
+    true,
+    'saving would overwrite stored downloaders',
+  );
+  assert.equal(app.button('添加下载器').props.disabled, true);
+  app.fixture.failManage = false;
+  await app.click('重试');
+  await vue.nextTick();
+  assert.equal(alerts().length, 0);
+  assert.equal(app.button('保存').props.disabled, false);
+  assert.equal(
+    app.nodes().some((node) => node.props?.class?.includes('downloader-card')),
+    false,
+  );
 });
