@@ -320,6 +320,9 @@ func (a *App) saveManagedDirectory(ctx context.Context, in DirectoryRule) (any, 
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
 	c := a.Settings()
+	// The settings snapshot shares slices with the cache; clone before replacing
+	// an existing rule so a failed save cannot leak the edit into cached state.
+	c.Directories = append([]DirectoryRule(nil), c.Directories...)
 	in.Name = strings.TrimSpace(in.Name)
 	in.DownloadPath = cleanDirectoryInput(in.DownloadPath)
 	in.SourcePath = cleanDirectoryInput(in.SourcePath)

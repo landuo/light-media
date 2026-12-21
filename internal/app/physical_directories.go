@@ -116,7 +116,9 @@ func preparePhysicalDirectory(c *Settings, rule *DirectoryRule) error {
 		return err
 	}
 	if !sourceAllowed(*c, rule.SourcePath) {
-		c.AllowedRoots = append(c.AllowedRoots, rule.SourcePath)
+		// Settings() is a shallow cached snapshot; never append into its
+		// backing array before validation/save succeeds.
+		c.AllowedRoots = append(append([]string(nil), c.AllowedRoots...), rule.SourcePath)
 	}
 	if rule.LibraryPath == "" {
 		if rule.MonitorType != "none" {
@@ -138,7 +140,9 @@ func preparePhysicalDirectory(c *Settings, rule *DirectoryRule) error {
 	rule.RootID = root
 	rule.DownloaderID, rule.DownloadPath = "", ""
 	if !sourceAllowed(*c, rule.SourcePath) {
-		c.AllowedRoots = append(c.AllowedRoots, rule.SourcePath)
+		// Settings() is a shallow cached snapshot; never append into its
+		// backing array before validation/save succeeds.
+		c.AllowedRoots = append(append([]string(nil), c.AllowedRoots...), rule.SourcePath)
 	}
 	return nil
 }

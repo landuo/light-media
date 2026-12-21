@@ -59,4 +59,19 @@ func TestCachedSettingsUnaffectedByFailedSiteSavePaths(t *testing.T) {
 	if got := a.Settings().Downloaders; !reflect.DeepEqual(got, beforeDownloaders) {
 		t.Fatalf("failed downloader save mutated cached downloaders: %+v", got)
 	}
+
+	directoryApp, source, target := importTestApp(t)
+	rule := DirectoryRule{Name: "目录", SourcePath: source, LibraryPath: target, RootID: "root", MediaType: "movie", Mode: "hardlink", MonitorType: "monitor", Enabled: true}
+	if _, err := directoryApp.saveManagedDirectory(ctx, rule); err != nil {
+		t.Fatalf("save valid directory rule: %v", err)
+	}
+	beforeDirectories := append([]DirectoryRule(nil), directoryApp.Settings().Directories...)
+	edited := beforeDirectories[0]
+	edited.Name = "must-not-leak"
+	if _, err := directoryApp.saveManagedDirectory(cancelled, edited); err == nil {
+		t.Fatal("cancelled directory save accepted")
+	}
+	if got := directoryApp.Settings().Directories; !reflect.DeepEqual(got, beforeDirectories) {
+		t.Fatalf("failed directory save mutated cached directories: %+v", got)
+	}
 }
