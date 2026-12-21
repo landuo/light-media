@@ -3,6 +3,7 @@ import { VTextField } from 'vuetify/components/VTextField';
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { api, clone, errorText, image, toast } from '../api';
 import { submitSeasonBatch, type SeasonSubscriptionRow } from '../features/subscriptions';
+import { useDialogFocus } from '../features/modal-focus';
 const props = defineProps<{ template: any; existing: any[] }>();
 const emit = defineEmits<{ close: [created: boolean]; changed: [subscription: any] }>();
 const rows = ref<SeasonSubscriptionRow[]>([]);
@@ -68,6 +69,10 @@ onUnmounted(() => {
 const running = ref(false),
   checked = computed(() => rows.value.filter((s) => s.selected)),
   completed = computed(() => rows.value.filter((s) => s.state === 'success').length);
+function close() {
+  if (!running.value) emit('close', completed.value > 0);
+}
+const { dialog } = useDialogFocus(close);
 function all() {
   const available = rows.value.filter((s) => s.state !== 'success' && s.state !== 'conflict');
   const selected = !available.every((s) => s.selected);
@@ -105,13 +110,20 @@ async function submit() {
 </script>
 <template>
   <div class="modal-backdrop">
-    <section class="modal wide" role="dialog" aria-modal="true" aria-label="订阅多个季度">
+    <section
+      ref="dialog"
+      class="modal wide"
+      role="dialog"
+      aria-modal="true"
+      aria-label="订阅多个季度"
+      tabindex="-1"
+    >
       <div class="section-heading">
         <h2>订阅多个季度</h2>
         <button
           class="icon-button"
           :disabled="running"
-          @click="emit('close', completed > 0)"
+          @click="close"
           aria-label="关闭"
         >
           ×
@@ -178,7 +190,7 @@ async function submit() {
       </div>
       <div v-if="!loading && !loadError && !rows.length" class="notice">没有可用的季度元数据。</div>
       <div class="button-row">
-        <button :disabled="running" @click="emit('close', completed > 0)">
+        <button :disabled="running" @click="close">
           {{ completed ? '完成' : '取消' }}</button
         ><button
           class="primary"

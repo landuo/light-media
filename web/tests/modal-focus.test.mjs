@@ -124,11 +124,12 @@ test('custom import and CookieCloud dialogs bind the shared focus containment', 
   assert.equal(importSource.includes('keydown.esc.stop'), false, 'one Escape path only');
 });
 
-test('download review, add-download, and site-resource dialogs share the focus stack', () => {
+test('download review, add-download, site-resource, and multi-season dialogs share the focus stack', () => {
   for (const [name, root] of [
     ['DownloadReview.vue', '<section'],
     ['SiteResourceDialog.vue', '<section'],
     ['AddDownloadDialog.vue', '<form'],
+    ['MultiSeasonSubscribe.vue', '<section'],
   ]) {
     const source = readFileSync(new URL('../src/components/' + name, import.meta.url), 'utf8');
     assert.match(source, /useDialogFocus\(close\)/, name);
@@ -146,6 +147,12 @@ test('download review, add-download, and site-resource dialogs share the focus s
     'utf8',
   );
   assert.match(resource, /function close\(\) \{\s*if \(active\.value\) return;\s*emit\('close'\)/);
+  const multi = readFileSync(
+    new URL('../src/components/MultiSeasonSubscribe.vue', import.meta.url),
+    'utf8',
+  );
+  assert.match(multi, /function close\(\) \{\s*if \(!running\.value\) emit\('close', completed\.value > 0\)/);
+  assert.equal(multi.includes("emit('close', completed > 0)"), false, 'all close paths use guarded close');
 });
 
 function focusableContainer(name) {
