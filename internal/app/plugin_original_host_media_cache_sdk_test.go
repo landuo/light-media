@@ -118,6 +118,7 @@ func TestOriginalHostMediaNativeCacheActualSDKCloneAndColdRecovery(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	b.pluginBuiltinDisabled = true
 	defer b.Close()
 	originalHostMediaInstallOwnedTransport(t, b, respond)
 	b.Start(ctx)
@@ -148,6 +149,7 @@ func TestOriginalHostMediaNativeCacheActualSDKCloneAndColdRecovery(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.pluginBuiltinDisabled = true
 	defer c.Close()
 	originalHostMediaInstallOwnedTransport(t, c, respond)
 	c.Start(ctx)

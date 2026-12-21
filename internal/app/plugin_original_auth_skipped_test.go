@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestOriginalAuthSkippedDeclarationsDoNotReadDisplayMetadata(t *testing.T) {
 	}
 }
 
-func TestOriginalAuthLiveDeclarationStillRequiresDisplayMetadata(t *testing.T) {
+func TestOriginalAuthLiveDeclarationUsesLiveNameWithoutMetadata(t *testing.T) {
 	a := newTestApp(t)
 	cookie := installOwnedAuthFixtureBinary(t, a, os.Getenv("OWNED_AUTH_CACHED_CONFIG_FIXTURE_BINARY"))
 	response := ownedAuthConfig(t, a, cookie, "OwnedAuth", `{"enabled":true,"providers":[{"name":"owned live provider"}]}`)
@@ -68,8 +69,12 @@ func TestOriginalAuthLiveDeclarationStillRequiresDisplayMetadata(t *testing.T) {
 		t.Fatal("cached SDK rendering getter unavailable", err)
 	}
 	providers, err := a.originalPluginAuthProviders(context.Background())
-	if err == nil || len(providers) != 0 {
-		t.Fatal("live provider bypassed unavailable class-name metadata", err, providers)
+	if err != nil || len(providers) != 1 {
+		t.Fatal("live provider did not use its live manifest name without metadata", err, providers)
+	}
+	var pluginID string
+	if json.Unmarshal(providers[0]["plugin_id"], &pluginID) != nil || pluginID != "OwnedAuth" {
+		t.Fatalf("live provider identity = %s", providers[0]["plugin_id"])
 	}
 }
 
