@@ -58,8 +58,10 @@
       "site_statistics": "站点统计弹窗打开后焦点在 .manager-wide；Escape 关闭；焦点恢复到“站点统计”按钮。",
       "subscription_editor": "新建订阅弹窗打开后焦点在 .subscription-dialog；Escape 关闭；焦点恢复到“新建订阅”按钮。",
       "file_manager_rename": "重命名弹窗打开后焦点在 .file-action-dialog；Escape 关闭；触发菜单已移除，焦点落回 BODY（未恢复到原菜单按钮）。",
-      "reorganize": "手动整理弹窗打开后焦点在 .reorganize-dialog；Escape 关闭；触发菜单已移除，焦点落回 BODY。"
-    }
+      "reorganize": "手动整理弹窗打开后焦点在 .reorganize-dialog；Escape 关闭；触发菜单已移除，焦点落回 BODY。",
+      "path_picker": "在“设置 → 目录”中通过可见的“浏览 资源目录”打开：焦点在 .modal.wide；Escape 关闭；焦点恢复到原“浏览 资源目录”按钮。"
+    },
+    "final_health": "部署后浏览器/API 检查结束再次查询：status=ok，version=0.58.169，build=nas-manual-2b985008，automation=running，plugins_loaded=19，plugins_enabled=15；容器 restarts=0、oom=false；最近 15 分钟日志有 2 条 ERROR（均为 MergeMessageNotify QQ Bot 消息发送异常）。"
   },
   "observed_issues": [
     "MergeMessageNotify 插件日志出现 QQ Bot（腾讯官方）消息发送异常（ERROR）；发生在部署后运行期间，未确认是否部署前已存在，未做修改。",
