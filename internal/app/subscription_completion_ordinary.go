@@ -396,6 +396,18 @@ func (a *App) enqueueSubscriptionCompletionPreparationForTx(ctx context.Context,
 	if count > 0 {
 		return nil
 	}
+	// A subscription check can queue several selected downloads. Do not run
+	// completion preparation while another selected intent of this revision is
+	// still waiting for its external Add/acceptance; the final accepted download
+	// or the next check will enqueue it. This keeps completion evidence from
+	// observing a partially accepted selection.
+	var pending int
+	if e := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM downloadhistory WHERE state IN ('planned','submitting','reconcile_pending') AND record_kind='intent' AND json_extract(payload,'$.subscription_id')=? AND json_extract(payload,'$.subscription_revision')=?`, s.ID, s.Revision).Scan(&pending); e != nil {
+		return e
+	}
+	if pending > 0 {
+		return nil
+	}
 	payload := subscriptionCompletionPreparationPayload{ID: s.ID, Revision: s.Revision, PausedSearchJob: originalChatPausedSearchJob(ctx, s)}
 	// The obsolete row was cancelled above, but the in-memory job index may still
 	// count it as busy until reconciliation. No current-revision preparation
