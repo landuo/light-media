@@ -178,6 +178,26 @@ test('opening a bell lit only by a background task immediately selects the task 
   h.close();
 });
 
+test('an unread task badge prefetches notifications and opening reuses the in-flight read', async () => {
+  const list = deferred();
+  const h = mount({
+    '/status?view=navigation': { has_unread: true },
+    '/notifications': list.promise,
+  });
+  await h.app.bootstrap();
+  await flush();
+  assert.equal(h.requests.filter((path) => path === '/notifications').length, 1);
+  assert.equal(h.app.notificationsLoading.value, true);
+  const opening = h.app.toggleNotifications();
+  assert.equal(h.app.notificationsLoading.value, true);
+  list.resolve({ unread: 1, items: [{ id: 'task', title: '后台通知', read: false }] });
+  await opening;
+  assert.equal(h.app.notifications.value.items[0].id, 'task');
+  assert.equal(h.app.notificationsLoading.value, false);
+  assert.equal(h.requests.filter((path) => path === '/notifications').length, 1);
+  h.close();
+});
+
 test('a late task count selects the unread tab unless the reader selected a tab first', async () => {
   for (const manual of [false, true]) {
     const list = deferred();

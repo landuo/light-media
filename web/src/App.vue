@@ -153,6 +153,7 @@ function systemMessageRelativeTime(date: string | null, _renderTick: number) {
 }
 let authGeneration = 0;
 let notificationRead = 0;
+let notificationsRequest: Promise<boolean> | undefined;
 const hasUnreadTasks = ref(false);
 const notificationsLoading = ref(false);
 const notificationError = ref('');
@@ -179,30 +180,38 @@ async function toggleNotifications() {
   await loadNotifications();
 }
 async function loadNotifications() {
-  const request = ++notificationRead;
-  const generation = authGeneration;
-  const current = () =>
-    generation === authGeneration && request === notificationRead && auth.value?.authenticated;
-  notificationTime.value = Date.now();
-  notificationsLoading.value = true;
-  notificationError.value = '';
-  try {
-    const result = await readSession('/notifications', true);
-    if (!current()) return false;
-    if (!Array.isArray(result?.items) || !Number.isSafeInteger(result.unread) || result.unread < 0)
-      throw new Error('后台通知响应无效');
-    notifications.value = result;
-    hasUnreadTasks.value = result.unread > 0;
-    return true;
-  } catch (e) {
-    if (current()) notificationError.value = errorText(e);
-    return false;
-  } finally {
-    if (current()) {
-      notificationsLoading.value = false;
-      if (notificationsOpen.value && !notificationTabChosen)
-        notificationTab.value = chooseNotificationTab();
+  if (notificationsRequest) return notificationsRequest;
+  notificationsRequest = (async () => {
+    const request = ++notificationRead;
+    const generation = authGeneration;
+    const current = () =>
+      generation === authGeneration && request === notificationRead && auth.value?.authenticated;
+    notificationTime.value = Date.now();
+    notificationsLoading.value = true;
+    notificationError.value = '';
+    try {
+      const result = await readSession('/notifications', true);
+      if (!current()) return false;
+      if (!Array.isArray(result?.items) || !Number.isSafeInteger(result.unread) || result.unread < 0)
+        throw new Error('后台通知响应无效');
+      notifications.value = result;
+      hasUnreadTasks.value = result.unread > 0;
+      return true;
+    } catch (e) {
+      if (current()) notificationError.value = errorText(e);
+      return false;
+    } finally {
+      if (current()) {
+        notificationsLoading.value = false;
+        if (notificationsOpen.value && !notificationTabChosen)
+          notificationTab.value = chooseNotificationTab();
+      }
     }
+  })();
+  try {
+    return await notificationsRequest;
+  } finally {
+    notificationsRequest = undefined;
   }
 }
 const markingNotificationsRead = ref(false);
@@ -216,6 +225,7 @@ async function readAllNotifications() {
       await api('/notifications/read-all', {});
       if (generation !== authGeneration) return;
       systemMessageFeed.markAllRead(through);
+      if (notificationsRequest) await notificationsRequest;
       if ((await loadNotifications()) && generation === authGeneration)
         notificationsOpen.value = false;
     });
@@ -227,7 +237,10 @@ async function readNotification(n: any, jump = false) {
   const generation = authGeneration;
   const r = await action(() => api('/notifications/' + encodeURIComponent(n.id) + '/read', {}));
   if (generation !== authGeneration || !auth.value?.authenticated) return;
-  if (r !== undefined) await loadNotifications();
+  if (r !== undefined) {
+    if (notificationsRequest) await notificationsRequest;
+    await loadNotifications();
+  }
   if (generation !== authGeneration || !auth.value?.authenticated) return;
   if (jump && n.job_id) {
     notificationsOpen.value = false;
@@ -318,8 +331,11 @@ async function loadStatus() {
     const status = await readSession('/status?view=navigation', true);
     if (generation === authGeneration && auth.value?.authenticated) {
       ui.status = status;
-      if (request === notificationRead && !notificationsOpen.value)
+      if (request === notificationRead && !notificationsOpen.value) {
         hasUnreadTasks.value = !!status.has_unread;
+        // Prefetch once so opening the task tab does not wait for a cold read.
+        if (status.has_unread && !notifications.value.items.length) void loadNotifications();
+      }
       if (status?.starting === true && readiness.value === true) {
         readiness.value = false;
         void checkReadiness();
@@ -751,7 +767,13 @@ onUnmounted(() => {
             读取后台通知失败：{{ notificationError }}
             <button class="small" @click="loadNotifications()">重试</button>
           </div>
-          <p v-else-if="notificationsLoading" class="muted" role="status">正在读取后台通知…</p>
+          <p
+            v-else-if="notificationsLoading && !notifications.items.length"
+            class="muted"
+            role="status"
+          >
+            正在读取后台通知…
+          </p>
           <article
             v-for="n in notifications.items || []"
             :key="n.id"

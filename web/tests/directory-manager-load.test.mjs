@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import * as vue from 'vue';
+import { loadDirectoryTransferTypes } from '../src/features/directory-transfer-types.ts';
 
 const { descriptor } = parse(
   readFileSync(new URL('../src/components/DirectoryManager.vue', import.meta.url), 'utf8'),
@@ -37,8 +38,8 @@ function collect(root) {
   return out;
 }
 
-async function mount(t) {
-  let fail = true;
+async function mount(t, options = {}) {
+  let fail = options.fail ?? true;
   const mounted = [];
   const requests = [];
   const module = { exports: {} };
@@ -47,7 +48,11 @@ async function mount(t) {
     if (name === 'vue') return { ...vue, onMounted: (fn) => mounted.push(fn) };
     if (name.startsWith('vuetify/')) return components;
     if (name === '../features/directory-transfer-types')
-      return { loadDirectoryTransferTypes: async () => {} };
+      return {
+        loadDirectoryTransferTypes: options.realTransferTypes
+          ? loadDirectoryTransferTypes
+          : async () => {},
+      };
     if (name === '../api')
       return {
         api: async (path) => {
@@ -70,6 +75,8 @@ async function mount(t) {
               ],
             };
           }
+          if (path === '/directories/transfer-types')
+            return { transtype: { link: '硬链', copy: '复制' } };
           return {};
         },
         action: async (fn) => fn(),
@@ -133,5 +140,20 @@ test('a failed directory read shows an error and prevents saving or adding over 
       .nodes()
       .some((node) => node.type?.name === 'VTextField' && node.props.modelValue === 'Existing'),
     'the loaded directory row renders after retry',
+  );
+});
+
+test('directory cards share one transfer-types request per load', async (t) => {
+  const h = await mount(t, { fail: false, realTransferTypes: true });
+  await h.flush();
+  assert.equal(
+    h.requests.filter((path) => path === '/directories/transfer-types').length,
+    1,
+    'the fixed DirectoryCard contract asks twice per card; the manager must share the request',
+  );
+  assert.equal(
+    h.nodes().some((node) => node.props?.items?.length === 2),
+    true,
+    'the shared response still populates the mode choices',
   );
 });

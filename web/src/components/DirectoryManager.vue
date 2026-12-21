@@ -15,6 +15,11 @@ const directories = ref<any[]>([]),
   loadError = ref(''),
   dragging = ref('');
 let serial = 0;
+let transferTypes: Promise<any> | undefined;
+function transferTypesRequest() {
+  // The fixed DirectoryCard contract asks twice per card; share one request per load.
+  return (transferTypes ??= api('/directories/transfer-types'));
+}
 function rows(result: any) {
   directories.value = (result.directories || []).map((row: any) => ({
     ...clone(row.config || row),
@@ -28,7 +33,7 @@ async function loadTypes(directory: any) {
   directory._typesError = '';
   directory._typesLoading = true;
   try {
-    await loadDirectoryTransferTypes(directory, () => api('/directories/transfer-types'), nextTick);
+    await loadDirectoryTransferTypes(directory, transferTypesRequest, nextTick);
   } catch (e) {
     directory._typesError = errorText(e);
   } finally {
@@ -38,6 +43,7 @@ async function loadTypes(directory: any) {
 async function load() {
   loading.value = true;
   loadError.value = '';
+  transferTypes = undefined;
   try {
     rows(await api('/directories/manage'));
     loaded.value = true;
