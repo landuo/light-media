@@ -259,7 +259,7 @@ func (a *App) acceptOrganizeBatch(ctx context.Context, requests []organizeAdmiss
 			r := &chunk[i]
 			if r.id != "" {
 				if batch == "" && r.activeKey != r.key {
-					return bad("JOB_EXISTS", "该源文件已有其他整理任务正在等待或执行")
+					return bad("JOB_EXISTS", "该源文件已有整理任务正在等待或执行，请在「整理历史 → 整理队列」查看进度后再试")
 				}
 				continue
 			}

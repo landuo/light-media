@@ -128,7 +128,10 @@ func failedImportSourceUnpublished(ctx context.Context, q qualityReader, old Imp
 		if previous.MaterialKind != "" || !slices.Contains(previous.inventorySlots(old.Media.MediaType), canonicalEpisodeSlot{season, episode}) {
 			continue
 		}
-		if retryable.ID != "" || previous.Status != "error" || previous.Source != file.Source || planSnapshot(previous) != planSnapshot(file) || previous.DirectoryDigest != "" || !importPath(previous.Target) || previous.Target == previous.Source {
+		// A failed execution records the file as "error"; a submission rejected
+		// before execution can record the same planned target as "blocked".
+		// Preparation failures without any target are handled separately.
+		if retryable.ID != "" || (previous.Status != "error" && previous.Status != "blocked") || previous.Source != file.Source || planSnapshot(previous) != planSnapshot(file) || previous.DirectoryDigest != "" || !importPath(previous.Target) || previous.Target == previous.Source {
 			return false, nil
 		}
 		retryable = previous
