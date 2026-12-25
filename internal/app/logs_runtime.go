@@ -34,6 +34,14 @@ type encodedLog struct {
 	Data   []byte
 	Level  string
 }
+
+// logDiskPos locates a successfully written app.jsonl record. Start is the
+// byte offset of the record in Ref's file, which is enough to rebuild the same
+// reverse-scan cursor the disk reader would have produced for that record.
+type logDiskPos struct {
+	Ref   logRef
+	Start int64
+}
 type logBarrier struct{ done chan struct{} }
 type debugOverride struct {
 	Scope     string    `json:"scope"`
@@ -65,6 +73,7 @@ type runtimeLogger struct {
 	queueBytes                                                       int
 	ring                                                             []encodedLog
 	ringBytes                                                        int
+	ringPos                                                          map[uint64]logDiskPos // protected by mu; disk location of written ring records
 	seq                                                              uint64
 	boot                                                             string
 	dropped                                                          [4]uint64
@@ -79,6 +88,7 @@ type runtimeLogger struct {
 	fileMu                                                           sync.Mutex // Only rotation/open/retention; never held by history reads.
 	born                                                             time.Time
 	file                                                             *os.File
+	fileRef                                                          logRef // protected by fileMu; identity of the open app.jsonl
 	totalBytes                                                       int64
 	bytes                                                            int64
 	stdout                                                           io.Writer
@@ -301,9 +311,11 @@ func (l *runtimeLogger) enqueue(entry map[string]any) {
 	l.queue = append(l.queue, v)
 	l.queueBytes += len(v.Data)
 	for l.ringBytes+len(v.Data) > logRingLimit && len(l.ring) > 0 {
+		evicted := l.ring[0].Seq
 		l.ringBytes -= len(l.ring[0].Data)
 		l.ring[0] = encodedLog{}
 		l.ring = l.ring[1:]
+		delete(l.ringPos, evicted)
 	}
 	l.ring = append(l.ring, v)
 	l.ringBytes += len(v.Data)
@@ -411,6 +423,7 @@ func (l *runtimeLogger) openFile() error {
 	}
 	_ = f.Chmod(0600)
 	l.file = f
+	l.fileRef = logRef{Dev: uint64(stat.Dev), Ino: stat.Ino}
 	l.born = time.Now()
 	if st, e := f.Stat(); e == nil {
 		l.bytes = st.Size()
@@ -462,6 +475,9 @@ func (l *runtimeLogger) write(v encodedLog) {
 			err = l.openFile()
 		}
 	}
+	start := l.bytes
+	ref := l.fileRef
+	var wrote bool
 	if err == nil {
 		var n int
 		n, err = l.file.Write(v.Data)
@@ -470,6 +486,7 @@ func (l *runtimeLogger) write(v encodedLog) {
 		if err == nil && n != len(v.Data) {
 			err = io.ErrShortWrite
 		}
+		wrote = err == nil
 	}
 	if projectionErr := l.writePluginProjection(v.Data); projectionErr != nil {
 		if l.pluginProjectionFailures == nil {
@@ -496,6 +513,19 @@ func (l *runtimeLogger) write(v encodedLog) {
 	}
 	needPrune := v.Budget.Total > 0 && l.totalBytes > int64(v.Budget.Total)<<20
 	l.fileMu.Unlock()
+	if wrote {
+		// The first page may be served from the ring, but pagination still
+		// resumes on disk. Remember where this record landed so the ring page
+		// can sign the same cursor the reverse scanner would have produced.
+		l.mu.Lock()
+		if n := len(l.ring); n > 0 && v.Seq >= l.ring[0].Seq && v.Seq <= l.ring[n-1].Seq {
+			if l.ringPos == nil {
+				l.ringPos = map[uint64]logDiskPos{}
+			}
+			l.ringPos[v.Seq] = logDiskPos{Ref: ref, Start: start}
+		}
+		l.mu.Unlock()
+	}
 	if needPrune {
 		l.pruneFilesBudget(v.Budget.Days, v.Budget.Total)
 	}
@@ -552,6 +582,59 @@ func (l *runtimeLogger) snapshot(after uint64) ([]encodedLog, uint64, uint64, bo
 		}
 	}
 	return out, oldest, l.seq, gap
+}
+
+// ringLogView is a coherent copy of the in-memory recent-log window and the
+// disk positions already recorded for its records. Entries are oldest first.
+type ringLogView struct {
+	Entries   []encodedLog
+	Positions map[uint64]logDiskPos
+	Seq       uint64
+}
+
+func (l *runtimeLogger) ringLogViewLocked() ringLogView {
+	view := ringLogView{Entries: append([]encodedLog(nil), l.ring...), Seq: l.seq}
+	if len(l.ringPos) > 0 {
+		view.Positions = make(map[uint64]logDiskPos, len(l.ringPos))
+		for seq, pos := range l.ringPos {
+			view.Positions[seq] = pos
+		}
+	}
+	return view
+}
+
+func (l *runtimeLogger) ringLogView() ringLogView {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ringLogViewLocked()
+}
+
+// ringLogViewCovering returns a coherent ring view only when the ring is
+// contiguous through the newest sequence and its oldest record predates from.
+// Records leave the ring strictly from the oldest end, so those two facts mean
+// every record appended after the requested window started is still retained.
+func (l *runtimeLogger) ringLogViewCovering(from time.Time) (ringLogView, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.ring) == 0 || l.ring[len(l.ring)-1].Seq != l.seq {
+		return ringLogView{}, false
+	}
+	for i := 1; i < len(l.ring); i++ {
+		if l.ring[i].Seq != l.ring[i-1].Seq+1 {
+			return ringLogView{}, false
+		}
+	}
+	var oldest struct {
+		Time string `json:"time"`
+	}
+	if json.Unmarshal(l.ring[0].Data, &oldest) != nil {
+		return ringLogView{}, false
+	}
+	first, err := time.Parse(time.RFC3339Nano, oldest.Time)
+	if err != nil || !first.Before(from) {
+		return ringLogView{}, false
+	}
+	return l.ringLogViewLocked(), true
 }
 
 var logFileName = regexp.MustCompile(`^(app\.jsonl(?:\.[0-9]{1,4})?|app-[0-9]{20}-[a-zA-Z0-9_-]+\.jsonl)$`)

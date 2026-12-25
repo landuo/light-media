@@ -306,6 +306,172 @@ func (r *reverseLogReader) next() ([]byte, bool, error) {
 		}
 	}
 }
+
+// queryLogsFromRing serves a first page entirely from the in-memory runtime
+// logger when the ring holds every record that could match the requested
+// window. This avoids the writer flush and the reverse app.jsonl scan that
+// dominate the default request under host IO pressure.
+//
+// The simulation deliberately mirrors the disk scanner: the same query
+// prefilter, JSON decoding, log description, time filter, 64-entry older-run
+// cutoff, sanitization and second match pass. It only claims the query when
+// the disk scanner's outcome is fully decidable from the ring, i.e. the page
+// fills to the limit or the older-run cutoff is reached. Otherwise the regular
+// disk path runs, which covers restarts, old rotated files and older ranges.
+//
+// A full page still has to paginate on disk. The runtime logger records the
+// byte offset of each successfully written record, so the cursor signed here
+// matches the reverse scanner's cursor; cursor requests always use the disk
+// path. ScannedBytes stays zero because this page read no log bytes from disk.
+func (a *App) queryLogsFromRing(filters map[string]string, limit int, cfg Settings, page logPage) (logPage, bool) {
+	effective := make(map[string]string, len(filters))
+	for k, v := range filters {
+		effective[k] = v
+	}
+	if effective["from"] == "" {
+		effective["from"] = time.Now().Add(-15 * time.Minute).UTC().Format(time.RFC3339Nano)
+	}
+	if effective["to"] == "" {
+		effective["to"] = now()
+	}
+	fromTime, err := time.Parse(time.RFC3339Nano, effective["from"])
+	if err != nil {
+		return page, false
+	}
+	view, ok := a.logs.ringLogViewCovering(fromTime)
+	if !ok {
+		return page, false
+	}
+	ring := view.Entries
+	var fastNeedle []byte
+	if effective["q"] != "" && logASCIIQuery.MatchString(effective["q"]) {
+		fastNeedle = []byte(strings.ToLower(effective["q"]))
+	}
+	entries := make([]map[string]any, 0, min(limit, 128))
+	oldestTime := ""
+	olderRun := 0
+	exhausted := false
+	var boundary encodedLog
+	for i := len(ring) - 1; i >= 0; i-- {
+		e := ring[i]
+		b := e.Data
+		if len(fastNeedle) > 0 && !bytes.Contains(b, []byte(`\u`)) && !bytes.Contains(bytes.ToLower(b), fastNeedle) && !bytes.Contains(b, []byte("外部接口请求")) {
+			continue
+		}
+		var v map[string]any
+		if json.Unmarshal(b, &v) != nil {
+			continue
+		}
+		describeApplicationLog(v)
+		t, _ := v["time"].(string)
+		if !fromTime.IsZero() && t != "" {
+			if ts, parseErr := time.Parse(time.RFC3339Nano, t); parseErr == nil {
+				if ts.Before(fromTime) {
+					olderRun++
+					if olderRun >= 64 {
+						exhausted = true
+						break
+					}
+				} else {
+					olderRun = 0
+				}
+			}
+		}
+		if oldestTime == "" || t < oldestTime {
+			oldestTime = t
+		}
+		if logMatches(v, effective) {
+			v = sanitizeLogEntry(v, cfg)
+			if logMatches(v, effective) {
+				entries = append(entries, v)
+				if len(entries) >= limit {
+					boundary = e
+					break
+				}
+			}
+		}
+	}
+	if len(entries) >= limit {
+		pos, ok := view.Positions[boundary.Seq]
+		if !ok || (pos.Ref.Dev == 0 && pos.Ref.Ino == 0) {
+			return page, false
+		}
+		files, err := a.logFiles()
+		if err != nil {
+			return page, false
+		}
+		cursor := logCursor{Files: []logRef{}, Filters: effective, Created: time.Now().Unix()}
+		if len(files) > 1024 {
+			files = files[:1024]
+			cursor.Gap = true
+		}
+		for _, f := range files {
+			cursor.Files = append(cursor.Files, f.logRef)
+		}
+		idx := -1
+		for i, f := range files {
+			if f.Dev == pos.Ref.Dev && f.Ino == pos.Ref.Ino {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return page, false
+		}
+		cursor.Index = idx
+		// After the reverse reader returns this record its End points at the
+		// newline immediately before it. Rebuild that exact resume position.
+		if pos.Start > 0 {
+			cursor.Offset = pos.Start - 1
+		}
+		if cursor.Offset == 0 {
+			// The disk loop advances to the next file once the returned record
+			// consumed the start of its file, even when the page limit is hit.
+			cursor.Index++
+			if cursor.Index < len(cursor.Files) {
+				cursor.Offset = cursor.Files[cursor.Index].Size
+			}
+		}
+		if cursor.Index < len(cursor.Files) && cursor.Offset > cursor.Files[cursor.Index].Size {
+			// The file shrank after the record was written; the signed cursor
+			// would be rejected, so let the disk path handle the snapshot.
+			return page, false
+		}
+		page.Entries = entries
+		page.Complete = cursor.Index >= len(cursor.Files)
+		page.Truncated = false
+		page.ScannedBytes = 0
+		page.OldestTime = oldestTime
+		if !page.Complete {
+			page.NextCursor = a.signLogCursor(cursor)
+		}
+		page.Gap = page.Gap || cursor.Gap
+		page.historyGap = page.Gap
+		page.Health = a.logs.health()
+		if page.Health.WriteError != "" || page.Health.DroppedDebug+page.Health.DroppedInfo+page.Health.DroppedWarn+page.Health.DroppedError > 0 {
+			page.Gap = true
+		}
+		return page, true
+	}
+	if !exhausted {
+		// The ring ended before the limit and before the older-run cutoff. The
+		// disk may hold more records just outside the ring, so only the disk
+		// scanner can decide completeness and OldestTime here.
+		return page, false
+	}
+	page.Entries = entries
+	page.Complete = true
+	page.Truncated = false
+	page.ScannedBytes = 0
+	page.OldestTime = oldestTime
+	page.historyGap = page.Gap
+	page.Health = a.logs.health()
+	if page.Health.WriteError != "" || page.Health.DroppedDebug+page.Health.DroppedInfo+page.Health.DroppedWarn+page.Health.DroppedError > 0 {
+		page.Gap = true
+	}
+	return page, true
+}
+
 func (a *App) queryLogs(ctx context.Context, q map[string]string) (logPage, error) {
 	page := logPage{Entries: []map[string]any{}, Health: a.logs.health()}
 	cfg := a.Settings()
@@ -320,6 +486,11 @@ func (a *App) queryLogs(ctx context.Context, q map[string]string) (logPage, erro
 		limit, e = strconv.Atoi(q["limit"])
 		if e != nil || limit < 1 || limit > 500 {
 			return page, bad("INVALID_LOG_LIMIT", "日志每页数量必须为1至500")
+		}
+	}
+	if q["cursor"] == "" {
+		if fast, ok := a.queryLogsFromRing(filters, limit, cfg, page); ok {
+			return fast, nil
 		}
 	}
 	deadline := time.Now().Add(800 * time.Millisecond)

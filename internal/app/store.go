@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,12 +30,19 @@ type Store struct {
 	subscriptionDisplayCache atomic.Pointer[subscriptionDisplay]
 	fileReferencesCache      atomic.Pointer[fileReferenceSnapshot]
 	pluginInstallationEpoch  atomic.Uint64
-	RecoveredJobs            int64
-	DB                       *sql.DB
-	readDB                   *sql.DB
-	bootstrapDB              *sql.DB
-	key                      []byte
-	lock                     *os.File
+	// historySnapshotLoadMu serializes full history snapshot loads without
+	// holding the cache mutex across database I/O or blocking cache hits.
+	historySnapshotLoadMu sync.Mutex
+	// downloadInstanceCache holds compact operations-view downloader polls so
+	// page reloads do not wait on live downloader/plugin network calls.
+	downloadInstanceCacheMu sync.Mutex
+	downloadInstanceCache   map[string]*downloadInstanceCacheEntry
+	RecoveredJobs           int64
+	DB                      *sql.DB
+	readDB                  *sql.DB
+	bootstrapDB             *sql.DB
+	key                     []byte
+	lock                    *os.File
 }
 
 func OpenStore(dir string) (*Store, error) {

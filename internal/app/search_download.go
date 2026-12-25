@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"light-media/internal/catalog"
@@ -1730,6 +1731,7 @@ func (a *App) runDownload(ctx context.Context, j Job, key string) error {
 	a.event(ctx, j, "INFO", "downloads", "accepted", "下载器已接收，后续按稳定Hash跟踪")
 	sourceContext.OriginalDownloader = module.Downloader
 	sourceContext.OriginalLayout = module.Layout
+	a.invalidateDownloadInstances()
 	return a.acceptDownloadWithContext(ctx, in, j, &sourceContext)
 }
 func sameHash(a, b string) bool {
@@ -1825,7 +1827,7 @@ func (a *App) downloadListCompact(ctx context.Context, selector string, limit, o
 	if e != nil {
 		return nil, e
 	}
-	instances, e := a.downloadInstancesMode(ctx, selector, true)
+	instances, e := a.downloadInstancesCompact(ctx, selector)
 	if e != nil {
 		return nil, e
 	}
@@ -1887,12 +1889,15 @@ func (a *App) downloadInstances(ctx context.Context, selector string) ([]map[str
 	return a.downloadInstancesMode(ctx, selector, false)
 }
 
+// downloadInstancesMode polls the plugin modules and core downloader clients
+// for the tasks visible on the download page. Enabled downloaders are polled
+// concurrently so one slow daemon does not add its latency to every other tab.
 func (a *App) downloadInstancesMode(ctx context.Context, selector string, compact bool) ([]map[string]any, error) {
 	moduleRows, useCore, e := a.originalDownloadingTorrents(ctx, selector)
 	if e != nil {
 		return nil, e
 	}
-	instances := []map[string]any{}
+	downloaders := []DownloaderConfig{}
 	for _, d := range a.Settings().Downloaders {
 		if selector != "" && d.ID != selector {
 			continue
@@ -1900,47 +1905,217 @@ func (a *App) downloadInstancesMode(ctx context.Context, selector string, compac
 		if !downloaderEnabled(d) {
 			continue
 		}
-		owned, e := a.downloaderTaskOwnership(ctx, d.ID)
-		entry := map[string]any{"id": d.ID, "name": d.Name, "tasks": []download.Task{}}
-		if e == nil {
-			visible := []download.Task{}
-			for _, row := range moduleRows {
-				task, match, err := originalDownloadingTask(row, d, selector != "")
-				if err != nil {
-					return nil, err
-				}
-				if match && owned.contains(task) {
-					visible = append(visible, task)
-				}
+		downloaders = append(downloaders, d)
+	}
+	entries := make([]map[string]any, len(downloaders))
+	errs := make([]error, len(downloaders))
+	var wg sync.WaitGroup
+	for i := range downloaders {
+		wg.Add(1)
+		go func(i int, d DownloaderConfig) {
+			defer wg.Done()
+			entries[i], errs[i] = a.downloadInstanceEntry(ctx, d, selector, moduleRows, useCore, compact)
+		}(i, downloaders[i])
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return entries, nil
+}
+
+func (a *App) downloadInstanceEntry(ctx context.Context, d DownloaderConfig, selector string, moduleRows []json.RawMessage, useCore, compact bool) (map[string]any, error) {
+	owned, e := a.downloaderTaskOwnership(ctx, d.ID)
+	entry := map[string]any{"id": d.ID, "name": d.Name, "tasks": []download.Task{}}
+	if e == nil {
+		visible := []download.Task{}
+		for _, row := range moduleRows {
+			task, match, err := originalDownloadingTask(row, d, selector != "")
+			if err != nil {
+				return nil, err
 			}
-			if useCore {
-				var c *download.Client
-				c, e = a.downloadClient(d)
-				var tasks []download.Task
-				if e == nil {
-					tasks, e = c.ListDownloading(ctx)
-				}
-				if e == nil {
-					for _, task := range tasks {
-						if owned.contains(task) {
-							visible = append(visible, task)
-						}
+			if match && owned.contains(task) {
+				visible = append(visible, task)
+			}
+		}
+		if useCore {
+			var c *download.Client
+			c, e = a.downloadClient(d)
+			var tasks []download.Task
+			if e == nil {
+				tasks, e = c.ListDownloading(ctx)
+			}
+			if e == nil {
+				for _, task := range tasks {
+					if owned.contains(task) {
+						visible = append(visible, task)
 					}
 				}
 			}
-			if compact {
-				for i := range visible {
-					visible[i].SourceTorrent = nil
-				}
+		}
+		if compact {
+			for i := range visible {
+				visible[i].SourceTorrent = nil
 			}
-			entry["tasks"] = visible
 		}
-		if e != nil {
-			entry["error"] = a.clean(e.Error())
-		}
-		instances = append(instances, entry)
+		entry["tasks"] = visible
 	}
-	return instances, nil
+	if e != nil {
+		entry["error"] = a.clean(e.Error())
+	}
+	return entry, nil
+}
+
+const (
+	// downloadInstancesFreshFor bounds how long a compact operations poll is
+	// reused without refreshing in the background.
+	downloadInstancesFreshFor      = 2 * time.Second
+	downloadInstancesRetryAfter    = 2 * time.Second
+	downloadInstancesRefreshBudget = 15 * time.Second
+	downloadInstancesCacheLimit    = 8
+)
+
+// downloadInstanceCacheEntry holds the last successful poll for one effective
+// downloader configuration. Only the compact operations view uses the cache;
+// other callers always poll synchronously and receive their own copy.
+type downloadInstanceCacheEntry struct {
+	instances  []map[string]any
+	fetchedAt  time.Time
+	retryAfter time.Time
+	loading    bool
+	done       chan struct{}
+	err        error
+}
+
+// downloadInstancesCacheKey fingerprints the effective downloader selection so
+// edited or disabled downloaders never reuse an older poll. Only the digest is
+// retained; credentials are never stored in the cache key.
+func (a *App) downloadInstancesCacheKey(selector string) string {
+	settings := a.Settings()
+	downloaders := []DownloaderConfig{}
+	for _, d := range settings.Downloaders {
+		if selector != "" && d.ID != selector {
+			continue
+		}
+		if !downloaderEnabled(d) {
+			continue
+		}
+		downloaders = append(downloaders, d)
+	}
+	raw, _ := json.Marshal(struct {
+		Selector    string
+		Downloaders []DownloaderConfig
+		PluginEpoch uint64
+	}{selector, downloaders, a.Store.pluginInstallationEpoch.Load()})
+	return tokenHash(string(raw))
+}
+
+// downloadInstancesCompact serves the operations table's instance strip. A
+// cached poll is returned immediately; stale entries are refreshed in the
+// background without delaying the response. A cold key loads synchronously
+// (sharing one in-flight poll between concurrent callers) so the page never
+// reports a fabricated "0 connected instances" state; the downloader clients
+// themselves apply their request deadlines.
+func (a *App) downloadInstancesCompact(ctx context.Context, selector string) ([]map[string]any, error) {
+	key := a.downloadInstancesCacheKey(selector)
+	a.Store.downloadInstanceCacheMu.Lock()
+	if a.Store.downloadInstanceCache == nil {
+		a.Store.downloadInstanceCache = map[string]*downloadInstanceCacheEntry{}
+	}
+	entry := a.Store.downloadInstanceCache[key]
+	now := time.Now()
+	if entry != nil && entry.instances != nil {
+		result := entry.instances
+		if now.Sub(entry.fetchedAt) >= downloadInstancesFreshFor && !entry.loading && !now.Before(entry.retryAfter) {
+			a.startDownloadInstancesRefreshLocked(selector, entry)
+		}
+		a.Store.downloadInstanceCacheMu.Unlock()
+		return result, nil
+	}
+	if entry == nil {
+		a.pruneDownloadInstanceCacheLocked()
+		entry = &downloadInstanceCacheEntry{}
+		a.Store.downloadInstanceCache[key] = entry
+	}
+	if !entry.loading && !now.Before(entry.retryAfter) {
+		a.startDownloadInstancesRefreshLocked(selector, entry)
+	}
+	done := entry.done
+	a.Store.downloadInstanceCacheMu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	a.Store.downloadInstanceCacheMu.Lock()
+	defer a.Store.downloadInstanceCacheMu.Unlock()
+	if entry.instances != nil {
+		return entry.instances, nil
+	}
+	if entry.err != nil {
+		return nil, entry.err
+	}
+	return []map[string]any{}, nil
+}
+
+// startDownloadInstancesRefreshLocked starts one background poll for entry.
+// The caller holds downloadInstanceCacheMu; the network calls themselves run
+// outside the lock and only the result write re-acquires it.
+func (a *App) startDownloadInstancesRefreshLocked(selector string, entry *downloadInstanceCacheEntry) {
+	entry.loading = true
+	entry.done = make(chan struct{})
+	done := entry.done
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), downloadInstancesRefreshBudget)
+		defer cancel()
+		instances, err := a.downloadInstancesMode(ctx, selector, true)
+		a.Store.downloadInstanceCacheMu.Lock()
+		entry.loading = false
+		entry.done = nil
+		if err == nil {
+			entry.instances = instances
+			entry.fetchedAt = time.Now()
+			entry.retryAfter = time.Time{}
+			entry.err = nil
+		} else {
+			// Keep a stale successful poll for reads; back off before retrying.
+			entry.err = err
+			entry.retryAfter = time.Now().Add(downloadInstancesRetryAfter)
+		}
+		close(done)
+		a.Store.downloadInstanceCacheMu.Unlock()
+	}()
+}
+
+func (a *App) pruneDownloadInstanceCacheLocked() {
+	if len(a.Store.downloadInstanceCache) < downloadInstancesCacheLimit {
+		return
+	}
+	oldestKey := ""
+	var oldest time.Time
+	for key, entry := range a.Store.downloadInstanceCache {
+		if entry.loading {
+			continue
+		}
+		if oldestKey == "" || entry.fetchedAt.Before(oldest) {
+			oldestKey, oldest = key, entry.fetchedAt
+		}
+	}
+	if oldestKey != "" {
+		delete(a.Store.downloadInstanceCache, oldestKey)
+	}
+}
+
+// invalidateDownloadInstances forces the next compact read to poll again after
+// a mutation this process performed (task actions, accepted downloads).
+func (a *App) invalidateDownloadInstances() {
+	a.Store.downloadInstanceCacheMu.Lock()
+	a.Store.downloadInstanceCache = nil
+	a.Store.downloadInstanceCacheMu.Unlock()
 }
 func (a *App) downloadAction(ctx context.Context, key, action string) error {
 	var probe Intent
@@ -1966,6 +2141,9 @@ func (a *App) downloadAction(ctx context.Context, key, action string) error {
 	default:
 		return bad("INVALID_ACTION", "未知下载操作")
 	}
+	// The operations page reloads immediately after an action; never serve the
+	// pre-action task snapshot as a cache hit.
+	a.invalidateDownloadInstances()
 	var moduleErr error
 	if action == "remove_keep_data" {
 		tasks, err := c.List(ctx)

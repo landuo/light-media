@@ -15,9 +15,22 @@ type historySnapshotCache struct {
 	rows    []transferHistoryMPRow
 }
 
+// historySnapshotQuery reads the complete bounded history snapshot used by
+// text-search filtering. The unfiltered and status-only pages read a single
+// indexed page instead (transferHistoryMPPageByStatus).
+const historySnapshotQuery = `SELECT ` + transferHistoryMPColumns + ` FROM transferhistory ORDER BY date DESC,id DESC`
+
 func (a *App) historySnapshotRows(ctx context.Context) ([]transferHistoryMPRow, error) {
-	a.historySnapshotMu.Lock()
-	defer a.historySnapshotMu.Unlock()
+	// Fast path: a cache hit must not wait behind a slow full-table reload.
+	if rows, ok, err := a.cachedHistorySnapshot(ctx); err != nil || ok {
+		return rows, err
+	}
+	// One loader scans at a time; the cache mutex protects only the pointer.
+	a.Store.historySnapshotLoadMu.Lock()
+	defer a.Store.historySnapshotLoadMu.Unlock()
+	if rows, ok, err := a.cachedHistorySnapshot(ctx); err != nil || ok {
+		return rows, err
+	}
 
 	tx, err := a.Store.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -28,10 +41,7 @@ func (a *App) historySnapshotRows(ctx context.Context) ([]transferHistoryMPRow, 
 	if err = tx.QueryRowContext(ctx, "SELECT version FROM navigation_list_versions WHERE name='history'").Scan(&version); err != nil {
 		return nil, err
 	}
-	if cached := a.historySnapshot; cached != nil && cached.version == version {
-		return cached.rows, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+transferHistoryMPColumns+` FROM transferhistory ORDER BY date DESC,id DESC`)
+	rows, err := tx.QueryContext(ctx, historySnapshotQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -52,8 +62,34 @@ func (a *App) historySnapshotRows(ctx context.Context) ([]transferHistoryMPRow, 
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	a.historySnapshot = &historySnapshotCache{version: version, rows: loaded}
-	return loaded, nil
+	a.historySnapshotMu.Lock()
+	if a.historySnapshot == nil || a.historySnapshot.version < version {
+		a.historySnapshot = &historySnapshotCache{version: version, rows: loaded}
+	}
+	result := a.historySnapshot.rows
+	a.historySnapshotMu.Unlock()
+	return result, nil
+}
+
+// cachedHistorySnapshot returns the cached rows only when they match the
+// committed history revision read in the same short read transaction.
+func (a *App) cachedHistorySnapshot(ctx context.Context) ([]transferHistoryMPRow, bool, error) {
+	tx, err := a.Store.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	var version int64
+	if err = tx.QueryRowContext(ctx, "SELECT version FROM navigation_list_versions WHERE name='history'").Scan(&version); err != nil {
+		return nil, false, err
+	}
+	a.historySnapshotMu.Lock()
+	cached := a.historySnapshot
+	a.historySnapshotMu.Unlock()
+	if cached == nil || cached.version != version {
+		return nil, false, nil
+	}
+	return cached.rows, true, nil
 }
 
 func (a *App) primeHistorySnapshot() {

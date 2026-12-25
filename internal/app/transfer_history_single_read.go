@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -118,35 +117,73 @@ func (a *App) scanTransferHistoryMP(row interface{ Scan(...any) error }) (transf
 }
 
 func (a *App) transferHistoryMPPage(ctx context.Context, page, size int) ([]transferHistoryItem, int, error) {
+	return a.transferHistoryMPPageByStatus(ctx, page, size, "")
+}
+
+// transferHistoryMPPageByStatus reads one page directly through the
+// (date,id)/(status,date) indexes instead of materializing the complete
+// transferhistory snapshot. The unfiltered and status-only history views use
+// this path, so a revision bump after a history write only extracts the
+// requested rows instead of every row and embedded archive.
+func (a *App) transferHistoryMPPageByStatus(ctx context.Context, page, size int, status string) ([]transferHistoryItem, int, error) {
 	if page < 1 {
 		page = 1
 	}
 	if size < 1 || size > 1000 {
 		size = 50
 	}
-	rows, err := a.historySnapshotRows(ctx)
+	where := ""
+	switch status {
+	case "success":
+		where = " WHERE status=1"
+	case "failed":
+		where = " WHERE status=0"
+	}
+	tx, err := a.Store.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, 0, err
 	}
-	total := len(rows)
-	start := (page - 1) * size
-	if start >= total {
+	defer tx.Rollback()
+	var total int
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM transferhistory`+where).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	offset := (page - 1) * size
+	if offset >= total {
+		if err = tx.Commit(); err != nil {
+			return nil, 0, err
+		}
 		return []transferHistoryItem{}, total, nil
 	}
-	end := start + size
-	if end > total {
-		end = total
+	rows, err := tx.QueryContext(ctx, `SELECT `+transferHistoryMPColumns+` FROM transferhistory`+where+` ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`, size, offset)
+	if err != nil {
+		return nil, 0, err
 	}
-	items := make([]transferHistoryItem, 0, end-start)
-	for _, row := range rows[start:end] {
+	items := make([]transferHistoryItem, 0, size)
+	for rows.Next() {
+		var row transferHistoryMPRow
+		if err = rows.Scan(row.scanFields()...); err != nil {
+			_ = rows.Close()
+			return nil, 0, err
+		}
 		items = append(items, row.item())
+	}
+	if err = rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, 0, err
+	}
+	_ = rows.Close()
+	if err = tx.Commit(); err != nil {
+		return nil, 0, err
 	}
 	return items, total, nil
 }
 
 func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, status, query, pattern string) ([]transferHistoryItem, int, error) {
-	if status == "" && query == "" {
-		return a.transferHistoryMPPage(ctx, page, size)
+	if query == "" {
+		// Status-only filtering selects the same rows as the in-memory branch
+		// below (unknown statuses filter nothing) and stays index-paged.
+		return a.transferHistoryMPPageByStatus(ctx, page, size, status)
 	}
 	if page < 1 {
 		page = 1
@@ -158,11 +195,9 @@ func (a *App) transferHistoryMPFiltered(ctx context.Context, page, size int, sta
 	if err != nil {
 		return nil, 0, err
 	}
-	var re *regexp.Regexp
-	if query != "" {
-		if re, err = historyLikeRegexp(pattern); err != nil {
-			return nil, 0, err
-		}
+	re, err := historyLikeRegexp(pattern)
+	if err != nil {
+		return nil, 0, err
 	}
 	items := []transferHistoryItem{}
 	for _, row := range rows {
