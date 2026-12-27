@@ -1,0 +1,96 @@
+{
+  "date": "2026-12-27",
+  "feature": "部署 PTT 每日访问次数上限修复：详情页 passkey/uid 取种链接",
+  "authorization": "用户 2026-12-27 15:54:41（Asia/Shanghai）回复“同意”，批准将 feat/ptt-505pv-500pv-2 分支的 PTT 每日访问上限修复合并推送到 main，并部署到 NAS 上的 light-media。",
+  "source": {
+    "fix_commit": "12bf7aa5ba6dc0d15b2e5f4dd0cb52ed81a40c02",
+    "fix_commit_subject": "fix: 修复 PTT 取种链接导致每日访问次数超限",
+    "approved_branch": "feat/ptt-505pv-500pv-2",
+    "same_commit_branch": "feat/ptt-505pv-500pv",
+    "previous_main": "9616add4",
+    "merge": "main fast-forward 9616add4..12bf7aa5",
+    "origin_pushed_main": "origin/main 9616add4..12bf7aa5；git ls-remote 读回 12bf7aa5ba6dc0d15b2e5f4dd0cb52ed81a40c02"
+  },
+  "pre_deploy": {
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "34700a745490aaf95c02a5b7c9cd1dfb5549eb856a985236b268c0a6b7ff9312",
+    "image": "light-media-nas:0.58.120",
+    "version": "0.58.171",
+    "build": "nas-manual-a4c66bcd",
+    "container_started_at": "2026-12-25T17:34:11.451370583Z",
+    "restarts": 0,
+    "compose_sha256": "48815156afb498ae9b09107ce7eb2b55ddcf65d8eb54efe1c4c7e60e7df627e4"
+  },
+  "build": {
+    "command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.172 -X light-media/internal/app.buildID=nas-manual-12bf7aa5\" -o work/deploy-ptt-0.58.172/light-media-server-0.58.172 ./cmd/server",
+    "go_version": "go1.26.4",
+    "version": "0.58.172",
+    "build_id": "nas-manual-12bf7aa5",
+    "arch": "linux/arm64",
+    "size": 78643362,
+    "sha256": "b44e6f39f7f409585ae4b8a562436fa551180cd8292f5dbe44b6b4e90a406d50",
+    "vcs_revision": "12bf7aa5ba6dc0d15b2e5f4dd0cb52ed81a40c02",
+    "tags": "modernconly"
+  },
+  "deployed": {
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "image": "light-media-nas:0.58.120",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.172",
+    "binary_sha256": "b44e6f39f7f409585ae4b8a562436fa551180cd8292f5dbe44b6b4e90a406d50",
+    "previous_binary_retained": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.171",
+    "compose_path": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_before_sha256": "48815156afb498ae9b09107ce7eb2b55ddcf65d8eb54efe1c4c7e60e7df627e4",
+    "compose_after_sha256": "ff82abfbbb8a5abe656777409377498292c080d47146d64cec2bdcb306121095",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-ptt-0.58.172",
+    "compose_change": "仅将 /usr/local/bin/light-media bind source 从 light-media-server-0.58.171 改为 light-media-server-0.58.172",
+    "recreate": "在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media",
+    "previous_container_id": "34700a745490aaf95c02a5b7c9cd1dfb5549eb856a985236b268c0a6b7ff9312",
+    "container_id": "6fa086f702ffab76316cfcd248b2bbb909adfde16dcb18373f24d279e1380a04",
+    "container_started_at": "2026-12-27T07:57:28.016782945Z",
+    "startup": "07:59:14Z 记录“服务已启动”；启动恢复成功，数据库版本 1，0 个未完成任务，自动化运行中。随后 /healthz 由 starting 转为 ok。",
+    "health": "status=ok, version=0.58.172, build=nas-manual-12bf7aa5, automation=running, plugins_loaded=19, plugins_enabled=15, restarts=0"
+  },
+  "verification": {
+    "environment": "本机到 NAS 的实机部署与生产只读检查；未运行针对真实 PTT 的独立下载探针。",
+    "source_tests": [
+      "go test ./internal/sites -count=1：通过",
+      "go test -race ./internal/sites -count=1：通过",
+      "go test ./internal/app -run '^$' -count=1：通过（测试编译）",
+      "go vet ./internal/sites：通过",
+      "go build ./cmd/server（linux/arm64，0.58.172）：通过；二进制内 vcs.revision=12bf7aa5ba6dc0d15b2e5f4dd0cb52ed81a40c02，-tags=modernconly",
+      "新增 PTT 16 个不安全/缺失链接子用例、HHan 3 个共用解析拒绝用例；独立复审无阻塞问题"
+    ],
+    "production_smoke": "GET / 返回 200（约 85 ms）；GET /healthz 返回 200（约 40 ms）；GET /api/auth/status 返回 200。",
+    "production_health_captured_at": "2026-12-27T08:15:11Z",
+    "first_post_deploy_subscription_cycle": {
+      "window": "2026-12-27T08:12:20Z–08:13:44Z（Asia/Shanghai 16:12:20–16:13:44）",
+      "subscription": "吞噬星空 (2020) 第1季（sub_NOzpdsytfW10DjgWPZlsEsIp）",
+      "result": "succeeded",
+      "ptt_search": "08:12:52Z 搜索成功，75 个候选资源；无 PTT 认证/模板错误",
+      "ptt_site_requests_utc": [
+        "08:12:36",
+        "08:12:43",
+        "08:12:45",
+        "08:13:34",
+        "08:13:35",
+        "08:13:37",
+        "08:13:38",
+        "08:13:39",
+        "08:13:40"
+      ],
+      "post_deploy_ptt_material_302": 0,
+      "post_deploy_ptt_material_errors": 0,
+      "accepted_download_records_after_deploy": 0,
+      "interpretation": "部署后的第一个订阅周期 PTT 搜索正常、订阅成功，修复前每轮重复的 material 302 未再出现。08:13:34–40 的六次 PTT 请求按两两成对出现，时间形态与“详情页 + passkey 下载”两步取种路径一致；但成功响应没有写入错误日志，且没有新的下载接受记录，因此本报告不把它标成实机取种成功。"
+    },
+    "unrelated_observations": "该周期中红豆饭搜索超时后部分成功；既有的文件身份告警（S04E086 不在目标范围）仍出现。二者与本次改动无关，订阅最终成功。",
+    "not_verified": [
+      "部署后使用应用自身 PTT 凭据完成一次真实种子下载并确认落库/下载器接受",
+      "完整 24 小时 PTT 账号 PV 统计未读取或实测；需要至少再观察一个自然日或读取 PTT 站点日志/配额",
+      "PTT 每日上限提示页仍没有独立错误映射，会按认证或模板异常处理"
+    ]
+  },
+  "rollback": "恢复 /vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-ptt-0.58.172 为 /vol1/1000/docker/light-media/compose.yaml，在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧二进制 /vol1/1000/docker/light-media/bin/light-media-server-0.58.171 保留。"
+}
