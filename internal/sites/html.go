@@ -577,6 +577,16 @@ func parseCount(s string) (int, bool) {
 }
 
 func (c *Client) hhanTorrentURL(ctx context.Context, id string) (*url.URL, error) {
+	return c.passkeyTorrentURL(ctx, id, false)
+}
+
+// PTTime's bare download.php link only reaches a notice page. Its detail page
+// carries the same-origin passkey/uid link that returns the torrent.
+func (c *Client) pttTorrentURL(ctx context.Context, id string) (*url.URL, error) {
+	return c.passkeyTorrentURL(ctx, id, true)
+}
+
+func (c *Client) passkeyTorrentURL(ctx context.Context, id string, allowUID bool) (*url.URL, error) {
 	u := c.endpoint("details.php")
 	u.RawQuery = url.Values{"id": {id}}.Encode()
 	b, _, err := c.request(ctx, http.MethodGet, u, nil, c.auth(), htmlLimit)
@@ -587,13 +597,14 @@ func (c *Client) hhanTorrentURL(ctx context.Context, id string) (*url.URL, error
 	if err != nil {
 		return nil, err
 	}
+	downloadPath := c.endpoint("download.php").Path
 	for _, a := range find(doc, func(n *html.Node) bool { return n.Data == "a" }) {
 		d, err := url.Parse(attribute(a, "href"))
 		if err != nil {
 			continue
 		}
 		d = u.ResolveReference(d)
-		if !strings.HasSuffix(d.Path, "/download.php") {
+		if d.Path != downloadPath {
 			continue
 		}
 		q, err := url.ParseQuery(d.RawQuery)
@@ -606,7 +617,23 @@ func (c *Client) hhanTorrentURL(ctx context.Context, id string) (*url.URL, error
 		if sameOrigin(d, c.base) && len(q) == 1 && len(q["id"]) == 1 {
 			continue
 		}
-		if !sameOrigin(d, c.base) || len(q["id"]) != 1 || len(q["passkey"]) != 1 || len(q) != 2 || !passkeyPattern.MatchString(q.Get("passkey")) {
+		uidOK := len(q["uid"]) == 0
+		if allowUID && len(q["uid"]) == 1 && numericID.MatchString(q.Get("uid")) {
+			uidOK = true
+		}
+		keysOK := true
+		for key := range q {
+			switch key {
+			case "id", "passkey":
+			case "uid":
+				if !allowUID {
+					keysOK = false
+				}
+			default:
+				keysOK = false
+			}
+		}
+		if !sameOrigin(d, c.base) || len(q["id"]) != 1 || len(q["passkey"]) != 1 || !keysOK || !uidOK || !passkeyPattern.MatchString(q.Get("passkey")) {
 			return nil, errors.New("site_unsafe_download_link")
 		}
 		return d, nil

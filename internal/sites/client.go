@@ -270,6 +270,12 @@ func (c *Client) torrentRequest(ctx context.Context, resourceID string, skipTips
 		u, err := c.hhanTorrentURL(ctx, resourceID)
 		return u, c.auth(), err
 	default:
+		// PTTime redirects bare download.php links to a notice page; its detail
+		// page carries the same-origin passkey/uid link that returns the torrent.
+		if pttDownloadHost(c.base) {
+			u, err := c.pttTorrentURL(ctx, resourceID)
+			return u, c.auth(), err
+		}
 		u := c.endpoint("download.php")
 		query := url.Values{"id": {resourceID}}
 		if skipTips {
@@ -416,6 +422,17 @@ func mteamMaterial(u *url.URL) bool {
 
 func (c *Client) allowedMaterial(u *url.URL) bool {
 	return mteamMaterial(u) && (sameOrigin(u, c.base) || strings.EqualFold(u.Hostname(), "fr1.halomt.com"))
+}
+
+func pttDownloadHost(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "pttime.org", "www.pttime.org", "pttime.top", "www.pttime.top":
+		return true
+	}
+	return false
 }
 
 // SetRequestGuard installs the owning application admission/quota check. Configure before use.
