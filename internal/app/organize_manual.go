@@ -1261,12 +1261,18 @@ func (a *App) cancelOrganizeQueueFile(ctx context.Context, key string) (any, err
 	if count != 1 {
 		return nil, bad("QUEUE_FILE_FINISHED", "此文件整理任务已经结束")
 	}
-	reservationOwner := plan.IntentID
-	if reservationOwner == "" {
-		reservationOwner = plan.ID
-	}
-	if _, e = tx.ExecContext(ctx, `DELETE FROM reservations WHERE intent_id=?`, reservationOwner); e != nil {
+	restored, e := a.rollbackAdoptedDownloadIntentTx(ctx, tx, plan)
+	if e != nil {
 		return nil, e
+	}
+	if !restored {
+		reservationOwner := plan.IntentID
+		if reservationOwner == "" {
+			reservationOwner = plan.ID
+		}
+		if _, e = tx.ExecContext(ctx, `DELETE FROM reservations WHERE intent_id=?`, reservationOwner); e != nil {
+			return nil, e
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return nil, e

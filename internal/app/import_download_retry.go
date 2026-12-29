@@ -135,29 +135,30 @@ func failedDownloadSource(plan ImportPlan, source string) bool {
 	return false
 }
 
-func confirmDownloadImportRetry(ctx context.Context, tx *sql.Tx, plan ImportPlan, proof downloadImportRetry) error {
+func confirmDownloadImportRetry(ctx context.Context, tx *sql.Tx, plan ImportPlan, proof downloadImportRetry) (*intentAdoption, error) {
 	if !plan.Manual || len(plan.Files) != 1 || plan.IntentID != proof.IntentID {
-		return bad("REVIEW_IMPORT_RETRY", "下载重整范围已变化，请重新提交")
+		return nil, bad("REVIEW_IMPORT_RETRY", "下载重整范围已变化，请重新提交")
 	}
 	current, err := findDownloadImportRetry(ctx, tx, proof.IntentID, plan, plan.Files[0])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if current == nil || *current != proof {
-		return bad("REVIEW_IMPORT_RETRY", "原下载或整理状态已变化，请重新提交")
+		return nil, bad("REVIEW_IMPORT_RETRY", "原下载或整理状态已变化，请重新提交")
 	}
 	var intent Intent
 	if err := qualityRecord(ctx, tx, "intent", proof.IntentID, &intent); err != nil {
-		return err
+		return nil, err
 	}
 	var previous ImportPlan
 	if err := qualityRecord(ctx, tx, "import_plan", intent.ImportPlanID, &previous); err != nil {
-		return err
+		return nil, err
 	}
 	previous.State = "superseded"
 	if err := txPut(ctx, tx, "import_plan", previous.ID, previous); err != nil {
-		return err
+		return nil, err
 	}
+	restore := &intentAdoption{ImportPlanID: intent.ImportPlanID, RootID: intent.RootID, ImportMode: intent.ImportMode, Error: intent.Error}
 	intent.ImportPlanID, intent.ImportMode, intent.Error, intent.UpdatedAt = plan.ID, plan.Mode, "", now()
-	return txPut(ctx, tx, "intent", intent.ID, intent)
+	return restore, txPut(ctx, tx, "intent", intent.ID, intent)
 }

@@ -87,6 +87,16 @@ func (a *App) runDirectoryOrganizeFile(ctx context.Context, payload organizeFile
 		return fail(err)
 	}
 	*known = plan
+	waiting, err := a.directoryPlanAwaitsDownload(ctx, plan)
+	if err != nil {
+		return fail(err)
+	}
+	if waiting {
+		// The downloader already reports the file complete, but the poll has
+		// not advanced its intent yet. Keep the observation and job pending
+		// instead of writing a failure history or a permanent error.
+		return bad("DIRECTORY_DOWNLOAD_PENDING", "等待下载记录确认完成后再整理")
+	}
 	if err = a.Store.Put(ctx, "directory_import", plan.ID, guard); err != nil {
 		return err
 	}

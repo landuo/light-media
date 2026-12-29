@@ -172,12 +172,29 @@ func (a *App) executeImportWithAudit(ctx context.Context, planID string, fileIDs
 	}
 	phase("download_retry_proof")
 	if meta.DownloadRetry != nil {
-		if err = confirmDownloadImportRetry(ctx, tx, plan, *meta.DownloadRetry); err != nil {
-			return Job{}, err
+		adoption, retryErr := confirmDownloadImportRetry(ctx, tx, plan, *meta.DownloadRetry)
+		if retryErr != nil {
+			return Job{}, retryErr
+		}
+		if adoption != nil {
+			meta.IntentAdoption = adoption
+			if err = txPut(ctx, tx, "import_meta", plan.ID, meta); err != nil {
+				return Job{}, err
+			}
 		}
 	}
 	phase("intent")
 	if plan.IntentID != "" {
+		adoption, adoptionErr := a.adoptDownloadIntentTargetTx(ctx, tx, plan)
+		if adoptionErr != nil {
+			return Job{}, adoptionErr
+		}
+		if adoption != nil {
+			meta.IntentAdoption = adoption
+			if err = txPut(ctx, tx, "import_meta", plan.ID, meta); err != nil {
+				return Job{}, err
+			}
+		}
 		intent, err := importIntentTx(ctx, tx, plan)
 		if err != nil {
 			return Job{}, err

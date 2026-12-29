@@ -668,7 +668,7 @@ func (a *App) runClaimedJob(ctx context.Context, j Job) {
 		if errors.As(e, &api) {
 			code = api.Code
 		}
-		// Two cases ask for their own delay; everything else fails outright and
+		// Some cases ask for their own delay; everything else fails outright and
 		// waits for the next scheduled cycle, which is what a periodic schedule
 		// already provides. No attempt counter, no exponential backoff.
 		if code == "DIRECTORY_HISTORY_DELETED" || code == "DIRECTORY_SOURCE_GONE" || code == "ORGANIZE_FILE_SKIPPED" {
@@ -676,6 +676,9 @@ func (a *App) runClaimedJob(ctx context.Context, j Job) {
 		} else if code == "PLUGIN_REFRESH_PENDING" {
 			state = "queued"
 			runAt = time.Now().Add(2 * time.Second).Unix()
+		} else if code == "DIRECTORY_DOWNLOAD_PENDING" {
+			state = "queued"
+			runAt = time.Now().Add(5 * time.Second).Unix()
 		} else if code == "DOWNLOADER_DISABLED" {
 			state = "queued"
 			runAt = time.Now().Add(time.Minute).Unix()

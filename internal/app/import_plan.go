@@ -83,7 +83,18 @@ type importSidecar struct {
 	Snapshot   importSnapshot               `json:"snapshot"`
 }
 
+// intentAdoption records the completed download fields replaced when a manual
+// organize or directory rule takes over its plan. Cancelling that queued plan
+// restores these values and keeps the download's reservation.
+type intentAdoption struct {
+	ImportPlanID string `json:"import_plan_id,omitempty"`
+	RootID       string `json:"root_id,omitempty"`
+	ImportMode   string `json:"import_mode,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
 type importMetadata struct {
+	IntentAdoption      *intentAdoption                        `json:"intent_adoption,omitempty"`
 	DownloadRetry       *downloadImportRetry                   `json:"download_retry,omitempty"`
 	OriginalPreview     bool                                   `json:"original_preview,omitempty"`
 	OriginalNamingBases map[string]string                      `json:"original_naming_bases,omitempty"`

@@ -2445,6 +2445,15 @@ func (a *App) pollDownloaderInstance(ctx context.Context, instance string) error
 					stepCtx = a.traceContext(ctx, in.WorkflowID, parent.ID, parent.RequestID)
 				}
 				if err = a.bindCompletedDirectory(stepCtx, &in, t, d); err != nil {
+					if missingDownloadRule(err) {
+						// No directory rule was selected for this download: leave
+						// the completed source in its download directory. A later
+						// rule or an explicit manual organize can still claim it.
+						if in.Error != "" {
+							_ = a.saveIntentError(ctx, in.ID, "")
+						}
+						continue
+					}
 					a.recordDirectoryIntentError(ctx, in, err)
 					_ = a.saveIntentError(ctx, in.ID, a.clean(err.Error()))
 					continue

@@ -139,6 +139,53 @@ func TestManualRetrySupersedesBlockedDownloadPreparationPlan(t *testing.T) {
 	assertRetryCompleted(t, c, newPlan)
 }
 
+// Cancelling an already-queued manual retry restores the intent's previous
+// failed plan and keeps its reservation. The same source can then be retried
+// and published once, without losing the download's ownership.
+func TestCancelledDownloadRetryRestoresPriorIntentPlan(t *testing.T) {
+	c := newBlockedDownloadRetryCase(t)
+	ctx := t.Context()
+	preview, err := c.f.app.manualOrganize(ctx, c.request)
+	if err != nil || preview.Failed != 0 || len(preview.Items) != 1 || preview.Items[0].Status != "ready" {
+		t.Fatalf("preview blocked: %+v %v", preview, err)
+	}
+	c.request.Preview = false
+	out, err := c.f.app.manualOrganize(ctx, c.request)
+	if err != nil || out.Failed != 0 || out.Submitted != 1 || len(out.Items) != 1 || out.Items[0].JobID == "" {
+		t.Fatalf("manual retry was rejected: %+v %v", out, err)
+	}
+	cancelledPlanID := jobPlanID(t, c.f.app, out.Items[0].JobID)
+	var queued ImportPlan
+	if err := c.f.app.Store.Get(ctx, "import_plan", cancelledPlanID, &queued); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.f.app.cancelOrganizeQueueFile(ctx, queued.Files[0].ID); err != nil {
+		t.Fatalf("cancel queued download retry: %v", err)
+	}
+	var current Intent
+	if err := c.f.app.Store.Get(ctx, "intent", c.f.intent.ID, &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.State != "downloaded" || current.ImportPlanID != c.old.ID || current.RootID != c.old.RootID {
+		t.Fatalf("cancelled retry did not restore the prior download plan: %+v", current)
+	}
+	var reservations int
+	if err := c.f.app.Store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM reservations WHERE intent_id=?`, c.f.intent.ID).Scan(&reservations); err != nil || reservations == 0 {
+		t.Fatalf("cancelled retry lost the download reservation: count=%d err=%v", reservations, err)
+	}
+	again, err := c.f.app.manualOrganize(ctx, c.request)
+	if err != nil || again.Failed != 0 || again.Submitted != 1 || len(again.Items) != 1 || again.Items[0].JobID == "" {
+		t.Fatalf("manual retry after cancel was rejected: %+v %v", again, err)
+	}
+	newPlan := jobPlanID(t, c.f.app, again.Items[0].JobID)
+	if newPlan == cancelledPlanID {
+		t.Fatal("retry reused the cancelled plan")
+	}
+	job := reorgJob(t, c.f.app, "import", newPlan)
+	reorgRunJob(t, c.f.app, job)
+	assertRetryCompleted(t, c, newPlan)
+}
+
 // The interactive immediate-organize path promotes the same durable job from
 // recognition to import. The retry proof and intent rebinding must survive
 // that handoff as well.
