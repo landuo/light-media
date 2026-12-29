@@ -59,9 +59,12 @@
   - `TestHistoryRedoWithoutAssetReplacesRecordedDestination`
   - `TestHistoryDeleteIgnoresOwnershipAndSnapshotChanges`
   - 更新 `TestHistoryBatchContinuesAfterMissingAndUnavailableRows`、`TestHistoryDeleteImportedStoredFileItems`、`TestHistoryDownloadFileDeletedAcceptedFactStillStrict`、`TestAuxiliaryHistoryTargetChangeAndColdDeletionRecovery`、`TestAuxiliaryHistoryDeletionChecksActivePlanForSameSource` 等旧限制断言。
-- 回归：`work/no-restriction-regression7.log`（定向相关测试全部通过）、`work/no-restriction-race.log`（新解耦用例 `-race` 通过）及上述辅助历史用例定向运行通过。
+- 回归：`work/no-restriction-regression8.log`（定向相关测试全部通过）、`work/no-restriction-race.log`（新解耦用例 `-race` 通过）及上述辅助历史用例定向运行通过。
 - 说明：全量 `internal/app` 运行仍包含大量与本次改动无关的缺失外部 fixture 用例（HostDownloader/Original SDK、CategoryEditorStandard 等）；本次以定向相关套件与新增用例作为验收依据。
 
 ## 部署状态
 
-本分支尚未合并，生产容器仍为 0.58.172；部署需单独审批。
+- 代码提交：`bc40ce06`，已 fast-forward 合并到 `main` 并推送；`fix/organize-no-rule-download` 分支也已推送。
+- 2026-12-29 21:15（Asia/Shanghai）已按 `0.58.173` / `nas-manual-bc40ce06` 部署到 NAS `light-media`，容器由 `6fa086f7` 重建为 `1c627f15`，旧二进制 `0.58.172` 保留。
+- 部署后 `/healthz`：`status=ok, version=0.58.173, build=nas-manual-bc40ce06, automation=running, plugins_loaded=19, plugins_enabled=15, restarts=0`。
+- 部署证据与回滚点见[部署报告](no-rule-organize-0.58.173-deployment-20261229.json)。

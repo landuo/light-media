@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-29",
+  "feature": "按 MoviePilot 语义解耦整理/整理历史/删除与下载记录、归属和占位",
+  "authorization": "用户 2026-12-29 回复“部署并且推送”，批准将 fix/organize-no-rule-download 分支的 bc40ce06 合并到 main、推送 origin 并部署到生产 NAS 的 light-media 容器。",
+  "source": {
+    "fix_commit": "bc40ce0602a6eb30fcd81383239d9ade086ea72b",
+    "fix_commit_subject": "fix: 按 MoviePilot 语义解耦整理与删除的下载归属限制",
+    "approved_branch": "fix/organize-no-rule-download",
+    "previous_main": "bf31fa021d543b31c9a0eef8f2c3c12554653dbe",
+    "merge": "main fast-forward bf31fa02..bc40ce06",
+    "branch_push": "origin/fix/organize-no-rule-download 新建，位于 bc40ce06",
+    "origin_pushed_main": "origin/main bf31fa02..bc40ce06；git ls-remote 读回 bc40ce0602a6eb30fcd81383239d9ade086ea72b"
+  },
+  "pre_deploy": {
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "6fa086f702ffab76316cfcd248b2bbb909adfde16dcb18373f24d279e1380a04",
+    "image": "light-media-nas:0.58.120",
+    "version": "0.58.172",
+    "build": "nas-manual-12bf7aa5",
+    "container_started_at": "2026-12-27T07:57:28.016782945Z",
+    "restarts": 0,
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.172",
+    "binary_sha256": "b44e6f39f7f409585ae4b8a562436fa551180cd8292f5dbe44b6b4e90a406d50",
+    "compose_sha256": "ff82abfbbb8a5abe656777409377498292c080d47146d64cec2bdcb306121095"
+  },
+  "build": {
+    "command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.173 -X light-media/internal/app.buildID=nas-manual-bc40ce06\" -o work/deploy-no-rule-0.58.173/light-media-server-0.58.173 ./cmd/server",
+    "go_version": "go1.26.4",
+    "version": "0.58.173",
+    "build_id": "nas-manual-bc40ce06",
+    "arch": "linux/arm64",
+    "size": 78708898,
+    "sha256": "abcd05925e768b9a43b146f2df33f5fb980c62e89bb48e25734f9ccbc1bd45ec",
+    "vcs_revision": "bc40ce0602a6eb30fcd81383239d9ade086ea72b",
+    "vcs_modified": false,
+    "tags": "modernconly"
+  },
+  "deployed": {
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "image": "light-media-nas:0.58.120",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.173",
+    "binary_sha256": "abcd05925e768b9a43b146f2df33f5fb980c62e89bb48e25734f9ccbc1bd45ec",
+    "previous_binary_retained": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.172",
+    "previous_binary_sha256": "b44e6f39f7f409585ae4b8a562436fa551180cd8292f5dbe44b6b4e90a406d50",
+    "compose_path": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_before_sha256": "ff82abfbbb8a5abe656777409377498292c080d47146d64cec2bdcb306121095",
+    "compose_after_sha256": "297584ffdf06cb425a9940f19911327c889a05b31e747e141208c1bf0518881f",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-no-rule-0.58.173",
+    "compose_change": "仅将 /usr/local/bin/light-media bind source 从 light-media-server-0.58.172 改为 light-media-server-0.58.173；docker compose config -q 通过",
+    "recreate": "在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media",
+    "previous_container_id": "6fa086f702ffab76316cfcd248b2bbb909adfde16dcb18373f24d279e1380a04",
+    "container_id": "1c627f15778139242aa3708d12eb50b5fbefa1e4abfb8ae17a24a1c3ded413a8",
+    "container_started_at": "2026-12-29T13:15:38.810988049Z",
+    "startup": "13:16:39Z 记录“服务已启动”，随后“核对启动恢复：数据库版本 1；启动恢复 0 个未完成任务；自动化运行中”。",
+    "health": "status=ok, version=0.58.173, build=nas-manual-bc40ce06, automation=running, plugins_loaded=19, plugins_enabled=15, restarts=0"
+  },
+  "verification": {
+    "environment": "本机测试实例与生产只读检查；部署后未在真实媒体目录执行整理/删除写操作，避免改变生产媒体与历史记录。",
+    "source_tests": [
+      "go build ./...：通过",
+      "go vet ./internal/app ./internal/download：通过",
+      "go test ./internal/app -run '^(TestTransferHistory|TestHistory|TestManualOrganize|TestManualRetry|TestDirectory|TestSharedDirectory|TestImport|TestDownload|TestPoll|TestBlocked|TestReorganize|TestAsset|TestFileManager|TestCoreDownload)' -skip '^TestDownloaderConfigurationsActualSDKPreservesSettingsOrderWithoutCredentials$' -count=1：通过（work/no-restriction-regression8.log）",
+      "go test -race ./internal/app -run 'TestManualOrganizeIgnores|TestCancelledManualOrganize|TestFailedHistoryRetryIgnores|TestDirectoryMonitorClaimsCompletedDownloadWithoutDownloadOwnership|TestDirectoryMonitorDoesNotWait|TestHistoryRedoWithoutAsset|TestHistoryDeleteIgnores' -count=1：通过（work/no-restriction-race.log）",
+      "TestAuxiliaryHistoryTargetChangeAndColdDeletionRecovery、TestAuxiliaryHistoryDeletionChecksActivePlanForSameSource：部署前定向通过"
+    ],
+    "production_health": "GET /healthz 200，status=ok，version=0.58.173，build=nas-manual-bc40ce06，automation=running，plugins_loaded=19，plugins_enabled=15，restarts=0；GET / 200；GET /api/auth/status 200。",
+    "production_startup_log": "13:16:39Z 服务已启动；核对启动恢复成功，数据库版本 1，启动恢复 0 个未完成任务，自动化运行中。",
+    "not_verified": [
+      "未在生产环境执行真实整理/整理历史重做/删除的端到端写操作；本次验证到部署、启动恢复、健康检查和只读 HTTP 冒烟为止。"
+    ]
+  },
+  "rollback": "恢复 /vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-no-rule-0.58.173 为 compose.yaml，在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧二进制 /vol1/1000/docker/light-media/bin/light-media-server-0.58.172 保留。"
+}
