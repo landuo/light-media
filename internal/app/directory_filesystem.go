@@ -263,9 +263,19 @@ func (a *App) inspectDirectoryFiles(ctx context.Context, rule DirectoryRule, eve
 	if initial {
 		fingerprints, stored = nil, nil
 	}
-	downloads, taskFingerprints, e := a.directoryDownloadFiles(ctx, rule, source, fingerprints, stored)
-	if e != nil {
-		return e
+	// A local directory rule is driven by the source file and its own history,
+	// not by downloader tasks or download records. Only a downloader-monitor
+	// rule uses the downloader queue as its completion trigger.
+	var downloads map[string]directoryDownloadFile
+	taskFingerprints := fingerprints
+	if rule.MonitorType == "downloader" {
+		downloads, taskFingerprints, e = a.directoryDownloadFiles(ctx, rule, source, fingerprints, stored)
+		if e != nil {
+			return e
+		}
+	} else {
+		downloads = map[string]directoryDownloadFile{}
+		taskFingerprints = nil
 	}
 	guard := directoryImportGuard{Rule: rule, SourcePath: source}
 	if rule.DownloaderID != "" {

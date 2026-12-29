@@ -93,36 +93,6 @@ func TestDirectoryHistoryCancellationBeforeRecognitionStaysCancelled(t *testing.
 		t.Fatalf("cancel modified source: %q %v", bytes, err)
 	}
 }
-
-func TestDirectoryHistoryBlockedPlanRetainsKnownContext(t *testing.T) {
-	a, rule, source := directoryFileFixture(t, true)
-	rule.LibraryTypeFolder = importFlag(true)
-	never := "never"
-	rule.OverwriteMode, rule.OverwriteModeKnown = &never, true
-	a.config.Directories[0] = rule
-	path := directoryMovieFile(t, source)
-	target := filepath.Join(a.config.Roots[0].Path, "华语电影", "测试影片 (2024)", "测试影片 (2024).mkv")
-	importWrite(t, target, []byte("foreign target"))
-	if _, err := a.Store.DB.Exec(`INSERT INTO reservations(media_key,season,episode,intent_id) VALUES('movie:123',0,0,'other-download')`); err != nil {
-		t.Fatal(err)
-	}
-	directoryPoll(t, a, rule)
-	directoryAge(t, a, rule, path)
-	directoryPoll(t, a, rule)
-	f := directoryRecognize(t, a, rule, path)
-	var plan ImportPlan
-	if err := a.Store.Get(context.Background(), "import_plan", f.PlanID, &plan); err != nil {
-		t.Fatal(err)
-	}
-	h, err := a.transferHistoryItem(context.Background(), plan.Files[0].ID)
-	if err != nil || h.Status != "failed" || h.Media.ID != 123 || h.Media.Title != "测试影片" || h.Category != "华语电影" || h.Mode != "hardlink" || h.Target != target || h.Error == "" {
-		t.Fatalf("directory admission failure lost known facts: %+v %v", h, err)
-	}
-	if bytes, err := os.ReadFile(target); err != nil || string(bytes) != "foreign target" {
-		t.Fatalf("failed organize changed target: %q %v", bytes, err)
-	}
-}
-
 func removeDirectoryHistoryForTest(t *testing.T, a *App, id string, target bool) {
 	t.Helper()
 	ctx := t.Context()

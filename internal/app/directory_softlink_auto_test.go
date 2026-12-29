@@ -120,13 +120,19 @@ func TestDirectorySoftlinkActualSaveAndAutomaticPublication(t *testing.T) {
 				if err := a.Store.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM jobs WHERE kind IN ('organize_file','import')`).Scan(&jobs); err != nil {
 					t.Fatal(err)
 				}
-				waitState := "downloading"
-				if monitor == "downloader" {
-					// The transfer poll considers only finished, untagged torrents.
-					waitState = "observing"
-				}
-				if listReads.Load() == 0 || jobs != 0 || observed.JobID != "" || observed.State != waitState {
-					t.Fatalf("incomplete source: list reads=%d jobs=%d observation=%+v", listReads.Load(), jobs, observed)
+				if monitor == "monitor" {
+					// A local directory rule is source-file driven: it does not
+					// inspect downloader tasks and queues the stable source even
+					// while the downloader task still reports partial progress.
+					if listReads.Load() != 0 || jobs != 1 || observed.JobID == "" || observed.State != "queued" {
+						t.Fatalf("local monitor consulted downloader tasks: list reads=%d jobs=%d observation=%+v", listReads.Load(), jobs, observed)
+					}
+				} else {
+					// A downloader-monitor rule uses finished downloader tasks as
+					// its trigger and does not import while the task is partial.
+					if listReads.Load() == 0 || jobs != 0 || observed.JobID != "" || observed.State != "observing" {
+						t.Fatalf("incomplete source: list reads=%d jobs=%d observation=%+v", listReads.Load(), jobs, observed)
+					}
 				}
 				complete.Store(true)
 				directoryAge(t, a, rule, path)

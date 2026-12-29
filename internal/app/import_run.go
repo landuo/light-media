@@ -311,6 +311,11 @@ func (a *App) importReserve(ctx context.Context, tx *sql.Tx, plan ImportPlan, fi
 	if err := reorganizeReserveTx(ctx, tx, plan); err != nil {
 		return err
 	}
+	if plan.IntentID == "" {
+		// Manual and local-monitor plans organize by source/media/history and
+		// do not claim or contend for download reservations or library slots.
+		return nil
+	}
 	var overwriteMeta importMetadata
 	var overwriteRaw []byte
 	if err := tx.QueryRowContext(ctx, `SELECT payload FROM import_meta WHERE id=?`, plan.ID).Scan(&overwriteRaw); err != nil {
@@ -319,10 +324,7 @@ func (a *App) importReserve(ctx context.Context, tx *sql.Tx, plan ImportPlan, fi
 	if json.Unmarshal(overwriteRaw, &overwriteMeta) != nil {
 		return bad("REVIEW_OVERWRITE_RECEIPT", "整理目录策略不可读")
 	}
-	owner := plan.ID
-	if plan.IntentID != "" {
-		owner = plan.IntentID
-	}
+	owner := plan.IntentID
 	for _, slot := range file.inventorySlots(plan.Media.MediaType) {
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM asset_slots WHERE media_key=? AND season=? AND episode=? AND asset_id!=?`, mediaKey(plan.Media), slot.Season, slot.Episode, plan.ReorganizeAssetID).Scan(&count); err != nil {
@@ -335,20 +337,7 @@ func (a *App) importReserve(ctx context.Context, tx *sql.Tx, plan ImportPlan, fi
 		err := tx.QueryRowContext(ctx, `SELECT intent_id FROM reservations WHERE media_key=? AND season=? AND episode=?`, mediaKey(plan.Media), slot.Season, slot.Episode).Scan(&current)
 		if err == nil {
 			if current != owner {
-				reusable := false
-				if plan.IntentID == "" {
-					reusable, err = canReplaceFailedImportReservation(ctx, tx, current, mediaKey(plan.Media), file, slot.Season, slot.Episode)
-					if err != nil {
-						return err
-					}
-				}
-				if !reusable {
-					return bad("IMPORT_CONFLICT", "影片或季集被其他任务占用")
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE reservations SET intent_id=? WHERE media_key=? AND season=? AND episode=? AND intent_id=?`,
-					owner, mediaKey(plan.Media), slot.Season, slot.Episode, current); err != nil {
-					return err
-				}
+				return bad("IMPORT_CONFLICT", "影片或季集被其他任务占用")
 			}
 			continue
 		}
@@ -875,17 +864,11 @@ func (a *App) runImportFileSelection(ctx context.Context, job Job, planID string
 				}
 				cleanupKeys = append(cleanupKeys, plan.ID+"/"+file.ID)
 				for _, slot := range file.inventorySlots(plan.Media.MediaType) {
-					var other string
-					err = tx.QueryRowContext(ctx, `SELECT asset_id FROM asset_slots WHERE media_key=? AND season=? AND episode=? AND asset_id!=? LIMIT 1`, mediaKey(plan.Media), slot.Season, slot.Episode, assetID).Scan(&other)
-					if err == nil {
-						return bad("IMPORT_CONFLICT", "发布后发现同季集资产冲突，文件已保留供人工核对")
-					}
-					if !errors.Is(err, sql.ErrNoRows) {
-						return err
-					}
 					if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO asset_slots VALUES(?,?,?,?)`, mediaKey(plan.Media), slot.Season, slot.Episode, assetID); err != nil {
 						return err
 					}
+					// Release only the reservation owned by this plan/download.
+					// Other in-flight acquisitions keep their own placeholders.
 					owner := plan.ID
 					if plan.IntentID != "" {
 						owner = plan.IntentID

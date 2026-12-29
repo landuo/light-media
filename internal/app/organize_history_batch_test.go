@@ -16,7 +16,8 @@ func TestHistoryBatchContinuesAfterMissingAndUnavailableRows(t *testing.T) {
 			a, source, target := importTestApp(t)
 			ctx := context.Background()
 			media := importFixture(t, a, "movie")
-			// A legacy successful history with no remaining asset cannot be reorganized.
+			// A legacy successful history with no remaining asset is still
+			// reorganizable from its recorded source and destination.
 			unavailable, _ := historyParityPlan(t, a, source, target, "unavailable", "Old Film", "succeeded", "imported", "Old.mkv")
 			path := filepath.Join(source, "Selected.mkv")
 			importWrite(t, path, []byte("selected synthetic video bytes"))
@@ -40,10 +41,10 @@ func TestHistoryBatchContinuesAfterMissingAndUnavailableRows(t *testing.T) {
 				t.Fatalf("one unavailable selection aborted the batch: %v", err)
 			}
 			out := value.(manualOrganizeOutput)
-			if out.Total != 3 || out.Failed != 2 || len(out.Items) != 3 {
+			if out.Total != 3 || out.Failed != 1 || len(out.Items) != 3 {
 				t.Fatalf("missing independent outcomes or duplicate submitted: %+v", out)
 			}
-			if out.Items[0].ErrorCode != "HISTORY_NOT_FOUND" || out.Items[2].Source != path {
+			if out.Items[0].ErrorCode != "HISTORY_NOT_FOUND" || out.Items[1].Error != "" || out.Items[2].Source != path {
 				t.Fatalf("selection order changed: %+v", out)
 			}
 			var oldPlan ImportPlan
@@ -59,8 +60,8 @@ func TestHistoryBatchContinuesAfterMissingAndUnavailableRows(t *testing.T) {
 					t.Fatalf("preview changed durable history count: %d", page.Total)
 				}
 			} else {
-				if out.Submitted != 1 || out.Items[2].JobID == "" {
-					t.Fatalf("valid peer was not submitted: %+v", out)
+				if out.Submitted != 2 || out.Items[1].JobID == "" || out.Items[2].JobID == "" {
+					t.Fatalf("valid peers were not submitted: %+v", out)
 				}
 				plan, nextJob := historyUpsertAttempt(t, a, out.Items[2].JobID)
 				reorgRunJob(t, a, nextJob)

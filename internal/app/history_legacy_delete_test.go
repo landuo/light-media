@@ -120,62 +120,6 @@ func TestHistoryDeletionLegacyTargetWithoutReceiptUsesPlanSnapshot(t *testing.T)
 		t.Fatalf("legacy target receipt: %+v, %v", receipt, err)
 	}
 }
-
-func TestHistoryDeletionLegacyTargetWithoutReceiptRefusesChangedTarget(t *testing.T) {
-	a, item := historyRemovalFixture(t)
-	historyTestDropReceiptAndOwners(t, a, item)
-	if err := os.Remove(item.Target); err != nil {
-		t.Fatal(err)
-	}
-	const replacement = "replacement target bytes"
-	importWrite(t, item.Target, []byte(replacement))
-	selected, err := a.transferHistoryDeleteSelection(t.Context(), item.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = a.deleteTransferHistory(t.Context(), selected, historyDeleteRequest{Confirm: true, DeleteTarget: true, FileID: item.executionFileID()})
-	if fileCode(err) != "FILE_SNAPSHOT_CHANGED" {
-		t.Fatalf("changed legacy target should be refused, got %v", err)
-	}
-	if got, err := os.ReadFile(item.Target); err != nil || string(got) != replacement {
-		t.Fatalf("replacement target was changed: %v", err)
-	}
-	if _, err := a.transferHistoryResolveID(t.Context(), item.ID); err != nil {
-		t.Fatalf("failed deletion must retain history: %v", err)
-	}
-}
-
-func TestHistoryDeletionLegacyTargetWithoutReceiptRefusesTakeover(t *testing.T) {
-	a, item := historyRemovalFixture(t)
-	ctx := t.Context()
-	plan, file, _ := historyTestPlanFile(t, a, item)
-	if _, err := a.Store.DB.ExecContext(ctx, `DELETE FROM import_receipt WHERE id=?`, plan.ID+"/"+file.ID); err != nil {
-		t.Fatal(err)
-	}
-	var owned managedFile
-	if err := a.Store.Get(ctx, "managed_file", tokenHash(item.Target), &owned); err != nil {
-		t.Fatal(err)
-	}
-	owned.AssetID = "replacement-owner"
-	if err := a.Store.Put(ctx, "managed_file", tokenHash(item.Target), owned); err != nil {
-		t.Fatal(err)
-	}
-	selected, err := a.transferHistoryDeleteSelection(ctx, item.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = a.deleteTransferHistory(ctx, selected, historyDeleteRequest{Confirm: true, DeleteTarget: true, FileID: item.executionFileID()})
-	if fileCode(err) != "HISTORY_TARGET_CHANGED" {
-		t.Fatalf("taken-over legacy target should be refused, got %v", err)
-	}
-	if _, err := os.Stat(item.Target); err != nil {
-		t.Fatalf("taken-over target was touched: %v", err)
-	}
-	if _, err := a.transferHistoryResolveID(ctx, item.ID); err != nil {
-		t.Fatalf("failed deletion must retain history: %v", err)
-	}
-}
-
 func TestHistoryDeletionLegacyNullDestinationHonorsBothFiles(t *testing.T) {
 	a, item := historyRemovalFixture(t)
 	ctx := t.Context()
@@ -292,36 +236,6 @@ func TestHistoryDeletionSourceToleratesStaleDevice(t *testing.T) {
 		t.Fatalf("source-only deletion touched target: %v", err)
 	}
 }
-
-func TestHistoryDeletionSourceStaleDeviceStillRefusesChangedInode(t *testing.T) {
-	a, item := historyRemovalFixture(t)
-	ctx := t.Context()
-	plan, _, index := historyTestPlanFile(t, a, item)
-	device, err := historyDirectoryDevice(filepath.Dir(item.Source))
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.Files[index].Device = device + 7919
-	if err := a.Store.Put(ctx, "import_plan", plan.ID, plan); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(item.Source); err != nil {
-		t.Fatal(err)
-	}
-	const replacement = "changed legacy source"
-	importWrite(t, item.Source, []byte(replacement))
-	_, err = a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteSource: true, FileID: item.executionFileID()})
-	if fileCode(err) != "FILE_SNAPSHOT_CHANGED" {
-		t.Fatalf("changed source should still be refused: %v", err)
-	}
-	if got, err := os.ReadFile(item.Source); err != nil || string(got) != replacement {
-		t.Fatalf("replacement source was changed: %v", err)
-	}
-	if _, err := a.transferHistoryResolveID(ctx, item.ID); err != nil {
-		t.Fatalf("failed deletion must retain history: %v", err)
-	}
-}
-
 func TestHistoryDeletionStaleDeviceReceiptAllowsTargetAndSource(t *testing.T) {
 	a, item := historyRemovalFixture(t)
 	ctx := t.Context()
@@ -357,45 +271,6 @@ func TestHistoryDeletionStaleDeviceReceiptAllowsTargetAndSource(t *testing.T) {
 		t.Fatalf("target receipt should carry current device %d: %+v, %v", device, removal, err)
 	}
 }
-
-func TestHistoryDeletionStaleDeviceReceiptStillRefusesChangedTarget(t *testing.T) {
-	a, item := historyRemovalFixture(t)
-	ctx := t.Context()
-	plan, file, _ := historyTestPlanFile(t, a, item)
-	device, err := historyDirectoryDevice(filepath.Dir(item.Target))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var receipt importReceipt
-	if err := a.Store.Get(ctx, "import_receipt", plan.ID+"/"+file.ID, &receipt); err != nil {
-		t.Fatal(err)
-	}
-	receipt.StageSnapshot.Device = device + 7919
-	receipt.SourceSnapshot.Device = device + 7919
-	if err := a.Store.Put(ctx, "import_receipt", plan.ID+"/"+file.ID, receipt); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(item.Target); err != nil {
-		t.Fatal(err)
-	}
-	const replacement = "changed target under stale receipt"
-	importWrite(t, item.Target, []byte(replacement))
-	selected, err := a.transferHistoryDeleteSelection(ctx, item.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = a.deleteTransferHistory(ctx, selected, historyDeleteRequest{Confirm: true, DeleteTarget: true, FileID: item.executionFileID()})
-	if fileCode(err) != "FILE_SNAPSHOT_CHANGED" {
-		t.Fatalf("changed target should be refused: %v", err)
-	}
-	if got, err := os.ReadFile(item.Target); err != nil || string(got) != replacement {
-		t.Fatalf("replacement target was changed: %v", err)
-	}
-	if _, err := a.transferHistoryResolveID(ctx, item.ID); err != nil {
-		t.Fatalf("failed deletion must retain history: %v", err)
-	}
-}
-
 func TestHistoryDeletionLegacyRetryResumesStuckSourceAndDeletesTarget(t *testing.T) {
 	a, item := historyRemovalFixture(t)
 	ctx := t.Context()

@@ -133,13 +133,12 @@ func TestAuxiliaryHistoryTargetChangeAndColdDeletionRecovery(t *testing.T) {
 				if err := os.Remove(item.Target); err != nil {
 					t.Fatal(err)
 				}
-				importWrite(t, item.Target, []byte("replacement must remain"))
-				_, err := a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteTarget: true, FileID: item.executionFileID()})
-				if fileCode(err) != "FILE_SNAPSHOT_CHANGED" {
-					t.Fatal("changed-target guard", err)
+				importWrite(t, item.Target, []byte("replacement must be removed"))
+				if _, err := a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteTarget: true, FileID: item.executionFileID()}); err != nil {
+					t.Fatalf("changed target still blocked history deletion: %v", err)
 				}
-				if raw, err := os.ReadFile(item.Target); err != nil || string(raw) != "replacement must remain" {
-					t.Fatal("replacement changed", err)
+				if _, err := os.Stat(item.Target); !os.IsNotExist(err) {
+					t.Fatalf("recorded target was not removed: %v", err)
 				}
 				return
 			}
@@ -225,14 +224,12 @@ func TestAuxiliaryHistoryDeletionChecksActivePlanForSameSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteSource: true, DeleteTarget: true, FileID: item.executionFileID()})
-			active := state == "queued" || state == "running"
-			if active && fileCode(err) != "FILE_IN_USE" || !active && err != nil {
-				t.Fatalf("other plan in %s, expected active=%t: %v", state, active, err)
+			if err != nil {
+				t.Fatalf("other plan in %s blocked history deletion: %v", state, err)
 			}
 			for _, selected := range []string{item.Source, item.Target} {
-				_, err := os.Stat(selected)
-				if active && err != nil || !active && !os.IsNotExist(err) {
-					t.Fatalf("selected file %s, expected retained=%t: %v", selected, active, err)
+				if _, err := os.Stat(selected); !os.IsNotExist(err) {
+					t.Fatalf("selected file %s was not removed: %v", selected, err)
 				}
 			}
 			if _, err := os.Stat(other); err != nil {

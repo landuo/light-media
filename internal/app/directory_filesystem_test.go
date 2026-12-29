@@ -247,67 +247,6 @@ func TestDirectoryFileAmbiguousIdentityNeedsNewSourceEventAfterHistoryDeletion(t
 		t.Fatalf("corrected source did not actually import: %+v", historyAfter)
 	}
 }
-
-func TestDirectoryFileIncompleteDownloaderNeverImports(t *testing.T) {
-	a, rule, source := directoryFileFixture(t, true)
-	p := directoryMovieFile(t, source)
-	state := "downloading"
-	progress := .5
-	qb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v2/torrents/info":
-			task := workflowTask(strings.Repeat("a", 40), progress)
-			task["state"] = state
-			task["save_path"] = "/downloads"
-			workflowJSON(w, []any{task})
-		case "/api/v2/torrents/files":
-			workflowJSON(w, []any{map[string]any{"index": 0, "name": filepath.Base(p), "size": 22, "progress": progress}})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer qb.Close()
-	d := DownloaderConfig{Config: download.Config{ID: "qb", Kind: "qb", BaseURL: qb.URL}, DownloadPath: "/downloads", Mappings: []PathMapping{{From: "/downloads", To: source}}}
-	a.config.Downloaders = []DownloaderConfig{d}
-	rule.DownloaderID = d.ID
-	rule.DownloadPath = "/downloads"
-	a.config.Directories[0] = rule
-	a.invalidateSettings()
-	directoryPoll(t, a, rule)
-	directoryAge(t, a, rule, p)
-	directoryPoll(t, a, rule)
-	if f := directoryObservation(t, a, rule, p); f.State != "downloading" || f.PlanID != "" {
-		t.Fatalf("partial task imported: %+v", f)
-	}
-	state = "checkingUP"
-	progress = 1
-	directoryAge(t, a, rule, p)
-	directoryPoll(t, a, rule)
-	if f := directoryObservation(t, a, rule, p); f.State != "downloading" || f.PlanID != "" {
-		t.Fatalf("checking task imported: %+v", f)
-	}
-	// An independent filesystem rule still checks configured downloaders whose
-	// mapped paths overlap, including without an explicit downloader binding.
-	rule.DownloaderID = ""
-	rule.DownloadPath = ""
-	a.config.Directories[0] = rule
-	a.invalidateSettings()
-	directoryPoll(t, a, rule)
-	directoryAge(t, a, rule, p)
-	directoryPoll(t, a, rule)
-	if f := directoryObservation(t, a, rule, p); f.State != "downloading" || f.PlanID != "" {
-		t.Fatalf("standalone watcher ignored checking task: %+v", f)
-	}
-	qb.Close()
-	if e := a.pollDirectoryFileRule(context.Background(), rule); e == nil {
-		t.Fatal("unavailable downloader treated as safe")
-	}
-	var status managedConnection
-	if e := a.Store.Get(context.Background(), "directory_status", rule.ID, &status); e != nil || status.Status != "error" {
-		t.Fatalf("failure not visible: %+v %v", status, e)
-	}
-}
-
 func TestDirectoryMonitorKeepsCompletedPacksMovingWhenOneFileDisappears(t *testing.T) {
 	a, source, _ := importTestApp(t)
 	ctx := context.Background()

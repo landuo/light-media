@@ -55,6 +55,7 @@ type ImportRequest struct {
 	directoryRule             *DirectoryRule
 	directorySelection        *nativeDirectorySelection
 	qualityReplacement        bool
+	replacingHistoryTarget    string
 	HistorySource             string              `json:"-"`
 	Manual                    bool                `json:"-"`
 	ReorganizeAssetID         string              `json:"-"`
@@ -1017,6 +1018,10 @@ func (a *App) previewImport(ctx context.Context, request ImportRequest) (ImportP
 					if inspectErr != nil || actual != reorganize.Video.Snapshot {
 						block("原整理目标已被外部修改，不能原位重新整理")
 					}
+				} else if request.replacingHistoryTarget != "" && file.Target == request.replacingHistoryTarget {
+					// A history redo replaces the media file its own record points
+					// to. The old target is removed after planning and before the
+					// new publication, like MoviePilot's logid cleanup.
 				} else {
 					var existing Asset
 					e = a.assetAtPath(ctx, file.Target, &existing)
@@ -1043,6 +1048,13 @@ func (a *App) previewImport(ctx context.Context, request ImportRequest) (ImportP
 						break
 					}
 					seenSlots[slot] = true
+					if request.Manual || request.directoryRule != nil {
+						// Manual organization and local-directory monitoring are
+						// driven only by the source file, the target media file
+						// and the history record. They do not consult download
+						// records, ownership or reservation slots.
+						continue
+					}
 					var count int
 					if e := a.Store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM asset_slots WHERE media_key=? AND season=? AND episode=? AND asset_id!=?`, mediaKey(identity), canonical.Season, canonical.Episode, request.ReorganizeAssetID).Scan(&count); e != nil {
 						return plan, e
@@ -1051,11 +1063,9 @@ func (a *App) previewImport(ctx context.Context, request ImportRequest) (ImportP
 						block("该影片或季集已存在资产，需先核对冲突")
 						break
 					}
-					// A reservation records an in-flight acquisition so the same
-					// slot is not fetched twice. It says nothing about whether an
-					// existing, complete file may be organized, so it is adopted
-					// (or noted) rather than treated as a conflict: organization is
-					// driven by the file system.
+					// A downloader-triggered claim may associate an existing
+					// downloaded intent for completion tracking. A missing
+					// association never blocks the file transfer itself.
 					var owner string
 					e := a.Store.reader().QueryRowContext(ctx, `SELECT intent_id FROM reservations WHERE media_key=? AND season=? AND episode=?`, mediaKey(identity), canonical.Season, canonical.Episode).Scan(&owner)
 					if e == nil && owner != request.IntentID {
@@ -1063,25 +1073,9 @@ func (a *App) previewImport(ctx context.Context, request ImportRequest) (ImportP
 						if adoptErr != nil {
 							return plan, adoptErr
 						}
-						if request.Manual && len(request.Files) == 1 && meta.DownloadRetry == nil {
-							// A manual retry of a failed downloaded source needs a
-							// durable proof of the old failed plan. The directory
-							// policy may have changed since the download, so the
-							// proof lets the current manual selection proceed.
-							meta.DownloadRetry, adoptErr = findDownloadImportRetry(ctx, a.Store.reader(), owner, plan, file)
-							if adoptErr != nil {
-								return plan, adoptErr
-							}
-							if meta.DownloadRetry != nil {
-								adopted = true
-							}
-						}
 						if !adopted {
-							// Keep the reservation for the running acquisition but
-							// let this file through; the slot is not duplicated by
-							// organizing a file that already exists.
 							a.log("INFO", "imports", "reservation_kept",
-								"整理源文件时保留其他下载的季集占位：该文件已存在，占位仅用于避免重复获取", request.WorkflowID, "")
+								"自动整理继续执行，下载季集占位不参与准入", request.WorkflowID, "")
 						}
 					}
 					if e != nil && !errors.Is(e, sql.ErrNoRows) {
@@ -1140,9 +1134,6 @@ func (a *App) previewImport(ctx context.Context, request ImportRequest) (ImportP
 		plan.Files = append(plan.Files, file)
 	}
 	filePhase("")
-	if meta.DownloadRetry != nil {
-		plan.IntentID = meta.DownloadRetry.IntentID
-	}
 	plan.SpaceNeeded = importSpaceEstimate(plan, meta, uint64(rootStat.Dev))
 	if plan.SpaceNeeded > plan.SpaceAvailable && !request.originalModulePreview {
 		plan.Warnings = append(plan.Warnings, "当前可用空间不足，不能执行此计划")

@@ -178,8 +178,9 @@ func TestHistoryDownloadFileDeletedLegacyMissingHashPublishesEmpty(t *testing.T)
 	}
 }
 
-// The accepted fact still drives the trusted identity; a mismatch or a missing
-// half is rejected instead of silently degrading to the legacy fallback.
+// A source file deletion is decided by the recorded file and history row, not
+// by download evidence. Invalid accepted facts only suppress the follow-up
+// download-file event; they must not keep the source or the record.
 func TestHistoryDownloadFileDeletedAcceptedFactStillStrict(t *testing.T) {
 	fixture := func(t *testing.T) (*App, transferHistoryItem) {
 		a, item := historyRemovalFixture(t)
@@ -198,13 +199,15 @@ func TestHistoryDownloadFileDeletedAcceptedFactStillStrict(t *testing.T) {
 		if err := a.Store.Put(ctx, "intent", in.ID, in); err != nil {
 			t.Fatal(err)
 		}
-		_, err := a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteSource: true, FileID: item.executionFileID()})
-		if pluginErrorCode(err) != "CORE_DOWNLOAD_DELETE_INVALID" {
-			t.Fatalf("accepted hash mismatch was not rejected: %v", err)
+		if _, err := a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteSource: true, FileID: item.executionFileID()}); err != nil {
+			t.Fatalf("history deletion depended on download evidence: %v", err)
 		}
 		assertNoHistoryDownloadDeleteEvidence(t, a)
-		if _, err := a.transferHistoryItem(ctx, item.ID); err != nil {
-			t.Fatalf("rejected publish lost the history row: %v", err)
+		if _, err := os.Stat(item.Source); !os.IsNotExist(err) {
+			t.Fatalf("recorded source was not removed: %v", err)
+		}
+		if _, err := a.transferHistoryItem(ctx, item.ID); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("history row remained: %v", err)
 		}
 	})
 	for _, half := range []string{"event", "sealed-receipt"} {
@@ -219,11 +222,13 @@ func TestHistoryDownloadFileDeletedAcceptedFactStillStrict(t *testing.T) {
 			if _, err := a.Store.DB.Exec(query, id); err != nil {
 				t.Fatal(err)
 			}
-			_, err := a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteSource: true, FileID: item.executionFileID()})
-			if pluginErrorCode(err) != "CORE_DOWNLOAD_DELETE_INVALID" {
-				t.Fatalf("partial accepted fact was not rejected: %v", err)
+			if _, err := a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteSource: true, FileID: item.executionFileID()}); err != nil {
+				t.Fatalf("history deletion depended on partial accepted evidence: %v", err)
 			}
 			assertNoHistoryDownloadDeleteEvidence(t, a)
+			if _, err := os.Stat(item.Source); !os.IsNotExist(err) {
+				t.Fatalf("recorded source was not removed: %v", err)
+			}
 		})
 	}
 }

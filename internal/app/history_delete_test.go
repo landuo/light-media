@@ -194,28 +194,6 @@ func TestTransferHistoryDeletionHonorsIndependentFileChoices(t *testing.T) {
 		})
 	}
 }
-
-func TestTransferHistoryDeletionRejectsChangedSourceBeforeDeletingTarget(t *testing.T) {
-	a, item := historyRemovalFixture(t)
-	if err := os.Remove(item.Source); err != nil {
-		t.Fatal(err)
-	}
-	const replacement = "changed synthetic source"
-	importWrite(t, item.Source, []byte(replacement))
-	if _, err := a.deleteTransferHistory(t.Context(), item, historyDeleteRequest{Confirm: true, DeleteSource: true, DeleteTarget: true, FileID: item.executionFileID()}); fileCode(err) != "FILE_SNAPSHOT_CHANGED" {
-		t.Fatalf("expected changed-file error: %v", err)
-	}
-	if got, err := os.ReadFile(item.Source); err != nil || string(got) != replacement {
-		t.Fatalf("replacement source was changed: %v", err)
-	}
-	if _, err := os.Stat(item.Target); err != nil {
-		t.Fatalf("rejected source check must retain destination: %v", err)
-	}
-	if _, err := a.transferHistoryItem(t.Context(), item.ID); err != nil {
-		t.Fatalf("failed source deletion must retain history: %v", err)
-	}
-}
-
 func TestTransferHistoryDeletionResumesQuarantinedSource(t *testing.T) {
 	a, item := historyRemovalFixture(t)
 	ctx := context.Background()
@@ -240,39 +218,6 @@ func TestTransferHistoryDeletionResumesQuarantinedSource(t *testing.T) {
 		t.Fatal("resuming source removal touched target", e)
 	}
 }
-
-func TestTransferHistoryDeletionCannotRemoveReplacementAsset(t *testing.T) {
-	a, item := historyRemovalFixture(t)
-	ctx := context.Background()
-	var owned managedFile
-	if e := a.Store.Get(ctx, "managed_file", tokenHash(item.Target), &owned); e != nil {
-		t.Fatal(e)
-	}
-	var replacement Asset
-	if e := a.Store.Get(ctx, "asset", owned.AssetID, &replacement); e != nil {
-		t.Fatal(e)
-	}
-	// Reimporting the same original can produce identical bytes/inodes at the
-	// same path but a new asset owner. The old history must not authorize it.
-	replacement.ID = "replacement-owner"
-	if e := a.Store.Put(ctx, "asset", replacement.ID, replacement); e != nil {
-		t.Fatal(e)
-	}
-	owned.AssetID = replacement.ID
-	if e := a.Store.Put(ctx, "managed_file", tokenHash(item.Target), owned); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := a.deleteTransferHistory(ctx, item, historyDeleteRequest{Confirm: true, DeleteTarget: true, FileID: item.executionFileID()}); fileCode(e) != "HISTORY_TARGET_CHANGED" {
-		t.Fatal("old history authorized replacement deletion", e)
-	}
-	if _, e := os.Stat(item.Target); e != nil {
-		t.Fatal("replacement file was removed", e)
-	}
-	if e := a.Store.Get(ctx, "asset", replacement.ID, &replacement); e != nil || replacement.State != "present" {
-		t.Fatal("replacement state changed", replacement, e)
-	}
-}
-
 func TestTransferHistoryDeletionResumesQuarantinedTarget(t *testing.T) {
 	a, item := historyRemovalFixture(t)
 	ctx := context.Background()

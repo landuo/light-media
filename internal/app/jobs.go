@@ -676,9 +676,6 @@ func (a *App) runClaimedJob(ctx context.Context, j Job) {
 		} else if code == "PLUGIN_REFRESH_PENDING" {
 			state = "queued"
 			runAt = time.Now().Add(2 * time.Second).Unix()
-		} else if code == "DIRECTORY_DOWNLOAD_PENDING" {
-			state = "queued"
-			runAt = time.Now().Add(5 * time.Second).Unix()
 		} else if code == "DOWNLOADER_DISABLED" {
 			state = "queued"
 			runAt = time.Now().Add(time.Minute).Unix()

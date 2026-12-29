@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -64,45 +62,6 @@ func TestHistoryFromHistoryIdentityPrecedesCurrentForm(t *testing.T) {
 		})
 	}
 }
-
-func TestManualOrganizeBlockedPlanRetainsResolvedHistoryMetadata(t *testing.T) {
-	a, source, target := importTestApp(t)
-	ctx := context.Background()
-	media := importFixture(t, a, "movie")
-	path := filepath.Join(source, "Test.2024.mkv")
-	importWrite(t, path, []byte("synthetic source video"))
-	input := manualOrganizeRequest{Paths: []string{path}, MediaType: "movie", TMDBID: media.ID, Mode: "hardlink", TargetPath: target, Scraping: importFlag(false), LibraryTypeFolder: importFlag(true), Preview: true}
-	preview, err := a.manualOrganize(ctx, input)
-	if err != nil || preview.Failed != 0 || len(preview.Items) != 1 {
-		t.Fatalf("preview=%+v err=%v", preview, err)
-	}
-	destination := preview.Items[0].Target
-	importWrite(t, destination, []byte("unmanaged existing destination"))
-	if _, err := a.Store.DB.Exec(`INSERT INTO reservations(media_key,season,episode,intent_id) VALUES('movie:123',0,0,'other-download')`); err != nil {
-		t.Fatal(err)
-	}
-	input.Preview = false
-	out, err := a.manualOrganize(ctx, input)
-	if err != nil || out.Failed != 1 || len(out.Items) != 1 {
-		t.Fatalf("submission=%+v err=%v", out, err)
-	}
-	page := historyParityReadPage(t, a, "capabilities=deferred")
-	if page.Total != 1 {
-		t.Fatalf("failed submission not saved: %+v", page)
-	}
-	history := page.Items[0]
-	if history.Status != "failed" || history.Media.ID != media.ID || history.Media.Title != media.Title || history.Mode != "hardlink" || history.Target != destination || history.Category != "华语电影" || history.Error == "" {
-		t.Fatalf("resolved failure metadata was discarded: %+v", history)
-	}
-	if out.Items[0].Media.ID != media.ID || out.Items[0].Target != destination {
-		t.Fatalf("failure result discarded known context: %+v", out)
-	}
-	data, err := os.ReadFile(destination)
-	if err != nil || string(data) != "unmanaged existing destination" {
-		t.Fatalf("failed preparation changed destination: %q %v", data, err)
-	}
-}
-
 func TestHistoryIdentityOnlyOverridesKnownFields(t *testing.T) {
 	season := 3
 	input := manualOrganizeRequest{MediaType: "tv", TMDBID: 456, Season: &season, EpisodeDetail: "7"}

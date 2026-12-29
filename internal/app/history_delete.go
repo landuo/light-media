@@ -28,65 +28,57 @@ func (r historySourceRemoval) succeeded() bool {
 		r.State == "retained" && r.File.DirectoryRetained && !r.File.Deleted && r.File.Snapshot.Directory != ""
 }
 
-// History is a projection of durable import plans. Removing a list entry must
-// never erase the plan or its recovery/audit records.
+// History deletion follows MoviePilot: only the recorded source/target media
+// paths and the history row are consulted. Download records, reservations,
+// asset/managed-file ownership, receipts and active transfer jobs are not
+// admission conditions. Destination deletion failures are ignored; a source
+// deletion failure keeps the record.
 func (a *App) deleteTransferHistory(ctx context.Context, item transferHistoryItem, in historyDeleteRequest) (any, error) {
 	if !in.Confirm {
 		return nil, bad("CONFIRM_REQUIRED", "请确认删除整理记录及所选文件")
-	}
-	if files := item.deleteFiles; files != nil {
-		in.DeleteSource = in.DeleteSource && files.source
-		in.DeleteTarget = in.DeleteTarget && files.target
-		if (in.DeleteSource || in.DeleteTarget) && (item.PlanID == "" || item.FileID == "") {
-			return nil, bad("HISTORY_FILE_UNMANAGED", "这条整理历史有文件项，但缺少光影的文件归属记录。可选择“仅删除整理记录”。")
-		}
 	}
 	if (in.FileID != "" && in.FileID != item.executionFileID()) ||
 		(in.FileID == "" && (in.DeleteSource || in.DeleteTarget)) {
 		return nil, bad("HISTORY_CHANGED", "整理记录已更新，请刷新后重新确认删除")
 	}
-	if in.DeleteSource {
-		// A running transfer may hold importMu while waiting for an external
-		// storage module. Reject its frozen sources before waiting for that
-		// lock; the physical-removal path checks again under the lock.
-		if err := a.guardHistorySourceInUse(ctx, item); err != nil {
-			return nil, err
+	source := item.Source
+	target := a.historyRecordedTarget(ctx, item)
+	if in.DeleteTarget {
+		removed := false
+		if item.Target != "" {
+			if e := a.removeHistoricalTarget(ctx, item); e == nil {
+				removed = true
+				if e := a.completeHistoricalParentCleanup(ctx, item, false); e != nil && !originalHistoryDeleteRejected(e) {
+					a.log("WARN", "history", "target_cleanup_failed", "整理历史目标清理未完全完成："+a.clean(e.Error()), item.JobID, "")
+				}
+			} else if !historyRemovalFallback(e) {
+				return nil, e
+			}
+		}
+		if !removed && target != "" {
+			if _, e := a.removeHistoryMediaPath(target); e != nil {
+				a.log("WARN", "history", "target_delete_failed", "媒体库文件删除失败，继续删除整理记录："+a.clean(e.Error()), item.JobID, "")
+			} else {
+				a.forgetHistoryMediaIndex(ctx, target)
+			}
 		}
 	}
-	if in.DeleteSource || in.DeleteTarget {
-		var busy bool
-		if err := a.Store.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM jobs
- WHERE kind='import' AND json_extract(payload,'$.id')=? AND state IN ('queued','running'))`, item.PlanID).Scan(&busy); err != nil {
-			return nil, err
-		}
-		if busy {
-			return nil, bad("TRANSFER_BUSY", "整理任务仍在进行，请完成或停止后再删除记录")
-		}
-	}
-	if in.DeleteSource {
-		// Reject a stale or unowned source before removing the target: the
-		// source check is the only remaining authorization gate, and a rejected
-		// request must not leave the target already gone.
-		if _, _, e := a.historySourceForRemoval(ctx, item); e != nil {
-			return nil, e
-		}
-	}
-	if in.DeleteTarget && item.Target != "" {
-		if e := a.removeHistoricalTarget(ctx, item); e != nil {
-			return nil, e
-		}
-		if e := a.completeHistoricalParentCleanup(ctx, item, false); e != nil && !originalHistoryDeleteRejected(e) {
-			return nil, e
-		}
-	}
-	if in.DeleteSource {
-		if e := a.removeHistorySource(ctx, item); e != nil {
-			return nil, e
-		}
-		if e := a.completeHistoricalParentCleanup(ctx, item, true); e != nil {
-			return nil, e
-		}
-		if e := a.publishHistoryDownloadFileDeleted(ctx, item); e != nil {
+	if in.DeleteSource && source != "" {
+		if e := a.removeHistorySource(ctx, item); e == nil {
+			if e := a.completeHistoricalParentCleanup(ctx, item, true); e != nil {
+				a.log("WARN", "history", "source_cleanup_failed", "整理历史源文件清理未完全完成："+a.clean(e.Error()), item.JobID, "")
+			}
+			// Publishing the download-file event follows the source deletion as
+			// bookkeeping only; its evidence must never block history removal.
+			if e := a.publishHistoryDownloadFileDeleted(ctx, item); e != nil {
+				a.log("WARN", "history", "source_event_failed", "源文件删除通知未发送："+a.clean(e.Error()), item.JobID, "")
+			}
+		} else if historyRemovalFallback(e) {
+			if _, e := a.removeHistoryMediaPath(source); e != nil {
+				return nil, e
+			}
+			a.forgetHistoryMediaIndex(ctx, source)
+		} else {
 			return nil, e
 		}
 	}
@@ -96,6 +88,38 @@ func (a *App) deleteTransferHistory(ctx context.Context, item transferHistoryIte
 
 	a.log("INFO", "history", "deleted", "已删除用户选定的整理历史及明确勾选的文件", item.JobID, "")
 	return map[string]any{"deleted": true, "delete_source": in.DeleteSource, "delete_target": in.DeleteTarget}, nil
+}
+
+// historyRemovalFallback reports that the ownership/receipt path rejected the
+// request for a semantic reason (changed owner, stale snapshot, missing
+// receipt, active job, path authorization). Such conditions no longer block
+// history deletion; the recorded paths are removed directly instead. Raw
+// storage/SQL failures still propagate.
+func historyRemovalFallback(err error) bool {
+	if errors.Is(err, sql.ErrNoRows) {
+		return true
+	}
+	var api *APIError
+	return errors.As(err, &api)
+}
+
+func (a *App) historyRecordedTarget(ctx context.Context, item transferHistoryItem) string {
+	if item.Target != "" {
+		return item.Target
+	}
+	if item.PlanID == "" {
+		return ""
+	}
+	var plan ImportPlan
+	if a.Store.Get(ctx, "import_plan", item.PlanID, &plan) != nil {
+		return ""
+	}
+	for _, file := range plan.Files {
+		if file.ID == item.executionFileID() {
+			return file.Target
+		}
+	}
+	return ""
 }
 
 func (a *App) removeHistoricalTarget(ctx context.Context, item transferHistoryItem) error {

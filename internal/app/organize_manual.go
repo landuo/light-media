@@ -146,6 +146,11 @@ func (a *App) manualOrganize(ctx context.Context, in manualOrganizeRequest) (out
 		auxiliary bool
 	}
 	priorHistories := map[string]priorHistory{}
+	// A history redo follows MoviePilot's logid cleanup: when the previous
+	// result was not a successful move, its recorded destination is replaced
+	// after planning. A missing asset/managed receipt falls back to the record
+	// itself instead of blocking the organizer.
+	historyTargets := map[string]string{}
 	paths := append([]string{}, in.Paths...)
 	if len(in.HistoryIDs) > 0 {
 		paths = nil
@@ -181,55 +186,51 @@ func (a *App) manualOrganize(ctx context.Context, in manualOrganizeRequest) (out
 			paths = append(paths, path)
 			histories[path] = h
 			historySources[path] = h.ResourceSource
+			// Reuse asset/receipt cleanup when those records are intact. A
+			// missing or stale ownership record never blocks the retry; it
+			// falls back to the history row's own source/target paths.
 			var original ImportPlan
-			if e := a.Store.Get(ctx, "import_plan", h.PlanID, &original); e != nil {
-				return out, e
-			}
-			file, auxiliary, key, e := a.historyPlannedFile(ctx, original, h)
-			if e != nil {
-				return out, e
-			}
-			if auxiliary {
-				current, e := snapshotTransferPath(path)
-				expected := planSnapshot(file)
-				if path == h.Target {
-					var receipt importReceipt
-					if e := a.Store.Get(ctx, "import_receipt", key, &receipt); e != nil {
-						return out, e
-					}
-					expected = receipt.StageSnapshot
-				}
-				if e != nil || current != expected {
-					return out, bad("REVIEW_REORGANIZE_SOURCE", "附加文件在原整理后已发生变化")
-				}
-				priorHistories[path] = priorHistory{h, original, file, key, true}
-			} else {
-				// A failed primary may have a reserved owner ID for successful
-				// sibling tasks, but no video asset to reorganize.
-				var asset Asset
-				e := a.Store.Get(ctx, "asset", file.AssetID, &asset)
-				if e == nil {
-					historyOwners[path] = asset.ID
-					var meta importMetadata
-					if e := a.Store.Get(ctx, "import_meta", original.ID, &meta); e != nil {
-						return out, e
-					}
-					if _, ordinary := meta.OriginalTransfer[file.ID]; ordinary {
-						priorHistories[path] = priorHistory{h, original, file, key, false}
-						if asset.State == "removed" {
-							if e := a.verifyOriginalHistoryCleanup(ctx, h, file, key, asset); e != nil {
-								return out, e
+			if planErr := a.Store.Get(ctx, "import_plan", h.PlanID, &original); planErr == nil {
+				if file, auxiliary, key, e := a.historyPlannedFile(ctx, original, h); e == nil {
+					if auxiliary {
+						current, snapErr := snapshotTransferPath(path)
+						expected := planSnapshot(file)
+						if path == h.Target {
+							var receipt importReceipt
+							if receiptErr := a.Store.Get(ctx, "import_receipt", key, &receipt); receiptErr == nil {
+								expected = receipt.StageSnapshot
+							} else {
+								snapErr = receiptErr
 							}
-							// Cleanup committed before preparation was interrupted. The
-							// new plan has no remaining video owner to replace.
-							delete(historyOwners, path)
+						}
+						if snapErr == nil && current == expected {
+							priorHistories[path] = priorHistory{h, original, file, key, true}
+						}
+					} else {
+						var asset Asset
+						if assetErr := a.Store.Get(ctx, "asset", file.AssetID, &asset); assetErr == nil {
+							historyOwners[path] = asset.ID
+							var meta importMetadata
+							if metaErr := a.Store.Get(ctx, "import_meta", original.ID, &meta); metaErr == nil {
+								if _, ordinary := meta.OriginalTransfer[file.ID]; ordinary {
+									priorHistories[path] = priorHistory{h, original, file, key, false}
+									if asset.State == "removed" && a.verifyOriginalHistoryCleanup(ctx, h, file, key, asset) != nil {
+										delete(historyOwners, path)
+										delete(priorHistories, path)
+									}
+								}
+							}
 						}
 					}
-				} else if !errors.Is(e, sql.ErrNoRows) || h.Status == "success" {
-					return out, e
 				}
 			}
-
+			// A successful move already uses the destination as its source; all
+			// other rows replace their previously recorded destination. This is
+			// kept even when an asset is available as a fallback for stale or
+			// unverifiable ownership records.
+			if !(h.Status == "success" && h.Mode == "move") && h.Target != "" && h.Target != path {
+				historyTargets[path] = h.Target
+			}
 		}
 	}
 	{
@@ -262,17 +263,16 @@ func (a *App) manualOrganize(ctx context.Context, in manualOrganizeRequest) (out
 			if prior, ok := priorHistories[path]; ok {
 				priorHistories[resolved] = prior
 			}
+			if target, ok := historyTargets[path]; ok {
+				historyTargets[resolved] = target
+			}
 			if historyOwners[resolved] == "" && len(in.HistoryIDs) == 0 {
 				var owned managedFile
-				if e = a.Store.Get(ctx, "managed_file", tokenHash(path), &owned); e != nil {
-					return out, e
-				}
-				if owned.Kind == "video" {
+				if e := a.Store.Get(ctx, "managed_file", tokenHash(path), &owned); e == nil && owned.Kind == "video" {
 					var asset Asset
-					if e = a.Store.Get(ctx, "asset", owned.AssetID, &asset); e != nil {
-						return out, e
+					if e := a.Store.Get(ctx, "asset", owned.AssetID, &asset); e == nil {
+						historyOwners[resolved], historySources[resolved] = asset.ID, asset.SourcePath
 					}
-					historyOwners[resolved], historySources[resolved] = asset.ID, asset.SourcePath
 				}
 			}
 			paths[i] = resolved
@@ -429,22 +429,19 @@ func (a *App) manualOrganize(ctx context.Context, in manualOrganizeRequest) (out
 			request.originalSingleHistory = !prior.auxiliary
 		}
 		request.HistorySource = historySources[file.Path]
-		if len(in.HistoryIDs) == 0 {
+		if request.ReorganizeAssetID == "" {
+			request.replacingHistoryTarget = historyTargets[file.Path]
+		}
+		if len(in.HistoryIDs) == 0 && request.ReorganizeAssetID == "" {
 			var owned managedFile
 			if e := a.Store.Get(ctx, "managed_file", tokenHash(file.Path), &owned); e == nil && owned.Kind == "video" && owned.AssetID != "" {
 				var asset Asset
-				if e = a.Store.Get(ctx, "asset", owned.AssetID, &asset); e != nil {
-					return out, e
-				}
-				if asset.Path == file.Path && (asset.State == "present" || asset.State == "external") {
+				if e := a.Store.Get(ctx, "asset", owned.AssetID, &asset); e == nil && asset.Path == file.Path && (asset.State == "present" || asset.State == "external") {
 					request.ReorganizeAssetID = asset.ID
 					request.HistorySource = asset.SourcePath
 				}
-			} else if e != nil && !errors.Is(e, sql.ErrNoRows) {
-				return out, e
 			}
 		}
-		historySources[file.Path] = request.HistorySource
 		failFile := func(cause error, partial ...ImportPlan) error {
 			var facts ImportPlan
 			if len(partial) > 0 {
@@ -599,6 +596,20 @@ func (a *App) manualOrganize(ctx context.Context, in manualOrganizeRequest) (out
 			}
 			plan, err = a.previewImport(ctx, request)
 		}
+		if err != nil && request.ReorganizeAssetID != "" {
+			// Asset/receipt ownership is optional cleanup evidence, not a
+			// prerequisite for a history reorg. Retry from the record's own
+			// paths when the ownership path rejects the plan.
+			fallback := request
+			fallback.ReorganizeAssetID = ""
+			fallback.originalSingleHistory = false
+			fallback.replacingHistoryTarget = historyTargets[file.Path]
+			if retry, retryErr := a.previewImport(ctx, fallback); retryErr == nil {
+				plan, err, request = retry, nil, fallback
+				delete(historyOwners, file.Path)
+				delete(priorHistories, file.Path)
+			}
+		}
 		if err != nil {
 			if e := failFile(err, plan); e != nil {
 				return out, e
@@ -643,9 +654,9 @@ func (a *App) manualOrganize(ctx context.Context, in manualOrganizeRequest) (out
 				}
 				executeCtx = context.WithValue(ctx, originalTransferRetryAttemptKey{}, *in.originalRetryAttempt)
 			}
-			// The pinned manual history endpoint cleans only this history's
-			// destination before starting the explicitly requested transfer.
-			// Preview does not delete anything; no parent video is selected.
+			// The history's recorded destination is replaced after planning. Use
+			// the full receipt-backed cleanup when that evidence exists, and the
+			// record path alone when it is missing or stale.
 			if prior, ok := priorHistories[file.Path]; ok && prior.item.Target != "" && prior.item.Target != file.Path {
 				if preparation.ID != "" {
 					if e := a.jobCancelled(ctx, preparation); e != nil {
@@ -653,8 +664,6 @@ func (a *App) manualOrganize(ctx context.Context, in manualOrganizeRequest) (out
 					}
 				}
 				if e := a.prepareOriginalHistoryTransfer(ctx, plan, prior.item, prior.plan, prior.file, prior.key, prior.auxiliary, in.originalRetry); e != nil {
-					// Source cleanup rejection returns failure without replacing the
-					// existing successful history with a failed preparation record.
 					failed := manualOrganizeItem{Source: file.Path, Status: "failed", Error: a.clean(e.Error())}
 					var api *APIError
 					if errors.As(e, &api) {
@@ -663,6 +672,28 @@ func (a *App) manualOrganize(ctx context.Context, in manualOrganizeRequest) (out
 					out.Items = append(out.Items, failed)
 					out.Failed++
 					continue
+				}
+			} else if request.ReorganizeAssetID == "" {
+				// No asset-backed reorg cleanup is available. Replace the
+				// destination recorded by the history row itself. An asset-backed
+				// attempt with no plugin receipt keeps ownership cleanup in the
+				// normal reorganize job instead.
+				if target := historyTargets[file.Path]; target != "" && target != file.Path {
+					if preparation.ID != "" {
+						if e := a.jobCancelled(ctx, preparation); e != nil {
+							return out, e
+						}
+					}
+					if e := a.removeHistoryRecordedTarget(ctx, target); e != nil {
+						failed := manualOrganizeItem{Source: file.Path, Status: "failed", Error: a.clean(e.Error())}
+						var api *APIError
+						if errors.As(e, &api) {
+							failed.ErrorCode = api.Code
+						}
+						out.Items = append(out.Items, failed)
+						out.Failed++
+						continue
+					}
 				}
 			}
 			job, e := a.executeImportWithAudit(executeCtx, plan.ID, nil, finalAudit)

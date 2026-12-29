@@ -114,15 +114,16 @@ func TestHistoryDeleteImportedStoredFileItems(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, srcItem, destItem string
-		delSrc, delDest, denied bool
+		delSrc, delDest         bool
 	}{
-		{"absent_both", "{ }", "null", true, true, false},
-		{"chosen_dest_absent", string(stored), "{}", false, true, false},
-		{"chosen_src_absent", "{}", string(stored), true, false, false},
-		{"present_src_unbound", string(stored), "null", true, false, true},
-		{"present_dest_unbound", "{}", string(stored), true, true, true},
+		{"absent_both", "{ }", "null", true, true},
+		{"chosen_dest_absent", string(stored), "{}", false, true},
+		{"chosen_src_absent", "{}", string(stored), true, false},
+		{"present_src_unbound", string(stored), "null", true, false},
+		{"present_dest_unbound", "{}", string(stored), true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			importWrite(t, path, []byte("unowned file"))
 			res, err := a.Store.DB.ExecContext(ctx, `INSERT INTO transferhistory(src,dest,src_fileitem,dest_fileitem,date) VALUES(?,?,?,?,?)`, path, path, tc.srcItem, tc.destItem, now())
 			if err != nil {
 				t.Fatal(err)
@@ -137,16 +138,14 @@ func TestHistoryDeleteImportedStoredFileItems(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := httptest.NewRequest("DELETE", "/", bytes.NewReader(payload))
-			_, err = a.transferHistoryAPI(req, "transfers/"+id)
-			if tc.denied && fileCode(err) != "HISTORY_FILE_UNMANAGED" || !tc.denied && err != nil {
-				t.Fatalf("unexpected file selection result: %v", err)
+			if _, err = a.transferHistoryAPI(req, "transfers/"+id); err != nil {
+				t.Fatalf("history deletion with stored paths failed: %v", err)
 			}
-			_, err = a.transferHistoryDeleteSelection(ctx, id)
-			if tc.denied && err != nil || !tc.denied && !errors.Is(err, sql.ErrNoRows) {
-				t.Fatalf("unexpected visibility after delete: %v", err)
+			if _, err = a.transferHistoryDeleteSelection(ctx, id); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("deleted history is still visible: %v", err)
 			}
-			if data, err := os.ReadFile(path); err != nil || string(data) != "unowned file" {
-				t.Fatalf("stored path changed: %v", err)
+			if _, err = os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("recorded media file was not removed: %v", err)
 			}
 		})
 	}

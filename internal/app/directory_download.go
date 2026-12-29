@@ -260,43 +260,6 @@ func missingDownloadRule(err error) bool {
 	return errors.As(err, &api) && api.Code == "DIRECTORY_MONITOR_NOT_CONFIGURED"
 }
 
-// directoryPlanAwaitsDownload reports that one of the plan's slots is still
-// reserved by an in-flight download. The directory monitor may see a complete
-// file before the downloader poll advances its intent, so the plan waits for
-// that update instead of failing or taking over the reservation.
-func (a *App) directoryPlanAwaitsDownload(ctx context.Context, plan ImportPlan) (bool, error) {
-	for _, file := range plan.Files {
-		if auxiliaryMaterialKind(file.MaterialKind) {
-			continue
-		}
-		for _, slot := range file.inventorySlots(plan.Media.MediaType) {
-			var owner string
-			err := a.Store.reader().QueryRowContext(ctx, `SELECT intent_id FROM reservations WHERE media_key=? AND season=? AND episode=?`, mediaKey(plan.Media), slot.Season, slot.Episode).Scan(&owner)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			if err != nil {
-				return false, err
-			}
-			if owner == "" || owner == plan.IntentID {
-				continue
-			}
-			var in Intent
-			if err := a.Store.Get(ctx, "intent", owner, &in); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					continue
-				}
-				return false, err
-			}
-			switch in.State {
-			case "planned", "submitting", "accepted", "downloading", "reconcile_pending":
-				return true, nil
-			}
-		}
-	}
-	return false, nil
-}
-
 func (a *App) recordDirectoryDownloaderStatus(ctx context.Context, downloaderID string, err error) {
 	state := managedConnection{Status: "ok", CheckedAt: now()}
 	if err != nil {
