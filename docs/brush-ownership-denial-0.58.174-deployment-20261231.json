@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-31",
+  "feature": "刷流归属拒绝隔离与重复告警收敛",
+  "authorization": "用户 2026-12-31 回复“部署并推送main”，批准将刷流归属隔离修复合并到 main、推送 origin 并部署到生产 NAS 的 light-media 容器。",
+  "source": {
+    "fix_commit": "ee6d34189ac730858ff8c12843766b60df7eb46b",
+    "fix_commit_subject": "fix: 隔离刷流归属被拒的旧种子并停止重复告警",
+    "branch": "feat/chat-20261230-2234",
+    "previous_main": "819ba6279f70964a86d474441e9264122cf97b6c",
+    "merge": "main fast-forward 819ba627..ee6d3418",
+    "origin_pushed_main": "origin/main 819ba627..ee6d3418；git ls-remote 读回 ee6d34189ac730858ff8c12843766b60df7eb46b"
+  },
+  "root_cause": {
+    "symptom": "通知中心 100 条系统消息中 98 条来自 Ubits 刷流；主要为刷流检查、促销到期检查失败。",
+    "cause": "Ubits 任务中存在旧种子 The River Wild 1994（hash a304e08f076704a551e494fa4131139b4f4ce0bd）：旧目录 /brushflow，仅带 刷流 标签，缺 刷流-f2648c9f 与 已整理，且无当前实例归属凭据。宿主按整批校验归属，单个种子不通过即拒绝整批删除/重新汇报；插件每轮重复提交同一批约 50 个种子并返回失败，调度器每次写一条系统消息。",
+    "not_cause": "Ubits 站点连接/凭据故障；刷新阶段的 context deadline exceeded 是独立的材料拉取超时。"
+  },
+  "fix": [
+    "builtinplugins/plugins/brushflowlanduo/ownership.go：归属拒绝识别、单 Hash 回退、ownership_unverified 标记、6 小时重试与标签修复清除。",
+    "builtinplugins/plugins/brushflowlanduo/check.go：拒绝后过滤未证明种子，按单 Hash 重新汇报/删除，成功计数以实际删除列表为准，报告 ownership_skipped_count。",
+    "builtinplugins/plugins/brushflowlanduo/standard_resources.go：把宿主/协议错误码 DOWNLOAD_NOT_MANAGED 转为归属拒绝类型；不改变宿主整批归属校验。",
+    "builtinplugins/plugins/brushflowlanduo/promotion.go、global_delete.go：跳过 ownership_unverified 的促销暂停、促销时钟和全局删种候选。",
+    "internal/app/runtime.go：APIError 增加 HostErrorCode()，供进程内内置插件读取稳定错误码。",
+    "internal/app/plugin_original_brush_legacy_owner_test.go、builtinplugins/plugins/brushflowlanduo/ownership_test.go：补充错误码与隔离回归测试。"
+  ],
+  "pre_deploy": {
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "container_id": "1c627f15778139242aa3708d12eb50b5fbefa1e4abfb8ae17a24a1c3ded413a8",
+    "image": "light-media-nas:0.58.120",
+    "version": "0.58.173",
+    "build": "nas-manual-bc40ce06",
+    "container_started_at": "2026-12-29T13:15:38.810988049Z",
+    "restarts": 0,
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.173",
+    "binary_sha256": "abcd05925e768b9a43b146f2df33f5fb980c62e89bb48e25734f9ccbc1bd45ec",
+    "compose_sha256": "297584ffdf06cb425a9940f19911327c889a05b31e747e141208c1bf0518881f",
+    "health": "status=ok, version=0.58.173, build=nas-manual-bc40ce06, automation=running, plugins_loaded=19, plugins_enabled=15"
+  },
+  "build": {
+    "command": "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags modernconly -trimpath -ldflags=\"-s -w -X light-media/internal/app.appVersion=0.58.174 -X light-media/internal/app.buildID=nas-manual-ee6d3418\" -o work/deploy-brush-ownership-0.58.174/light-media-server-0.58.174 ./cmd/server",
+    "go_version": "go1.26.4",
+    "version": "0.58.174",
+    "build_id": "nas-manual-ee6d3418",
+    "arch": "linux/arm64",
+    "size": 78708898,
+    "sha256": "99a26978487d2a2ce00c6376f2276984ae3b335522ebd6dc8953e108e005f8a0",
+    "vcs_revision": "ee6d34189ac730858ff8c12843766b60df7eb46b",
+    "vcs_modified": false,
+    "tags": "modernconly"
+  },
+  "deployed": {
+    "host": "192.168.8.129",
+    "container": "light-media",
+    "image": "light-media-nas:0.58.120",
+    "binary_path": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.174",
+    "binary_sha256": "99a26978487d2a2ce00c6376f2276984ae3b335522ebd6dc8953e108e005f8a0",
+    "previous_binary_retained": "/vol1/1000/docker/light-media/bin/light-media-server-0.58.173",
+    "previous_binary_sha256": "abcd05925e768b9a43b146f2df33f5fb980c62e89bb48e25734f9ccbc1bd45ec",
+    "compose_path": "/vol1/1000/docker/light-media/compose.yaml",
+    "compose_before_sha256": "297584ffdf06cb425a9940f19911327c889a05b31e747e141208c1bf0518881f",
+    "compose_after_sha256": "c6fd24874e139c4332bddbadb7fdad6c574fa369041fa2b7c2eef29224dbc33d",
+    "compose_backup": "/vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-brush-ownership-0.58.174",
+    "compose_change": "仅将 /usr/local/bin/light-media bind source 从 light-media-server-0.58.173 改为 light-media-server-0.58.174；docker compose config -q 通过",
+    "recreate": "在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media",
+    "previous_container_id": "1c627f15778139242aa3708d12eb50b5fbefa1e4abfb8ae17a24a1c3ded413a8",
+    "container_id": "19ed9dcaee0cbcce9ea1d4cc7d2e90094f8d194dc9b3ad14286996204b029d16",
+    "container_started_at": "2026-12-30T17:52:42.746597346Z",
+    "startup": "2026-12-30T17:53:45Z 记录“服务已启动”；随后“核对启动恢复：数据库版本 1；启动恢复 0 个未完成任务；自动化运行中”。",
+    "health": "status=ok, version=0.58.174, build=nas-manual-ee6d3418, automation=running, plugins_loaded=19, plugins_enabled=15, restarts=0",
+    "http_smoke": "GET / 200；GET /api/auth/status 200；GET /healthz 200"
+  },
+  "verification": {
+    "environment": "本机测试实例、夹具 worker 与生产只读/健康检查；未在生产注入新的归属异常。",
+    "source_tests": [
+      "go test ./builtinplugins/... -count=1：通过（work/ownership-builtin-tests.log）",
+      "go test ./internal/app -run 'TestBrush' -count=1（带夹具）：通过（work/ownership-app-brush.log）",
+      "go test ./internal/app -run 'TestBrushFlowLegacyOwnershipThroughHostDaemon|TestBrushFlowStaleOwnerReceiptIsReplacedByVerifiedLegacyEvidence' -count=1（带夹具）：通过（work/ownership-app-fixture.log）",
+      "go test ./builtinplugins/plugins/brushflowlanduo -run 'TestOwnership' -count=1 -v：通过",
+      "go build ./...：通过；go vet ./internal/app ./builtinplugins/plugins/brushflowlanduo：通过"
+    ],
+    "production_health": "GET /healthz 200，status=ok，version=0.58.174，build=nas-manual-ee6d3418，automation=running，plugins_loaded=19，plugins_enabled=15，restarts=0；GET / 200；GET /api/auth/status 200。",
+    "production_ubits_check": "部署后 Ubits 01:57:49（CST）检查：success=true, result=completed, active_count=5, deleted_count=0, error=null。部署后日志未出现 可靠归属 或 service_failed（0 条）。",
+    "data_state_note": "部署前该旧种子已从 Ubits 任务/下载器清理，剩余批次在 01:20 成功删除；因此本次生产验证覆盖新版本健康、插件加载和部署后的正常检查，未在生产环境重新注入归属异常。归属隔离路径由单测与宿主集成用例覆盖。",
+    "not_verified": [
+      "未在生产环境重新制造一个缺少归属的旧种子来触发隔离路径；该路径由单元测试和宿主错误码集成测试覆盖。",
+      "Ubits 刷新阶段偶发 context deadline exceeded 与 invalid brush addition outcome 未在本次修复。"
+    ]
+  },
+  "rollback": "恢复 /vol1/1000/docker/light-media/deployment-backups/compose.yaml.before-brush-ownership-0.58.174 为 compose.yaml，在 /vol1/1000/docker/light-media 执行 docker compose up -d light-media；旧二进制 /vol1/1000/docker/light-media/bin/light-media-server-0.58.173 保留。"
+}
