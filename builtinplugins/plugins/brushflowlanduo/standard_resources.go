@@ -411,13 +411,38 @@ func brushEffectBoundary(outcome, failure string) error {
 	return nil
 }
 
+type hostCodeError interface{ HostErrorCode() string }
+
+// hostErrorCode reads the stable capability error code from either the
+// in-process host error or the worker-protocol SDK error. The in-process host
+// returns its own APIError type; wrapping it here keeps the core independent
+// of the host package.
+func hostErrorCode(err error) string {
+	var coded hostCodeError
+	if errors.As(err, &coded) {
+		return coded.HostErrorCode()
+	}
+	var protocol *sdk.Error
+	if errors.As(err, &protocol) {
+		return protocol.Code
+	}
+	return ""
+}
+
+func wrapOwnershipDenied(err error) error {
+	if err != nil && hostErrorCode(err) == "DOWNLOAD_NOT_MANAGED" {
+		return brushOwnershipDenied{err: err}
+	}
+	return err
+}
+
 func brushControl(ctx context.Context, name string, hashes []string, action string) (bool, error) {
 	d, err := sourceDownloader(ctx, name)
 	if err != nil {
 		return false, err
 	}
 	result, err := (sdk.Downloaders{Host: brushCaller(ctx)}).SourceControl(ctx, sdk.DownloaderControlRequestV1{DownloaderID: d.ID, Hashes: hashes, Action: action})
-	return result.Accepted, errors.Join(err, brushEffectBoundary(result.Outcome, result.FailureCode))
+	return result.Accepted, wrapOwnershipDenied(errors.Join(err, brushEffectBoundary(result.Outcome, result.FailureCode)))
 }
 
 func (*standardHost) Delete(ctx context.Context, name string, hashes []string, files bool) (bool, error) {
@@ -429,7 +454,7 @@ func (*standardHost) Delete(ctx context.Context, name string, hashes []string, f
 		return false, err
 	}
 	result, err := (sdk.Downloaders{Host: brushCaller(ctx)}).DeleteFiles(ctx, sdk.DownloaderDeleteFilesRequestV1{DownloaderID: d.ID, Hashes: hashes, BrushOwnership: true})
-	return result.DaemonApplied && result.BookkeepingCompleted, errors.Join(err, brushEffectBoundary(result.Outcome, result.FailureCode))
+	return result.DaemonApplied && result.BookkeepingCompleted, wrapOwnershipDenied(errors.Join(err, brushEffectBoundary(result.Outcome, result.FailureCode)))
 }
 
 func (*standardHost) Pause(ctx context.Context, name string, hashes []string) (bool, error) {

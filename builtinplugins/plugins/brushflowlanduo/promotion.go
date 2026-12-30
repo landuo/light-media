@@ -670,7 +670,7 @@ func (p *Core) pauseUnverified(ctx context.Context, t Task, rs *RecordSet, reaso
 	candidates := []string{}
 	for _, h := range rs.Order {
 		r := rs.Values[h]
-		if !incompleteRecord(r) || truth(r["promotion_paused_at"]) {
+		if !incompleteRecord(r) || truth(r["promotion_paused_at"]) || truth(r["ownership_unverified"]) {
 			continue
 		}
 		candidates = append(candidates, h)
@@ -726,7 +726,7 @@ func (p *Core) promotionDeadlineDueFrom(t Task, rs *RecordSet) bool {
 	now := p.h.Now()
 	for _, k := range rs.Order {
 		r := rs.Values[k]
-		if truth(r["deleted"]) || complete(r) {
+		if truth(r["deleted"]) || complete(r) || truth(r["ownership_unverified"]) {
 			continue
 		}
 		// A confirmed undated free record is kept downloading regardless of any
@@ -814,7 +814,7 @@ func (p *Core) nextPromotionFrom(ctx context.Context, t Task, rs *RecordSet) (*t
 	}
 	for _, k := range rs.Order {
 		r := rs.Values[k]
-		if truth(r["deleted"]) || complete(r) {
+		if truth(r["deleted"]) || complete(r) || truth(r["ownership_unverified"]) {
 			continue
 		}
 		// A paused record is re-verified on the normal probe cadence. Without

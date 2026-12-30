@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -191,6 +192,13 @@ func TestBrushFlowLegacyOwnershipThroughHostDaemon(t *testing.T) {
 	for _, hash := range []string{globalOnly, wrongMarker, duplicate} {
 		if _, err := deleteHashes(valid, hash); pluginErrorCode(err) != "DOWNLOAD_NOT_MANAGED" {
 			t.Fatalf("unproven source selection was not rejected: %v", err)
+		} else {
+			// The in-process plugin host must be able to read the stable code
+			// without importing this package's concrete error type.
+			var coded interface{ HostErrorCode() string }
+			if !errors.As(err, &coded) || coded.HostErrorCode() != "DOWNLOAD_NOT_MANAGED" {
+				t.Fatalf("ownership rejection did not expose its host error code: %T %v", err, err)
+			}
 		}
 		if _, err := os.Stat(filepath.Join(root, fileName(hash))); err != nil {
 			t.Fatal("unproven source file changed", err)

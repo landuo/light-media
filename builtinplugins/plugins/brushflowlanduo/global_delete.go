@@ -180,7 +180,7 @@ func (p *Core) collectGlobal(ctx context.Context, cfg Config) ([]deleteCandidate
 		for _, d := range filterTags(check, t.S("delete_except_tags")) {
 			h := torrentHash(d)
 			r := rs.Values[h]
-			if r == nil || truth(r["deleted"]) {
+			if r == nil || truth(r["deleted"]) || truth(r["ownership_unverified"]) {
 				continue
 			}
 			info := p.torrentInfo(d)

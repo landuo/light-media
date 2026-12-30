@@ -226,7 +226,12 @@ type APIError struct {
 	Status  int    `json:"-"`
 }
 
-func (e *APIError) Error() string        { return e.Message }
+func (e *APIError) Error() string { return e.Message }
+
+// HostErrorCode exposes the stable capability error code to in-process builtin
+// plugins without coupling them to this package's concrete error type.
+func (e *APIError) HostErrorCode() string { return e.Code }
+
 func bad(code, message string) *APIError { return &APIError{Code: code, Message: message, Status: 400} }
 func New(opts Options) (*App, error) {
 	s, e := OpenStore(opts.DataDir)

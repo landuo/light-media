@@ -218,6 +218,7 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 	if e = p.syncTags(ctx, t, ds, ss, ts, unmanaged, torrents); e != nil {
 		return fmt.Errorf("同步标签失败: %w", e)
 	}
+	p.clearRepairedOwnership(t, ts, torrents)
 	hashes := append([]string{}, ts.Order...)
 	if len(hashes) == 0 {
 		if e = p.CleanupTaskTag(ctx, t, torrents); e != nil {
@@ -250,12 +251,22 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 	if e = p.missing(ctx, t, ts, hashes, torrents); e != nil {
 		return e
 	}
-	promotionDelete, promotionPause, e := p.protectPromotion(ctx, t, check, ts)
+	// A seed the host refused to verify stays in the task and in the downloader
+	// but must not keep poisoning promotion or deletion batches. Keep updating
+	// its progress above; only the destructive decisions are withheld.
+	eligible := make([]DownloadState, 0, len(check))
+	for _, d := range check {
+		if ownershipSkipped(ts, torrentHash(d)) {
+			continue
+		}
+		eligible = append(eligible, d)
+	}
+	promotionDelete, promotionPause, e := p.protectPromotion(ctx, t, eligible, ts)
 	if e != nil {
 		return fmt.Errorf("促销保护检查失败: %w", e)
 	}
 	filtered := []DownloadState{}
-	for _, d := range check {
+	for _, d := range eligible {
 		if !contains(promotionDelete, torrentHash(d)) {
 			filtered = append(filtered, d)
 		}
@@ -274,6 +285,7 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 	}
 	deletes = unique(append(promotionDelete, deletes...))
 	deleted := false
+	var deletedHashes []string
 	if len(deletes) > 0 {
 		// A refused delete (for example, files shared with a seeding torrent)
 		// must not discard the promotion evidence just collected for this task.
@@ -291,7 +303,7 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 				}
 			}
 			if len(reannounce) > 0 {
-				if e = p.h.Reannounce(ctx, t.S("downloader"), reannounce); e != nil {
+				if e = p.reannounceSelected(ctx, t, ts, reannounce); e != nil {
 					if boundary(e) {
 						return e
 					}
@@ -299,18 +311,19 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 				}
 			}
 		}
-		ok, e := p.h.Delete(ctx, t.S("downloader"), deletes, true)
+		// A host ownership refusal can surface while reannouncing or deleting.
+		// Drop the now-marked seeds before the batch delete and before the
+		// promotion read-back; the remaining proven seeds still proceed.
+		deletes = filterOwnershipSkipped(ts, deletes)
+		promotionDelete = filterOwnershipSkipped(ts, promotionDelete)
+		deletedHashes, e = p.deleteSelected(ctx, t, ts, deletes)
 		if e != nil {
 			return e
 		}
-		if ok {
+		deletes = filterOwnershipSkipped(ts, deletes)
+		promotionDelete = filterOwnershipSkipped(ts, promotionDelete)
+		if len(deletedHashes) > 0 {
 			deleted = true
-			for _, h := range deletes {
-				if v := ts.Values[h]; v != nil {
-					v["deleted"] = true
-					v["deleted_time"] = float64(p.h.Now().UnixNano()) / 1e9
-				}
-			}
 		} else if len(promotionDelete) > 0 {
 			// The daemon can apply a batch delete while the host's post-delete
 			// receipt stays incomplete. Read the list once to distinguish a
@@ -331,12 +344,7 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 				}
 				if allGone {
 					deleted = true
-					for _, h := range deletes {
-						if v := ts.Values[h]; v != nil {
-							v["deleted"] = true
-							v["deleted_time"] = float64(p.h.Now().UnixNano()) / 1e9
-						}
-					}
+					deletedHashes = markDeletedRecords(p, ts, deletes)
 					p.h.Log(ctx, "info", "刷流任务删除回执未确认，但下载器列表已无对应种子，按已删除记录")
 				}
 			}
@@ -368,9 +376,9 @@ func (p *Core) runCheck(ctx context.Context, t Task, r Row) error {
 			active++
 		}
 	}
-	n := 0
-	if deleted {
-		n = len(deletes)
+	n := len(deletedHashes)
+	if skipped := ownershipSkippedCount(ts); skipped > 0 {
+		r["ownership_skipped_count"] = skipped
 	}
 	r["result"] = "completed"
 	r["deleted_count"] = n
